@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
 import '../../domain/glossary/glossary_term.dart';
+import '../../domain/glossary/term_type.dart';
 
 class GlossaryRepository {
   GlossaryRepository(this._db);
@@ -12,53 +13,25 @@ class GlossaryRepository {
   final AppDatabase _db;
   static const _uuid = Uuid();
 
-  Stream<List<GlossaryTerm>> watchForBook(String? bookId) {
-    final query = _db.select(_db.glossaryTerms);
-    if (bookId == null) {
-      query.where((term) => term.bookId.isNull());
-    } else {
-      query.where(
-        (term) => term.bookId.isNull() | term.bookId.equals(bookId),
-      );
-    }
-    query.orderBy([
-      (term) => OrderingTerm(
-        expression: term.priority,
-        mode: OrderingMode.desc,
-      ),
-      (term) => OrderingTerm(
-        expression: term.updatedAt,
-        mode: OrderingMode.desc,
-      ),
-    ]);
-    return query.watch().asyncMap(_hydrate);
+  Stream<List<GlossaryTerm>> watchForBook(String bookId) {
+    final bookQuery = _db.select(_db.books)
+      ..where((book) => book.id.equals(bookId));
+    return bookQuery.watchSingleOrNull().asyncExpand((book) {
+      if (book == null) return Stream<List<GlossaryTerm>>.value(const []);
+      return _termsQuery(book).watch().asyncMap(_hydrate);
+    });
   }
 
-  Future<List<GlossaryTerm>> termsForBook(String? bookId) async {
-    final query = _db.select(_db.glossaryTerms);
-    if (bookId == null) {
-      query.where((term) => term.bookId.isNull());
-    } else {
-      query.where(
-        (term) => term.bookId.isNull() | term.bookId.equals(bookId),
-      );
-    }
-    query.orderBy([
-      (term) => OrderingTerm(
-        expression: term.priority,
-        mode: OrderingMode.desc,
-      ),
-      (term) => OrderingTerm(
-        expression: term.updatedAt,
-        mode: OrderingMode.desc,
-      ),
-    ]);
-    return _hydrate(await query.get());
+  Future<List<GlossaryTerm>> termsForBook(String bookId) async {
+    final book = await _db.bookById(bookId);
+    if (book == null) return const <GlossaryTerm>[];
+    return _hydrate(await _termsQuery(book).get());
   }
 
   Future<GlossaryTerm> upsert({
     String? id,
     required String? bookId,
+    String? collectionId,
     required GlossaryTermDraft draft,
   }) async {
     final now = DateTime.now();
@@ -68,38 +41,44 @@ class GlossaryRepository {
               ..where((term) => term.id.equals(id)))
             .getSingleOrNull();
     final termId = id ?? _uuid.v4();
-    final effectiveBookId =
-        draft.scope == GlossaryScope.global ? null : bookId;
-    if (draft.scope == GlossaryScope.book && effectiveBookId == null) {
-      throw ArgumentError('本书术语必须提供 bookId。');
+
+    String? effectiveBookId;
+    String? effectiveCollectionId;
+    switch (draft.scope) {
+      case GlossaryScope.book:
+        if (bookId == null) throw ArgumentError('本书术语必须提供 bookId。');
+        effectiveBookId = bookId;
+      case GlossaryScope.collection:
+        if (collectionId == null) {
+          throw ArgumentError('本合集术语必须提供 collectionId。');
+        }
+        effectiveCollectionId = collectionId;
+      case GlossaryScope.global:
+        throw ArgumentError('不再支持新建全局术语；请选择本书或本合集。');
     }
 
+    final attributes = <String, String>{
+      for (final entry in draft.attributes.entries)
+        if (entry.value.trim().isNotEmpty) entry.key: entry.value.trim(),
+    };
     await _db.into(_db.glossaryTerms).insertOnConflictUpdate(
       GlossaryTermsCompanion.insert(
         id: termId,
         bookId: Value(effectiveBookId),
+        collectionId: Value(effectiveCollectionId),
         source: draft.source.trim(),
         target: draft.target.trim(),
-        type: draft.type.name,
+        type: draft.typeKey,
         note: Value(draft.note.trim()),
         priority: Value(draft.priority),
         active: Value(draft.active),
         caseSensitive: Value(draft.caseSensitive),
-        gender: Value(
-          draft.type == GlossaryTermType.character ? draft.gender : null,
-        ),
-        species: Value(
-          draft.type == GlossaryTermType.character ? draft.species : null,
-        ),
-        isNonhuman: Value(
-          draft.type == GlossaryTermType.character && draft.isNonhuman,
-        ),
-        region: Value(
-          draft.type == GlossaryTermType.location ? draft.region : null,
-        ),
-        orgKind: Value(
-          draft.type == GlossaryTermType.organization ? draft.orgKind : null,
-        ),
+        attributes: Value(jsonEncode(attributes)),
+        gender: Value(attributes['gender']),
+        species: Value(attributes['species']),
+        isNonhuman: Value(attributes['nonhuman'] == 'yes'),
+        region: Value(attributes['region']),
+        orgKind: Value(attributes['org_kind']),
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       ),
@@ -125,7 +104,7 @@ class GlossaryRepository {
           ..where((term) => term.id.equals(termId)))
         .getSingle();
     final variants = await _variantsForTerm(termId);
-    return _map(row, variants);
+    return _map(row, variants, await _typeLabels());
   }
 
   Future<void> delete(String id) async {
@@ -148,6 +127,105 @@ class GlossaryRepository {
     return result;
   }
 
+  Future<List<TermTypeDef>> types() async {
+    final custom = await _db.select(_db.customTermTypes).get();
+    return <TermTypeDef>[
+      ...builtInTermTypes,
+      ...custom.map(
+        (row) => TermTypeDef(key: row.key, label: row.label),
+      ),
+    ];
+  }
+
+  Future<TermTypeDef> addCustomType(String label) async {
+    final clean = label.trim();
+    if (clean.isEmpty) throw ArgumentError('类型名称不能为空。');
+    final key = 'custom_${DateTime.now().microsecondsSinceEpoch}';
+    await _db.into(_db.customTermTypes).insert(
+      CustomTermTypesCompanion.insert(
+        key: key,
+        label: clean,
+        createdAt: DateTime.now(),
+      ),
+    );
+    return TermTypeDef(key: key, label: clean);
+  }
+
+  Future<List<TermAttributeDefRow>> attributeDefs({
+    required String? bookId,
+    required String? collectionId,
+    required String typeKey,
+    required GlossaryScope scope,
+  }) {
+    final query = _db.select(_db.termAttributeDefs)
+      ..where((def) => def.typeKey.equals(typeKey));
+    switch (scope) {
+      case GlossaryScope.book:
+        query.where(
+          (def) => def.bookId.equals(bookId ?? '') & def.collectionId.isNull(),
+        );
+      case GlossaryScope.collection:
+        query.where(
+          (def) =>
+              def.collectionId.equals(collectionId ?? '') &
+              def.bookId.isNull(),
+        );
+      case GlossaryScope.global:
+        query.where(
+          (def) => def.bookId.isNull() & def.collectionId.isNull(),
+        );
+    }
+    query.orderBy([
+      (def) => OrderingTerm(expression: def.sortOrder),
+      (def) => OrderingTerm(expression: def.createdAt),
+    ]);
+    return query.get();
+  }
+
+  Future<TermAttributeDefRow> addAttributeDef({
+    required String? bookId,
+    required String? collectionId,
+    required String typeKey,
+    required String label,
+    required GlossaryScope scope,
+  }) async {
+    final clean = label.trim();
+    if (clean.isEmpty) throw ArgumentError('选项名称不能为空。');
+    final existing = await attributeDefs(
+      bookId: bookId,
+      collectionId: collectionId,
+      typeKey: typeKey,
+      scope: scope,
+    );
+    for (final def in existing) {
+      if (def.label == clean) return def;
+    }
+    final id = _uuid.v4();
+    await _db.into(_db.termAttributeDefs).insert(
+      TermAttributeDefsCompanion.insert(
+        id: id,
+        bookId: Value(scope == GlossaryScope.book ? bookId : null),
+        collectionId: Value(
+          scope == GlossaryScope.collection ? collectionId : null,
+        ),
+        typeKey: typeKey,
+        optionKey: clean,
+        label: clean,
+        sortOrder: Value(existing.length),
+        createdAt: DateTime.now(),
+      ),
+    );
+    return (_db.select(_db.termAttributeDefs)
+          ..where((def) => def.id.equals(id)))
+        .getSingle();
+  }
+
+  Future<void> deleteAttributeDef(String id) async {
+    await (_db.delete(_db.termAttributeDefs)
+          ..where((def) => def.id.equals(id)))
+        .go();
+  }
+
   Future<void> ensureSampleTerms(String bookId) async {
     final existing = await termsForBook(bookId);
     final hasBookTerms = existing.any((term) => term.bookId == bookId);
@@ -157,45 +235,49 @@ class GlossaryRepository {
       const GlossaryTermDraft(
         source: 'Arya Stark',
         target: '艾莉亚·史塔克',
-        type: GlossaryTermType.character,
+        typeKey: 'character',
+        typeLabel: '角色名',
         scope: GlossaryScope.book,
-        gender: 'female',
-        species: 'human',
         note: '史塔克家族',
+        attributes: <String, String>{'gender': 'female', 'species': 'human'},
         variants: <String>['艾莉娅·史塔克', '阿莉亚·史塔克'],
       ),
       const GlossaryTermDraft(
         source: 'Arya',
         target: '艾莉亚',
-        type: GlossaryTermType.character,
+        typeKey: 'character',
+        typeLabel: '角色名',
         scope: GlossaryScope.book,
-        gender: 'female',
-        species: 'human',
+        attributes: <String, String>{'gender': 'female', 'species': 'human'},
       ),
       const GlossaryTermDraft(
         source: 'Winterfell',
         target: '临冬城',
-        type: GlossaryTermType.location,
+        typeKey: 'location',
+        typeLabel: '地名',
         scope: GlossaryScope.book,
-        region: '北境',
+        attributes: <String, String>{'region': '北境'},
       ),
       const GlossaryTermDraft(
         source: "Night's Watch",
         target: '守夜人',
-        type: GlossaryTermType.organization,
+        typeKey: 'organization',
+        typeLabel: '组织',
         scope: GlossaryScope.book,
-        orgKind: '军事修会',
+        attributes: <String, String>{'org_kind': '军事修会'},
       ),
       const GlossaryTermDraft(
         source: 'direwolf',
         target: '冰原狼',
-        type: GlossaryTermType.term,
+        typeKey: 'term',
+        typeLabel: '专名',
         scope: GlossaryScope.book,
       ),
       const GlossaryTermDraft(
         source: 'weirwood',
         target: '鱼梁木',
-        type: GlossaryTermType.term,
+        typeKey: 'term',
+        typeLabel: '专名',
         scope: GlossaryScope.book,
       ),
     ];
@@ -204,29 +286,53 @@ class GlossaryRepository {
     }
   }
 
+  Selectable<GlossaryTermRow> _termsQuery(BookRow book) {
+    final query = _db.select(_db.glossaryTerms);
+    final collectionId = book.collectionId;
+    query.where(
+      (term) =>
+          term.bookId.equals(book.id) |
+          (collectionId == null
+              ? const Constant(false)
+              : term.collectionId.equals(collectionId)) |
+          (term.bookId.isNull() & term.collectionId.isNull()),
+    );
+    return query;
+  }
+
   Future<List<GlossaryTerm>> _hydrate(List<GlossaryTermRow> rows) async {
     final ids = rows.map((row) => row.id).toList();
     final variants = await variantsForTerms(ids);
+    final labels = await _typeLabels();
     final mapped = rows
-        .map((row) => _map(row, variants[row.id] ?? const <String>[]))
+        .map(
+          (row) =>
+              _map(row, variants[row.id] ?? const <String>[], labels),
+        )
         .toList()
       ..sort((a, b) {
-        if (a.isGlobal != b.isGlobal) return a.isGlobal ? 1 : -1;
+        final byScope = _scopeRank(a.scope).compareTo(_scopeRank(b.scope));
+        if (byScope != 0) return byScope;
         final byPriority = b.priority.compareTo(a.priority);
         if (byPriority != 0) return byPriority;
         return b.updatedAt.compareTo(a.updatedAt);
       });
 
-    // Book-specific terms win over global terms with the same source/type.
     final seen = <String>{};
     final result = <GlossaryTerm>[];
     for (final term in mapped) {
-      final key = '${term.type.name}|${term.source.toLowerCase()}';
+      final key = '${term.typeKey}|${term.source.toLowerCase()}';
       if (!seen.add(key)) continue;
       result.add(term);
     }
     return result;
   }
+
+  int _scopeRank(GlossaryScope scope) => switch (scope) {
+    GlossaryScope.book => 0,
+    GlossaryScope.collection => 1,
+    GlossaryScope.global => 2,
+  };
 
   Future<List<String>> _variantsForTerm(String termId) async {
     final rows = await (_db.select(_db.termVariants)
@@ -235,31 +341,67 @@ class GlossaryRepository {
     return rows.map((row) => row.wrongText).toList(growable: false);
   }
 
-  GlossaryTerm _map(GlossaryTermRow row, List<String> variants) {
+  Future<Map<String, String>> _typeLabels() async {
+    final custom = await _db.select(_db.customTermTypes).get();
+    return <String, String>{
+      for (final type in builtInTermTypes) type.key: type.label,
+      for (final row in custom) row.key: row.label,
+    };
+  }
+
+  GlossaryTerm _map(
+    GlossaryTermRow row,
+    List<String> variants,
+    Map<String, String> typeLabels,
+  ) {
     return GlossaryTerm(
       id: row.id,
       bookId: row.bookId,
+      collectionId: row.collectionId,
       source: row.source,
       target: row.target,
-      type: GlossaryTermType.fromDb(row.type),
+      typeKey: row.type,
+      typeLabel: typeLabels[row.type] ?? termTypeLabelFor(row.type),
       note: row.note,
       priority: row.priority,
       active: row.active,
       caseSensitive: row.caseSensitive,
-      gender: row.gender,
-      species: row.species,
-      isNonhuman: row.isNonhuman,
-      region: row.region,
-      orgKind: row.orgKind,
+      attributes: _decodeAttributes(row),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       variants: variants,
     );
   }
 
-  String fingerprint(Iterable<GlossaryTerm> terms) {
-    final rows = terms.map((term) => term.fingerprintJson()).toList()
-      ..sort((a, b) => jsonEncode(a).compareTo(jsonEncode(b)));
-    return jsonEncode(rows);
+  Map<String, String> _decodeAttributes(GlossaryTermRow row) {
+    try {
+      final decoded = jsonDecode(row.attributes);
+      if (decoded is Map) {
+        final result = <String, String>{
+          for (final entry in decoded.entries)
+            if (entry.value is String && entry.value.toString().trim().isNotEmpty)
+              entry.key.toString(): entry.value.toString().trim(),
+        };
+        if (result.isNotEmpty) return result;
+      }
+    } catch (_) {
+      // Fall through to legacy fixed columns.
+    }
+
+    final legacy = <String, String>{};
+    if (row.gender?.trim().isNotEmpty ?? false) {
+      legacy['gender'] = row.gender!.trim();
+    }
+    if (row.species?.trim().isNotEmpty ?? false) {
+      legacy['species'] = row.species!.trim();
+    }
+    if (row.isNonhuman) legacy['nonhuman'] = 'yes';
+    if (row.region?.trim().isNotEmpty ?? false) {
+      legacy['region'] = row.region!.trim();
+    }
+    if (row.orgKind?.trim().isNotEmpty ?? false) {
+      legacy['org_kind'] = row.orgKind!.trim();
+    }
+    return legacy;
   }
 }

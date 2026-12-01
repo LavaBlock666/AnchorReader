@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
 import '../models/shelf_book.dart';
@@ -13,6 +14,7 @@ class BookRepository {
   BookRepository(this._db);
 
   final AppDatabase _db;
+  static const _uuid = Uuid();
 
   static const sampleAsset = 'assets/fixtures/anchor_sample.epub';
   static const sampleTitle = 'AnchorReader P0 Sample';
@@ -29,16 +31,17 @@ class BookRepository {
         _db.readingProgress,
         _db.readingProgress.bookId.equalsExp(_db.books.id),
       ),
+      leftOuterJoin(
+        _db.collections,
+        _db.collections.id.equalsExp(_db.books.collectionId),
+      ),
     ]);
     query.orderBy([
       OrderingTerm(
         expression: _db.books.lastOpenedAt,
         mode: OrderingMode.desc,
       ),
-      OrderingTerm(
-        expression: _db.books.addedAt,
-        mode: OrderingMode.desc,
-      ),
+      OrderingTerm(expression: _db.books.addedAt, mode: OrderingMode.desc),
     ]);
 
     return query.watch().map(
@@ -47,23 +50,115 @@ class BookRepository {
             (row) => _mapBook(
               row.readTable(_db.books),
               row.readTableOrNull(_db.readingProgress),
+              row.readTableOrNull(_db.collections),
             ),
           )
           .toList(growable: false),
     );
   }
 
+  Stream<List<CollectionRow>> watchCollections() {
+    final query = _db.select(_db.collections)
+      ..orderBy([
+        (collection) => OrderingTerm(expression: collection.createdAt),
+      ]);
+    return query.watch();
+  }
+
+  Future<List<CollectionRow>> collections() async {
+    final query = _db.select(_db.collections)
+      ..orderBy([
+        (collection) => OrderingTerm(expression: collection.createdAt),
+      ]);
+    return query.get();
+  }
+
+  Future<CollectionRow> createCollection(String name) async {
+    final clean = name.trim();
+    if (clean.isEmpty) throw ArgumentError('合集名称不能为空。');
+    final now = DateTime.now();
+    final id = _uuid.v4();
+    await _db.into(_db.collections).insert(
+      CollectionsCompanion.insert(
+        id: id,
+        name: clean,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    return (_db.select(_db.collections)
+          ..where((collection) => collection.id.equals(id)))
+        .getSingle();
+  }
+
+  Future<void> renameCollection(String id, String name) async {
+    final clean = name.trim();
+    if (clean.isEmpty) throw ArgumentError('合集名称不能为空。');
+    await (_db.update(_db.collections)
+          ..where((collection) => collection.id.equals(id)))
+        .write(
+          CollectionsCompanion(
+            name: Value(clean),
+            updatedAt: Value(DateTime.now()),
+          ),
+        );
+  }
+
+  Future<void> deleteCollection(String id) async {
+    await (_db.delete(_db.collections)
+          ..where((collection) => collection.id.equals(id)))
+        .go();
+  }
+
+  Future<void> moveBook(String bookId, String? collectionId) async {
+    await (_db.update(_db.books)..where((book) => book.id.equals(bookId)))
+        .write(BooksCompanion(collectionId: Value(collectionId)));
+  }
+
+  Future<void> deleteBook(String bookId) async {
+    final book = await _db.bookById(bookId);
+    if (book == null) return;
+    await (_db.delete(_db.books)..where((row) => row.id.equals(bookId))).go();
+
+    // Only delete the app's private copy. Never touch an imported original.
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final booksDir = Directory('${docs.path}/books').absolute;
+      final file = File(book.filePath).absolute;
+      final prefix = '${booksDir.path}${Platform.pathSeparator}';
+      if (file.path.startsWith(prefix) && await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {
+      // The database row is gone; leave an unreadable private file alone.
+    }
+  }
+
   Future<ShelfBook?> findBook(String id) async {
     final book = await _db.bookById(id);
     if (book == null) return null;
     final progress = await _db.progressFor(id);
-    return _mapBook(book, progress);
+    final collection = book.collectionId == null
+        ? null
+        : await (_db.select(_db.collections)
+              ..where(
+                (collection) => collection.id.equals(book.collectionId!),
+              ))
+            .getSingleOrNull();
+    return _mapBook(book, progress, collection);
   }
 
   Future<ShelfBook?> findSampleBook() async {
     final book = await _db.bookBySha256(await _sampleSha256());
     if (book == null) return null;
-    return _mapBook(book, await _db.progressFor(book.id));
+    final collection = book.collectionId == null
+        ? null
+        : await (_db.select(_db.collections)
+              ..where(
+                (collection) => collection.id.equals(book.collectionId!),
+              ))
+            .getSingleOrNull();
+    return _mapBook(book, await _db.progressFor(book.id), collection);
   }
 
   Future<void> ensureSampleBook() async {
@@ -98,8 +193,8 @@ class BookRepository {
   Future<ShelfBook> importPicked(PickedEpub picked) async {
     final existing = await _db.bookBySha256(picked.sha256);
     if (existing != null) {
-      final progress = await _db.progressFor(existing.id);
-      return _mapBook(existing, progress);
+      return await findBook(existing.id) ??
+          _mapBook(existing, await _db.progressFor(existing.id), null);
     }
 
     final id = picked.sha256.substring(0, 16);
@@ -118,7 +213,7 @@ class BookRepository {
     if (book == null) {
       throw StateError('导入后无法读取书籍记录。');
     }
-    return _mapBook(book, null);
+    return _mapBook(book, null, null);
   }
 
   Future<void> markOpened(String bookId) {
@@ -181,7 +276,11 @@ class BookRepository {
     return sha256.convert(data.buffer.asUint8List()).toString();
   }
 
-  ShelfBook _mapBook(BookRow book, ReadingProgressRow? progress) {
+  ShelfBook _mapBook(
+    BookRow book,
+    ReadingProgressRow? progress,
+    CollectionRow? collection,
+  ) {
     return ShelfBook(
       id: book.id,
       title: book.title,
@@ -190,6 +289,8 @@ class BookRepository {
       sha256: book.fileSha256,
       sizeBytes: book.fileSize,
       addedAt: book.addedAt,
+      collectionId: book.collectionId,
+      collectionName: collection?.name,
       lastOpenedAt: book.lastOpenedAt,
       cfi: progress?.cfi,
       cfiEnd: progress?.cfiEnd,

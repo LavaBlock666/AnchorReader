@@ -1,25 +1,29 @@
 import 'package:anchor_reader/domain/glossary/glossary_term.dart';
 import 'package:anchor_reader/domain/glossary/term_matcher.dart';
+import 'package:anchor_reader/domain/glossary/term_type.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 GlossaryTerm term({
   required String id,
   required String source,
   String target = '译名',
-  GlossaryTermType type = GlossaryTermType.character,
+  String typeKey = 'character',
   bool caseSensitive = false,
 }) {
   final now = DateTime(2026, 1, 1);
   return GlossaryTerm(
     id: id,
     bookId: 'book',
+    collectionId: null,
     source: source,
     target: target,
-    type: type,
+    typeKey: typeKey,
+    typeLabel: termTypeLabelFor(typeKey),
     note: '',
     priority: 0,
     active: true,
     caseSensitive: caseSensitive,
+    attributes: const <String, String>{},
     createdAt: now,
     updatedAt: now,
   );
@@ -55,7 +59,7 @@ void main() {
           id: '1',
           source: 'Night Watch',
           caseSensitive: true,
-          type: GlossaryTermType.organization,
+          typeKey: 'organization',
         ),
       ],
     );
@@ -69,7 +73,7 @@ void main() {
       (index) => term(
         id: 'term-$index',
         source: 'Name$index',
-        type: GlossaryTermType.term,
+        typeKey: 'term',
       ),
     );
     final text = terms.map((t) => t.source).join(' ');

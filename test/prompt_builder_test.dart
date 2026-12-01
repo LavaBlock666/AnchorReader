@@ -1,36 +1,33 @@
 import 'package:anchor_reader/domain/glossary/glossary_term.dart';
-import 'package:characters/characters.dart';
 import 'package:anchor_reader/domain/glossary/term_matcher.dart';
+import 'package:anchor_reader/domain/glossary/term_type.dart';
 import 'package:anchor_reader/domain/translation/prompt_budget.dart';
 import 'package:anchor_reader/domain/translation/prompt_builder.dart';
+import 'package:characters/characters.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 GlossaryTerm term({
   required String id,
   required String source,
   required String target,
-  GlossaryTermType type = GlossaryTermType.character,
-  String? gender,
-  String? species,
-  String? region,
-  String? orgKind,
+  String typeKey = 'character',
+  Map<String, String> attributes = const <String, String>{},
   String note = '',
 }) {
   final now = DateTime(2026, 1, 1);
   return GlossaryTerm(
     id: id,
     bookId: 'book',
+    collectionId: null,
     source: source,
     target: target,
-    type: type,
+    typeKey: typeKey,
+    typeLabel: termTypeLabelFor(typeKey),
     note: note,
     priority: 0,
     active: true,
     caseSensitive: false,
-    gender: gender,
-    species: species,
-    region: region,
-    orgKind: orgKind,
+    attributes: attributes,
     createdAt: now,
     updatedAt: now,
   );
@@ -43,24 +40,21 @@ void main() {
         id: '1',
         source: 'Arya Stark',
         target: '艾莉亚·史塔克',
-        gender: 'female',
-        species: 'human',
+        attributes: const {'gender': 'female', 'species': 'human'},
       ),
       term(
         id: '2',
         source: 'Winterfell',
         target: '临冬城',
-        type: GlossaryTermType.location,
-        region: '北境',
+        typeKey: 'location',
       ),
       term(
         id: '3',
         source: 'Night Watch',
         target: '守夜人',
-        type: GlossaryTermType.organization,
-        orgKind: '军事修会',
+        typeKey: 'organization',
       ),
-      term(id: '4', source: 'unused', target: '未使用', type: GlossaryTermType.term),
+      term(id: '4', source: 'unused', target: '未使用', typeKey: 'term'),
     ];
     final source = 'Arya Stark left Winterfell. The Night Watch watched.';
     final matches = TermMatcher().match(source, terms);
@@ -87,7 +81,7 @@ void main() {
       id: '1',
       source: 'LongName',
       target: '长译名' * 100,
-      type: GlossaryTermType.term,
+      typeKey: 'term',
       note: 'x' * 300,
     );
     final result = PromptBuilder().build(
@@ -110,7 +104,7 @@ void main() {
         id: 'term-$index',
         source: 'Name$index',
         target: '名$index',
-        type: GlossaryTermType.term,
+        typeKey: 'term',
       ),
     );
     final source = terms.map((term) => term.source).join(' ');

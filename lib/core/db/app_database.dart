@@ -7,12 +7,15 @@ part 'app_database.g.dart';
 
 @DriftDatabase(
   tables: [
+    Collections,
     Books,
     ReadingProgress,
     AppSettings,
     GlossaryTerms,
     TermVariants,
     Translations,
+    CustomTermTypes,
+    TermAttributeDefs,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -21,7 +24,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -33,6 +36,14 @@ class AppDatabase extends _$AppDatabase {
         await m.createTable(glossaryTerms);
         await m.createTable(termVariants);
         await m.createTable(translations);
+      }
+      if (from < 3) {
+        await m.createTable(collections);
+        await m.addColumn(books, books.collectionId);
+        await m.addColumn(glossaryTerms, glossaryTerms.collectionId);
+        await m.addColumn(glossaryTerms, glossaryTerms.attributes);
+        await m.createTable(customTermTypes);
+        await m.createTable(termAttributeDefs);
       }
     },
     beforeOpen: (details) async {

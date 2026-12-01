@@ -2,14 +2,14 @@
 
 离线优先的英文小说阅读器。目标是把英文小说中的专有名词、种族名和世界设定稳定地带进中文译文，而不是把整本书交给一个会反复改名的通用机翻。
 
-**当前状态：P0.2 通过（本地 GGUF 模型加载、类型化术语库、当前页双语对照、选择性术语注入、译文缓存）。**
+**当前状态：P0.2 通过，并加入书架合集/删除、本书/本合集术语作用域与自定义术语选项。**
 
 ## 技术栈
 
 - Flutter 3.50.1 / Dart 3.14.0
 - 阅读器：`flutter_epub_viewer` 2.2.1（epub.js + WebView，原生 CFI）
 - 本地推理：`llamadart` 0.23.1（llama.cpp CPU）
-- 数据库：Drift + SQLite，schemaVersion = 2
+- 数据库：Drift + SQLite，schemaVersion = 3
 - 状态：Riverpod
 - 本地模型：`models/Hy-MT3-1.8B-Q8_0.gguf`
   - SHA-256：`03E246991A57D31FE01AC203331E032EABD327FFD0098E570411B811F6119AF8`
@@ -60,13 +60,13 @@ adb push models\Hy-MT3-1.8B-Q8_0.gguf /data/local/tmp/
 
 | 产物 | 大小 | 用途 |
 |---|---:|---|
-| `build/app/outputs/flutter-apk/app-release.apk` | 72.9 MiB (76,453,911 B) | Redmi K70 / arm64 真机 |
+| `build/app/outputs/flutter-apk/app-release.apk` | 73.0 MiB (76,519,747 B) | Redmi K70 / arm64 真机 |
 | `build/app/outputs/flutter-apk/app-debug.apk` | 约 261 MiB | 调试 |
 
 当前 release SHA-256：
 
 ```text
-149F1426A2202E8E8B30C88FCD59A9E8CF4CA39661D69F2C575924B8F1B984E4
+DB8B6EC5C748F927AFCE1A0E492063B387E96CD334C5508E0A62B0EC359188CD
 ```
 
 Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；应用代码不发起外部网络请求。
@@ -81,7 +81,10 @@ Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；
 - Prompt：按 Hy-MT3 官方术语模板，中文指令、无 system prompt、无 few-shot 示例；术语 ≤10 条、单条 ≤150 字符、Prompt 硬上限 12000 字符。
 - 后处理：清除模型回显的词汇表/来源标签/前言；错误变体替换；漏译专名警告。
 - UI：当前页按段落/句组切块，双语面板逐块显示；缓存命中标记；修改术语后相关块自动失效。
-- 测试：22 个单元/数据库测试通过，`flutter analyze` 无问题。
+- 书架合集：新建/重命名/删除合集，书籍移动，合集内书籍分组；删除书籍只删应用内副本、进度和术语。
+- 术语作用域：本书 / 本合集；合集术语对该合集内所有书生效，本书术语优先。
+- 术语选项：角色名默认只显示“性别”；种族、阵营等通过“附加选项”添加，并按本书/本合集 + 类型记忆；支持自定义新类型。
+- 测试：27 个单元/数据库/Widget 测试通过，`flutter analyze` 无问题。
 
 ### 截图
 
@@ -109,12 +112,14 @@ Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；
 - 译文只能整块重译，尚未做局部编辑、修复日志和世界书（P0.3/P1）。
 - 第三方 EPUB 的 ZIP/container/OPF 预校验尚未加入；《特殊旅馆》在当前 debug 构建可打开，但仍需导入期校验。
 - 16GB Redmi K70 上 release 加载模型后 PSS 约 4.27 GB（RSS 4.49 GB）；长时间稳定性测试在 P3。
+- 旧版“全局”术语仍作为兼容数据保留，卡片显示“全局（旧）”；新建术语只能选本书或本合集。
 
 ## 文档
 
 - [P0.0 环境与冒烟](docs/p0.0-report.md)
 - [P0.1 持久化报告](docs/p0.1-report.md)
 - [P0.2 本地翻译报告](docs/p0.2-report.md)
+- [P0.2.1 合集与术语变更](docs/p0.2.1-report.md)
 - [阅读器选型 ADR](docs/0001-reader-engine.md)
 
 ## 下一步（P0.3）

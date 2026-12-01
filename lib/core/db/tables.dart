@@ -1,5 +1,16 @@
 import 'package:drift/drift.dart';
 
+@DataClassName('CollectionRow')
+class Collections extends Table {
+  TextColumn get id => text()();
+  TextColumn get name => text()();
+  DateTimeColumn get createdAt => dateTime()();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
 @DataClassName('BookRow')
 class Books extends Table {
   TextColumn get id => text()();
@@ -9,6 +20,8 @@ class Books extends Table {
   TextColumn get fileSha256 => text().unique()();
   IntColumn get fileSize => integer()();
   TextColumn get coverPath => text().nullable()();
+  TextColumn get collectionId =>
+      text().nullable().references(Collections, #id, onDelete: KeyAction.setNull)();
   DateTimeColumn get addedAt => dateTime()();
   DateTimeColumn get lastOpenedAt => dateTime().nullable()();
 
@@ -39,13 +52,16 @@ class AppSettings extends Table {
   Set<Column> get primaryKey => {key};
 }
 
-/// One glossary entry. Type-specific attributes live in separate nullable
-/// columns and are only serialized for the matching type.
+/// One glossary entry. Attributes are a JSON object so custom term types and
+/// user-defined options do not require a schema migration.
 @DataClassName('GlossaryTermRow')
 class GlossaryTerms extends Table {
   TextColumn get id => text()();
   TextColumn get bookId =>
       text().nullable().references(Books, #id, onDelete: KeyAction.cascade)();
+  TextColumn get collectionId => text()
+      .nullable()
+      .references(Collections, #id, onDelete: KeyAction.cascade)();
   TextColumn get source => text()();
   TextColumn get target => text()();
   TextColumn get type => text()();
@@ -54,16 +70,14 @@ class GlossaryTerms extends Table {
   BoolColumn get active => boolean().withDefault(const Constant(true))();
   BoolColumn get caseSensitive =>
       boolean().withDefault(const Constant(false))();
+  TextColumn get attributes => text().withDefault(const Constant('{}'))();
 
-  // character-only
+  // Legacy fixed columns kept for v2 data compatibility. New entries use
+  // attributes; hydration falls back to these fields when attributes is '{}'.
   TextColumn get gender => text().nullable()();
   TextColumn get species => text().nullable()();
   BoolColumn get isNonhuman => boolean().withDefault(const Constant(false))();
-
-  // location-only
   TextColumn get region => text().nullable()();
-
-  // organization-only
   TextColumn get orgKind => text().nullable()();
 
   DateTimeColumn get createdAt => dateTime()();
@@ -105,6 +119,34 @@ class Translations extends Table {
   BoolColumn get userEdited => boolean().withDefault(const Constant(false))();
   DateTimeColumn get createdAt => dateTime()();
   DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+@DataClassName('CustomTermTypeRow')
+class CustomTermTypes extends Table {
+  TextColumn get key => text()();
+  TextColumn get label => text()();
+  DateTimeColumn get createdAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {key};
+}
+
+@DataClassName('TermAttributeDefRow')
+class TermAttributeDefs extends Table {
+  TextColumn get id => text()();
+  TextColumn get bookId =>
+      text().nullable().references(Books, #id, onDelete: KeyAction.cascade)();
+  TextColumn get collectionId => text()
+      .nullable()
+      .references(Collections, #id, onDelete: KeyAction.cascade)();
+  TextColumn get typeKey => text()();
+  TextColumn get optionKey => text()();
+  TextColumn get label => text()();
+  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
+  DateTimeColumn get createdAt => dateTime()();
 
   @override
   Set<Column> get primaryKey => {id};

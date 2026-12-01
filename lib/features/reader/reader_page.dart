@@ -193,6 +193,8 @@ class _ReaderPageState extends State<ReaderPage> {
         builder: (_) => GlossaryPage(
           bookId: widget.book.id,
           bookTitle: widget.book.title,
+          collectionId: widget.book.collectionId,
+          collectionName: widget.book.collectionName,
         ),
       ),
     );

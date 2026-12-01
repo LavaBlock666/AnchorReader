@@ -1,4 +1,5 @@
 import 'package:anchor_reader/core/db/app_database.dart';
+import 'package:anchor_reader/data/repositories/book_repository.dart';
 import 'package:anchor_reader/data/repositories/glossary_repository.dart';
 import 'package:anchor_reader/data/repositories/translation_repository.dart';
 import 'package:anchor_reader/domain/glossary/glossary_term.dart';
@@ -9,11 +10,14 @@ void main() {
   late AppDatabase db;
   late GlossaryRepository glossary;
   late TranslationRepository translations;
+  late BookRepository books;
+  late String collectionId;
 
   setUp(() async {
     db = AppDatabase.forTesting(NativeDatabase.memory());
     glossary = GlossaryRepository(db);
     translations = TranslationRepository(db);
+    books = BookRepository(db);
     await db.insertBook(
       BooksCompanion.insert(
         id: 'book-1',
@@ -24,31 +28,37 @@ void main() {
         addedAt: DateTime(2026, 1, 1),
       ),
     );
+    final collection = await books.createCollection('测试合集');
+    collectionId = collection.id;
+    await books.moveBook('book-1', collectionId);
   });
 
   tearDown(() async {
     await db.close();
   });
 
-  test('book term overrides global term with same source', () async {
+  test('book term overrides collection term with same source', () async {
     await glossary.upsert(
-      bookId: null,
+      bookId: 'book-1',
+      collectionId: collectionId,
       draft: const GlossaryTermDraft(
         source: 'Arya Stark',
-        target: '全局译名',
-        type: GlossaryTermType.character,
-        scope: GlossaryScope.global,
+        target: '合集译名',
+        typeKey: 'character',
+        typeLabel: '角色名',
+        scope: GlossaryScope.collection,
       ),
     );
     await glossary.upsert(
       bookId: 'book-1',
+      collectionId: collectionId,
       draft: const GlossaryTermDraft(
         source: 'Arya Stark',
         target: '艾莉亚·史塔克',
-        type: GlossaryTermType.character,
+        typeKey: 'character',
+        typeLabel: '角色名',
         scope: GlossaryScope.book,
-        gender: 'female',
-        species: 'human',
+        attributes: <String, String>{'gender': 'female'},
         variants: ['艾莉娅·史塔克'],
       ),
     );
@@ -56,17 +66,20 @@ void main() {
     final terms = await glossary.termsForBook('book-1');
     expect(terms, hasLength(1));
     expect(terms.single.target, '艾莉亚·史塔克');
+    expect(terms.single.scope, GlossaryScope.book);
     expect(terms.single.variants, ['艾莉娅·史塔克']);
-    expect(terms.single.promptLine(), contains('gender=female'));
+    expect(terms.single.promptLine(), contains('性别=female'));
   });
 
   test('term edit replaces variants and changes update time', () async {
     final first = await glossary.upsert(
       bookId: 'book-1',
+      collectionId: collectionId,
       draft: const GlossaryTermDraft(
         source: 'Winterfell',
         target: '临冬城',
-        type: GlossaryTermType.location,
+        typeKey: 'location',
+        typeLabel: '地名',
         scope: GlossaryScope.book,
         variants: ['冬天的城'],
       ),
@@ -74,17 +87,23 @@ void main() {
     final second = await glossary.upsert(
       id: first.id,
       bookId: 'book-1',
+      collectionId: collectionId,
       draft: const GlossaryTermDraft(
         source: 'Winterfell',
         target: '临冬城',
-        type: GlossaryTermType.location,
+        typeKey: 'location',
+        typeLabel: '地名',
         scope: GlossaryScope.book,
         variants: ['冬城'],
       ),
     );
     expect(second.id, first.id);
     expect(second.variants, ['冬城']);
-    expect(second.updatedAt.isAfter(first.updatedAt) || second.updatedAt == first.updatedAt, isTrue);
+    expect(
+      second.updatedAt.isAfter(first.updatedAt) ||
+          second.updatedAt == first.updatedAt,
+      isTrue,
+    );
   });
 
   test('sample terms seed and translation cache round-trip', () async {
@@ -110,5 +129,91 @@ void main() {
     final cached = await translations.byId('cache-1');
     expect(cached?.targetText, '艾莉亚·史塔克');
     expect(cached?.cfiStart, 'epubcfi(/6/2!/4/2/14/1:0)');
+  });
+
+  test('watchForBook filters to the requested book', () async {
+    await glossary.upsert(
+      bookId: 'book-1',
+      collectionId: collectionId,
+      draft: const GlossaryTermDraft(
+        source: 'Arya',
+        target: '艾莉亚',
+        typeKey: 'character',
+        typeLabel: '角色名',
+        scope: GlossaryScope.book,
+      ),
+    );
+    final terms = await glossary.watchForBook('book-1').first;
+    expect(terms, hasLength(1));
+  });
+
+  test('attribute options are scoped and custom types persist', () async {
+    final def = await glossary.addAttributeDef(
+      bookId: 'book-1',
+      collectionId: collectionId,
+      typeKey: 'character',
+      label: '种族',
+      scope: GlossaryScope.book,
+    );
+    final defs = await glossary.attributeDefs(
+      bookId: 'book-1',
+      collectionId: collectionId,
+      typeKey: 'character',
+      scope: GlossaryScope.book,
+    );
+    expect(defs.map((row) => row.id), contains(def.id));
+    expect(defs.map((row) => row.label), contains('种族'));
+
+    final custom = await glossary.addCustomType('魔法体系');
+    final types = await glossary.types();
+    expect(types.map((type) => type.key), contains(custom.key));
+    expect(types.map((type) => type.label), contains('魔法体系'));
+  });
+
+  test('deleting a collection detaches books and removes collection terms', () async {
+    await glossary.upsert(
+      bookId: 'book-1',
+      collectionId: collectionId,
+      draft: const GlossaryTermDraft(
+        source: 'Winterfell',
+        target: '临冬城',
+        typeKey: 'location',
+        typeLabel: '地名',
+        scope: GlossaryScope.collection,
+      ),
+    );
+    await books.deleteCollection(collectionId);
+
+    final book = await db.bookById('book-1');
+    expect(book?.collectionId, isNull);
+    final terms = await glossary.termsForBook('book-1');
+    expect(terms, isEmpty);
+  });
+
+  test('deleting a book cascades progress and book terms', () async {
+    await glossary.upsert(
+      bookId: 'book-1',
+      collectionId: collectionId,
+      draft: const GlossaryTermDraft(
+        source: 'Arya',
+        target: '艾莉亚',
+        typeKey: 'character',
+        typeLabel: '角色名',
+        scope: GlossaryScope.book,
+      ),
+    );
+    await db.saveProgress(
+      ReadingProgressCompanion.insert(
+        bookId: 'book-1',
+        cfi: 'epubcfi(/6/2!/4/2/14/1:0)',
+        updatedAt: DateTime(2026, 1, 1),
+      ),
+    );
+
+    await books.deleteBook('book-1');
+
+    expect(await db.bookById('book-1'), isNull);
+    expect(await db.progressFor('book-1'), isNull);
+    expect(await glossary.termsForBook('book-1'), isEmpty);
   });
 }

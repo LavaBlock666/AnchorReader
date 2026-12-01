@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/db/app_database.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/services/book_import_service.dart';
 import '../reader/reader_page.dart';
@@ -95,9 +96,169 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
   }
 
+  Future<String?> _askText(String title, String hint) async {
+    final controller = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          decoration: InputDecoration(hintText: hint),
+          onSubmitted: (value) {
+            FocusScope.of(context).unfocus();
+            Navigator.of(context).pop(value);
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              FocusScope.of(context).unfocus();
+              Navigator.of(context).pop(controller.text);
+            },
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    Future<void>.delayed(const Duration(milliseconds: 400), controller.dispose);
+    return result;
+  }
+
+  Future<CollectionRow?> _createCollection() async {
+    final name = await _askText('新建合集', '例如：冰与火之歌');
+    if (name == null || name.trim().isEmpty) return null;
+    try {
+      return await ref.read(bookRepositoryProvider).createCollection(name);
+    } catch (error) {
+      if (!mounted) return null;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('创建合集失败：$error')),
+      );
+      return null;
+    }
+  }
+
+  Future<void> _renameCollection(CollectionRow collection) async {
+    final name = await _askText('重命名合集', collection.name);
+    if (name == null || name.trim().isEmpty) return;
+    await ref.read(bookRepositoryProvider).renameCollection(
+      collection.id,
+      name,
+    );
+  }
+
+  Future<void> _deleteCollection(CollectionRow collection) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('删除合集'),
+        content: Text(
+          '“${collection.name}”内的书会移到未分类；'
+          '本合集的术语会一并删除，书籍本身不会被删除。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('删除合集'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await ref.read(bookRepositoryProvider).deleteCollection(collection.id);
+  }
+
+  Future<void> _moveBook(ShelfBook book) async {
+    final repository = ref.read(bookRepositoryProvider);
+    final collections = await repository.collections();
+    if (!mounted) return;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text('移动《${book.title}》'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('__none__'),
+            child: const ListTile(
+              leading: Icon(Icons.folder_off_outlined),
+              title: Text('未分类'),
+            ),
+          ),
+          for (final collection in collections)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop(collection.id),
+              child: ListTile(
+                leading: const Icon(Icons.folder_outlined),
+                title: Text(collection.name),
+              ),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop('__new__'),
+            child: const ListTile(
+              leading: Icon(Icons.create_new_folder_outlined),
+              title: Text('＋ 新建合集'),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (choice == null) return;
+    String? target;
+    if (choice == '__none__') {
+      target = null;
+    } else if (choice == '__new__') {
+      final collection = await _createCollection();
+      if (collection == null) return;
+      target = collection.id;
+    } else {
+      target = choice;
+    }
+    await repository.moveBook(book.id, target);
+  }
+
+  Future<void> _deleteBook(ShelfBook book) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('从书架删除'),
+        content: Text(
+          '确定删除《${book.title}》？\n'
+          '应用内的副本、阅读进度和本书术语会删除；原始 EPUB 不受影响。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await ref.read(bookRepositoryProvider).deleteBook(book.id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已从书架删除《${book.title}》')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final shelf = ref.watch(shelfProvider);
+    final collections =
+        ref.watch(collectionsProvider).asData?.value ?? const <CollectionRow>[];
     return Scaffold(
       appBar: AppBar(
         title: const Column(
@@ -128,45 +289,88 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             child: Text('书架读取失败：$error'),
           ),
         ),
-        data: (books) => RefreshIndicator(
-          onRefresh: _seedSample,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-            children: [
-              _IntroCard(
-                importing: _importing,
-                onImport: _importEpub,
-                onOpenSample: _openSample,
-              ),
-              const SizedBox(height: 24),
-              Row(
-                children: [
-                  Text('书架', style: Theme.of(context).textTheme.titleLarge),
-                  const Spacer(),
-                  Text(
-                    '${books.length} 本',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              if (books.isEmpty)
-                const _EmptyShelf()
-              else
-                ...books.map(
-                  (book) => Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: _BookTile(
-                      book: book,
-                      onTap: () => _openBook(book),
-                    ),
-                  ),
+        data: (books) {
+          final grouped = <String, List<ShelfBook>>{
+            for (final collection in collections) collection.id: <ShelfBook>[],
+          };
+          final uncategorized = <ShelfBook>[];
+          for (final book in books) {
+            final group = book.collectionId == null
+                ? null
+                : grouped[book.collectionId];
+            if (group == null) {
+              uncategorized.add(book);
+            } else {
+              group.add(book);
+            }
+          }
+          return RefreshIndicator(
+            onRefresh: _seedSample,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+              children: [
+                _IntroCard(
+                  importing: _importing,
+                  onImport: _importEpub,
+                  onOpenSample: _openSample,
                 ),
-              const SizedBox(height: 24),
-              const _MilestoneCard(),
-            ],
-          ),
-        ),
+                const SizedBox(height: 24),
+                Row(
+                  children: [
+                    Text('书架', style: Theme.of(context).textTheme.titleLarge),
+                    const Spacer(),
+                    Text(
+                      '${books.length} 本',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(width: 8),
+                    TextButton.icon(
+                      onPressed: _createCollection,
+                      icon: const Icon(
+                        Icons.create_new_folder_outlined,
+                        size: 18,
+                      ),
+                      label: const Text('新建合集'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                if (books.isEmpty && collections.isEmpty)
+                  const _EmptyShelf()
+                else ...[
+                  for (final collection in collections)
+                    _CollectionSection(
+                      collection: collection,
+                      books: grouped[collection.id] ?? const <ShelfBook>[],
+                      onOpenBook: _openBook,
+                      onMoveBook: _moveBook,
+                      onDeleteBook: _deleteBook,
+                      onRename: () => _renameCollection(collection),
+                      onDelete: () => _deleteCollection(collection),
+                    ),
+                  if (uncategorized.isNotEmpty) ...[
+                    _ShelfSectionHeader(
+                      title: '未分类',
+                      count: uncategorized.length,
+                    ),
+                    for (final book in uncategorized)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _BookTile(
+                          book: book,
+                          onTap: () => _openBook(book),
+                          onMove: () => _moveBook(book),
+                          onDelete: () => _deleteBook(book),
+                        ),
+                      ),
+                  ],
+                ],
+                const SizedBox(height: 24),
+                const _MilestoneCard(),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -251,10 +455,17 @@ class _IntroCard extends StatelessWidget {
 }
 
 class _BookTile extends StatelessWidget {
-  const _BookTile({required this.book, required this.onTap});
+  const _BookTile({
+    required this.book,
+    required this.onTap,
+    this.onMove,
+    this.onDelete,
+  });
 
   final ShelfBook book;
   final VoidCallback onTap;
+  final VoidCallback? onMove;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -330,13 +541,138 @@ class _BookTile extends StatelessWidget {
                   ],
                 ),
               ),
-              const Padding(
-                padding: EdgeInsets.only(top: 20),
-                child: Icon(Icons.chevron_right_rounded),
+              PopupMenuButton<String>(
+                tooltip: '书籍操作',
+                onSelected: (value) {
+                  if (value == 'move') onMove?.call();
+                  if (value == 'delete') onDelete?.call();
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'move', child: Text('移动到合集')),
+                  PopupMenuItem(value: 'delete', child: Text('从书架删除')),
+                ],
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _CollectionSection extends StatelessWidget {
+  const _CollectionSection({
+    required this.collection,
+    required this.books,
+    required this.onOpenBook,
+    required this.onMoveBook,
+    required this.onDeleteBook,
+    required this.onRename,
+    required this.onDelete,
+  });
+
+  final CollectionRow collection;
+  final List<ShelfBook> books;
+  final void Function(ShelfBook) onOpenBook;
+  final void Function(ShelfBook) onMoveBook;
+  final void Function(ShelfBook) onDeleteBook;
+  final VoidCallback onRename;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _ShelfSectionHeader(
+          title: collection.name,
+          count: books.length,
+          onRename: onRename,
+          onDelete: onDelete,
+        ),
+        if (books.isEmpty)
+          const _EmptyCollection()
+        else
+          for (final book in books)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _BookTile(
+                book: book,
+                onTap: () => onOpenBook(book),
+                onMove: () => onMoveBook(book),
+                onDelete: () => onDeleteBook(book),
+              ),
+            ),
+      ],
+    );
+  }
+}
+
+class _ShelfSectionHeader extends StatelessWidget {
+  const _ShelfSectionHeader({
+    required this.title,
+    required this.count,
+    this.onRename,
+    this.onDelete,
+  });
+
+  final String title;
+  final int count;
+  final VoidCallback? onRename;
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12, bottom: 8),
+      child: Row(
+        children: [
+          Icon(
+            onRename == null ? Icons.inbox_outlined : Icons.folder_outlined,
+            size: 19,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: 7),
+          Flexible(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text('· $count', style: theme.textTheme.bodySmall),
+          const Spacer(),
+          if (onRename != null || onDelete != null)
+            PopupMenuButton<String>(
+              tooltip: '合集操作',
+              onSelected: (value) {
+                if (value == 'rename') onRename?.call();
+                if (value == 'delete') onDelete?.call();
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'rename', child: Text('重命名合集')),
+                PopupMenuItem(value: 'delete', child: Text('删除合集')),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyCollection extends StatelessWidget {
+  const _EmptyCollection();
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 26, bottom: 10),
+      child: Text(
+        '空合集。用书籍右侧菜单把书移进来。',
+        style: Theme.of(context).textTheme.bodySmall,
       ),
     );
   }
@@ -389,7 +725,7 @@ class _MilestoneCard extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             const _CheckLine('Drift schema v2 迁移保留书架与 CFI'),
-            const _CheckLine('类型化术语、本书/全局作用域、错误变体'),
+            const _CheckLine('类型化术语、本书/本合集作用域、错误变体'),
             const _CheckLine('当前页本地翻译，术语注入 ≤ 10 条'),
             const _CheckLine('译文缓存；修改术语后自动失效'),
             const _CheckLine('16GB Redmi K70 真机验证'),

@@ -2,17 +2,23 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../data/repositories/glossary_repository.dart';
 import '../../domain/glossary/glossary_term.dart';
+import '../../domain/glossary/term_type.dart';
 
 class GlossaryPage extends ConsumerStatefulWidget {
   const GlossaryPage({
     super.key,
     required this.bookId,
     required this.bookTitle,
+    this.collectionId,
+    this.collectionName,
   });
 
   final String bookId;
   final String bookTitle;
+  final String? collectionId;
+  final String? collectionName;
 
   @override
   ConsumerState<GlossaryPage> createState() => _GlossaryPageState();
@@ -20,15 +26,26 @@ class GlossaryPage extends ConsumerStatefulWidget {
 
 class _GlossaryPageState extends ConsumerState<GlossaryPage> {
   Future<void> _edit([GlossaryTerm? term]) async {
+    final repository = ref.read(glossaryRepositoryProvider);
+    final types = await repository.types();
+    if (!mounted) return;
     final result = await showDialog<_TermEditResult>(
       context: context,
-      builder: (_) => _TermEditorDialog(term: term),
+      builder: (_) => _TermEditorDialog(
+        term: term,
+        bookId: widget.bookId,
+        collectionId: widget.collectionId,
+        collectionName: widget.collectionName,
+        repository: repository,
+        types: types,
+      ),
     );
     if (result == null) return;
     try {
-      await ref.read(glossaryRepositoryProvider).upsert(
+      await repository.upsert(
         id: term?.id,
         bookId: widget.bookId,
+        collectionId: widget.collectionId,
         draft: result.draft,
       );
       if (!mounted) return;
@@ -75,7 +92,9 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
           children: [
             const Text('术语库'),
             Text(
-              widget.bookTitle,
+              widget.collectionName == null
+                  ? widget.bookTitle
+                  : '${widget.bookTitle} · ${widget.collectionName}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w400),
@@ -97,7 +116,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
                     const Icon(Icons.translate_rounded, size: 42),
                     const SizedBox(height: 12),
                     const Text(
-                      '还没有术语。添加人名、地名或组织名，翻译时只会注入本段实际出现的条目。',
+                      '还没有术语。添加角色名、地名或组织名，翻译时只会注入本段实际出现的条目。',
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: 16),
@@ -166,7 +185,7 @@ class _TermCard extends StatelessWidget {
                     children: [
                       Chip(
                         visualDensity: VisualDensity.compact,
-                        label: Text(term.type.label),
+                        label: Text(term.typeLabel),
                       ),
                       Chip(
                         visualDensity: VisualDensity.compact,
@@ -202,10 +221,10 @@ class _TermCard extends StatelessWidget {
                     const SizedBox(height: 3),
                     Text(term.note, style: theme.textTheme.bodySmall),
                   ],
-                  if (_attributes(term).isNotEmpty) ...[
+                  if (term.attributeSummary.isNotEmpty) ...[
                     const SizedBox(height: 3),
                     Text(
-                      _attributes(term),
+                      term.attributeSummary,
                       style: theme.textTheme.labelSmall,
                     ),
                   ],
@@ -236,28 +255,6 @@ class _TermCard extends StatelessWidget {
       ),
     );
   }
-
-  String _attributes(GlossaryTerm term) {
-    final values = <String>[];
-    if (term.type == GlossaryTermType.character) {
-      if (term.isNonhuman) values.add('非人类');
-      if (term.gender?.trim().isNotEmpty ?? false) {
-        values.add('性别：${term.gender}');
-      }
-      if (term.species?.trim().isNotEmpty ?? false) {
-        values.add('种族：${term.species}');
-      }
-    } else if (term.type == GlossaryTermType.location) {
-      if (term.region?.trim().isNotEmpty ?? false) {
-        values.add('地区：${term.region}');
-      }
-    } else if (term.type == GlossaryTermType.organization) {
-      if (term.orgKind?.trim().isNotEmpty ?? false) {
-        values.add('类型：${term.orgKind}');
-      }
-    }
-    return values.join(' · ');
-  }
 }
 
 class _TermEditResult {
@@ -266,10 +263,29 @@ class _TermEditResult {
   final GlossaryTermDraft draft;
 }
 
+class _OptionDef {
+  const _OptionDef({required this.key, required this.label});
+
+  final String key;
+  final String label;
+}
+
 class _TermEditorDialog extends StatefulWidget {
-  const _TermEditorDialog({this.term});
+  const _TermEditorDialog({
+    this.term,
+    required this.bookId,
+    required this.collectionId,
+    required this.collectionName,
+    required this.repository,
+    required this.types,
+  });
 
   final GlossaryTerm? term;
+  final String bookId;
+  final String? collectionId;
+  final String? collectionName;
+  final GlossaryRepository repository;
+  final List<TermTypeDef> types;
 
   @override
   State<_TermEditorDialog> createState() => _TermEditorDialogState();
@@ -279,14 +295,15 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
   late final TextEditingController _source;
   late final TextEditingController _target;
   late final TextEditingController _note;
-  late final TextEditingController _gender;
-  late final TextEditingController _species;
-  late final TextEditingController _region;
-  late final TextEditingController _orgKind;
   late final TextEditingController _variants;
-  late GlossaryTermType _type;
+  late final TextEditingController _gender;
+  final Map<String, TextEditingController> _attributeControllers = {};
+  late List<TermTypeDef> _types;
+  late String _typeKey;
+  late String _typeLabel;
   late GlossaryScope _scope;
-  late bool _isNonhuman;
+  List<_OptionDef> _options = const [];
+  bool _loadingOptions = false;
 
   @override
   void initState() {
@@ -295,14 +312,16 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     _source = TextEditingController(text: term?.source ?? '');
     _target = TextEditingController(text: term?.target ?? '');
     _note = TextEditingController(text: term?.note ?? '');
-    _gender = TextEditingController(text: term?.gender ?? '');
-    _species = TextEditingController(text: term?.species ?? '');
-    _region = TextEditingController(text: term?.region ?? '');
-    _orgKind = TextEditingController(text: term?.orgKind ?? '');
     _variants = TextEditingController(text: term?.variants.join(', ') ?? '');
-    _type = term?.type ?? GlossaryTermType.character;
-    _scope = term?.isGlobal == true ? GlossaryScope.global : GlossaryScope.book;
-    _isNonhuman = term?.isNonhuman ?? false;
+    _gender = TextEditingController(text: term?.attributes['gender'] ?? '');
+    _types = List<TermTypeDef>.from(widget.types);
+    _typeKey = term?.typeKey ?? 'character';
+    _typeLabel = term?.typeLabel ?? termTypeLabelFor(_typeKey);
+    _scope = term?.scope == GlossaryScope.collection &&
+            widget.collectionId != null
+        ? GlossaryScope.collection
+        : GlossaryScope.book;
+    _loadOptions();
   }
 
   @override
@@ -310,40 +329,150 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     _source.dispose();
     _target.dispose();
     _note.dispose();
-    _gender.dispose();
-    _species.dispose();
-    _region.dispose();
-    _orgKind.dispose();
     _variants.dispose();
+    _gender.dispose();
+    for (final controller in _attributeControllers.values) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _loadOptions() async {
+    setState(() => _loadingOptions = true);
+    final rows = await widget.repository.attributeDefs(
+      bookId: widget.bookId,
+      collectionId: widget.collectionId,
+      typeKey: _typeKey,
+      scope: _scope,
+    );
+    final options = <_OptionDef>[
+      for (final row in rows)
+        if (!(_typeKey == 'character' && row.optionKey == 'gender'))
+          _OptionDef(key: row.optionKey, label: row.label),
+    ];
+    final known = options.map((option) => option.key).toSet();
+    final attrs = widget.term?.attributes ?? const <String, String>{};
+    for (final key in attrs.keys) {
+      if (key == 'gender' && _typeKey == 'character') continue;
+      if (known.add(key)) {
+        options.add(_OptionDef(key: key, label: attributeLabelFor(key)));
+      }
+    }
+    for (final option in options) {
+      _attributeControllers.putIfAbsent(
+        option.key,
+        () => TextEditingController(text: attrs[option.key] ?? ''),
+      );
+    }
+    if (!mounted) return;
+    setState(() {
+      _options = options;
+      _loadingOptions = false;
+    });
+  }
+
+  Future<void> _changeType(String? value) async {
+    if (value == null) return;
+    if (value == '__new__') {
+      await _createCustomType();
+      return;
+    }
+    if (value == _typeKey) return;
+    final type = _types.firstWhere((type) => type.key == value);
+    setState(() {
+      _typeKey = type.key;
+      _typeLabel = type.label;
+      _gender.clear();
+    });
+    await _loadOptions();
+  }
+
+  Future<void> _createCustomType() async {
+    final label = await _askText('自定义类型', '例如：种族、组织、魔法体系');
+    if (label == null || label.trim().isEmpty) return;
+    final type = await widget.repository.addCustomType(label);
+    if (!mounted) return;
+    setState(() {
+      _types.add(type);
+      _typeKey = type.key;
+      _typeLabel = type.label;
+      _gender.clear();
+    });
+    await _loadOptions();
+  }
+
+  Future<void> _addOption() async {
+    final label = await _askText('添加附加选项', '例如：种族、阵营、年龄');
+    if (label == null || label.trim().isEmpty) return;
+    final clean = label.trim();
+    if (_typeKey == 'character' && clean == '性别') return;
+    await widget.repository.addAttributeDef(
+      bookId: widget.bookId,
+      collectionId: widget.collectionId,
+      typeKey: _typeKey,
+      label: clean,
+      scope: _scope,
+    );
+    if (!mounted) return;
+    await _loadOptions();
+  }
+
+  Future<String?> _askText(String title, String hint) async {
+    final controller = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          decoration: InputDecoration(hintText: hint),
+          onSubmitted: (value) {
+            FocusScope.of(context).unfocus();
+            Navigator.of(context).pop(value);
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              FocusScope.of(context).unfocus();
+              Navigator.of(context).pop(controller.text);
+            },
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    Future<void>.delayed(const Duration(milliseconds: 400), controller.dispose);
+    return result;
+  }
+
+  Future<void> _save() async {
     final source = _source.text.trim();
     final target = _target.text.trim();
     if (source.isEmpty || target.isEmpty) return;
+    final attributes = <String, String>{};
+    if (_typeKey == 'character' && _gender.text.trim().isNotEmpty) {
+      attributes['gender'] = _gender.text.trim();
+    }
+    for (final option in _options) {
+      final value = _attributeControllers[option.key]?.text.trim() ?? '';
+      if (value.isNotEmpty) attributes[option.key] = value;
+    }
     Navigator.of(context).pop(
       _TermEditResult(
         draft: GlossaryTermDraft(
           source: source,
           target: target,
-          type: _type,
+          typeKey: _typeKey,
+          typeLabel: _typeLabel,
           scope: _scope,
           note: _note.text.trim(),
           caseSensitive: false,
-          gender: _type == GlossaryTermType.character
-              ? _gender.text.trim()
-              : null,
-          species: _type == GlossaryTermType.character
-              ? _species.text.trim()
-              : null,
-          isNonhuman: _type == GlossaryTermType.character && _isNonhuman,
-          region: _type == GlossaryTermType.location
-              ? _region.text.trim()
-              : null,
-          orgKind: _type == GlossaryTermType.organization
-              ? _orgKind.text.trim()
-              : null,
+          attributes: attributes,
           variants: _variants.text
               .split(RegExp(r'[,，\n]'))
               .map((value) => value.trim())
@@ -356,6 +485,7 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final hasCollection = widget.collectionId != null;
     return AlertDialog(
       title: Text(widget.term == null ? '添加术语' : '编辑术语'),
       content: SizedBox(
@@ -364,44 +494,56 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<GlossaryTermType>(
-                      initialValue: _type,
-                      decoration: const InputDecoration(labelText: '类型'),
-                      items: GlossaryTermType.values
-                          .map(
-                            (type) => DropdownMenuItem(
-                              value: type,
-                              child: Text(type.label),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (value) {
-                        if (value != null) setState(() => _type = value);
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  SegmentedButton<GlossaryScope>(
-                    segments: const [
-                      ButtonSegment(
-                        value: GlossaryScope.book,
-                        label: Text('本书'),
-                      ),
-                      ButtonSegment(
-                        value: GlossaryScope.global,
-                        label: Text('全局'),
-                      ),
-                    ],
-                    selected: {_scope},
-                    onSelectionChanged: (values) {
-                      setState(() => _scope = values.first);
-                    },
+              DropdownButtonFormField<String>(
+                key: ValueKey(_typeKey),
+                initialValue: _typeKey,
+                decoration: const InputDecoration(labelText: '类型'),
+                items: [
+                  for (final type in _types)
+                    DropdownMenuItem(value: type.key, child: Text(type.label)),
+                  const DropdownMenuItem(
+                    value: '__new__',
+                    child: Text('＋ 自定义类型…'),
                   ),
                 ],
+                onChanged: _changeType,
               ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: _createCustomType,
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('自定义类型'),
+                ),
+              ),
+              if (hasCollection)
+                SegmentedButton<GlossaryScope>(
+                  segments: const [
+                    ButtonSegment(
+                      value: GlossaryScope.book,
+                      label: Text('本书'),
+                    ),
+                    ButtonSegment(
+                      value: GlossaryScope.collection,
+                      label: Text('本合集'),
+                    ),
+                  ],
+                  selected: {_scope},
+                  onSelectionChanged: (values) async {
+                    setState(() => _scope = values.first);
+                    await _loadOptions();
+                  },
+                )
+              else
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Chip(
+                    label: Text(
+                      '本书 · 尚未加入合集',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ),
               TextField(
                 controller: _source,
                 decoration: const InputDecoration(labelText: '英文源词'),
@@ -410,42 +552,31 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
                 controller: _target,
                 decoration: const InputDecoration(labelText: '目标译名'),
               ),
-              if (_type == GlossaryTermType.character) ...[
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _gender,
-                        decoration: const InputDecoration(labelText: '性别'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: TextField(
-                        controller: _species,
-                        decoration: const InputDecoration(labelText: '种族'),
-                      ),
-                    ),
-                  ],
+              if (_typeKey == 'character')
+                TextField(
+                  controller: _gender,
+                  decoration: const InputDecoration(labelText: '性别'),
                 ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('非人类生物'),
-                  subtitle: const Text('注入时过滤人类性别/身体规则'),
-                  value: _isNonhuman,
-                  onChanged: (value) => setState(() => _isNonhuman = value),
+              if (_loadingOptions)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: LinearProgressIndicator(),
+                )
+              else ...[
+                for (final option in _options)
+                  TextField(
+                    controller: _attributeControllers[option.key],
+                    decoration: InputDecoration(labelText: option.label),
+                  ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _addOption,
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('添加附加选项'),
+                  ),
                 ),
               ],
-              if (_type == GlossaryTermType.location)
-                TextField(
-                  controller: _region,
-                  decoration: const InputDecoration(labelText: '地区/方位'),
-                ),
-              if (_type == GlossaryTermType.organization)
-                TextField(
-                  controller: _orgKind,
-                  decoration: const InputDecoration(labelText: '组织类型'),
-                ),
               TextField(
                 controller: _note,
                 decoration: const InputDecoration(labelText: '备注（可选）'),

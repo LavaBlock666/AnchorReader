@@ -1,4 +1,5 @@
 import 'package:anchor_reader/domain/glossary/glossary_term.dart';
+import 'package:anchor_reader/domain/glossary/term_type.dart';
 import 'package:anchor_reader/domain/translation/translation_postprocessor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -7,13 +8,16 @@ GlossaryTerm term(String id, String source, String target) {
   return GlossaryTerm(
     id: id,
     bookId: 'book',
+    collectionId: null,
     source: source,
     target: target,
-    type: GlossaryTermType.character,
+    typeKey: 'character',
+    typeLabel: termTypeLabelFor('character'),
     note: '',
     priority: 0,
     active: true,
     caseSensitive: false,
+    attributes: const <String, String>{},
     createdAt: now,
     updatedAt: now,
   );

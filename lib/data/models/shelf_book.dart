@@ -12,6 +12,8 @@ class ShelfBook {
     required this.sha256,
     required this.sizeBytes,
     required this.addedAt,
+    this.collectionId,
+    this.collectionName,
     this.lastOpenedAt,
     this.cfi,
     this.cfiEnd,
@@ -26,6 +28,8 @@ class ShelfBook {
   final String sha256;
   final int sizeBytes;
   final DateTime addedAt;
+  final String? collectionId;
+  final String? collectionName;
   final DateTime? lastOpenedAt;
   final String? cfi;
   final String? cfiEnd;
@@ -38,6 +42,8 @@ class ShelfBook {
       sha256.length >= 12 ? sha256.substring(0, 12) : sha256;
 
   String get authorLabel => author.trim().isEmpty ? '未知作者' : author;
+
+  String get collectionLabel => collectionName ?? '未分类';
 
   String get progressLabel => '${(progress * 100).toStringAsFixed(1)}%';
 

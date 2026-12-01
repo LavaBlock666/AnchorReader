@@ -1,42 +1,23 @@
 import 'package:characters/characters.dart';
 
-enum GlossaryTermType {
-  character,
-  location,
-  organization,
-  term;
+import 'term_type.dart';
 
-  static GlossaryTermType fromDb(String value) {
-    return GlossaryTermType.values.firstWhere(
-      (type) => type.name == value,
-      orElse: () => GlossaryTermType.term,
-    );
-  }
-
-  String get label => switch (this) {
-    GlossaryTermType.character => '人名',
-    GlossaryTermType.location => '地名',
-    GlossaryTermType.organization => '组织',
-    GlossaryTermType.term => '专名',
-  };
-}
+enum GlossaryScope { global, book, collection }
 
 class GlossaryTerm {
   const GlossaryTerm({
     required this.id,
     required this.bookId,
+    required this.collectionId,
     required this.source,
     required this.target,
-    required this.type,
+    required this.typeKey,
+    required this.typeLabel,
     required this.note,
     required this.priority,
     required this.active,
     required this.caseSensitive,
-    this.gender,
-    this.species,
-    this.isNonhuman = false,
-    this.region,
-    this.orgKind,
+    required this.attributes,
     required this.createdAt,
     required this.updatedAt,
     this.variants = const <String>[],
@@ -44,53 +25,46 @@ class GlossaryTerm {
 
   final String id;
   final String? bookId;
+  final String? collectionId;
   final String source;
   final String target;
-  final GlossaryTermType type;
+  final String typeKey;
+  final String typeLabel;
   final String note;
   final int priority;
   final bool active;
   final bool caseSensitive;
-  final String? gender;
-  final String? species;
-  final bool isNonhuman;
-  final String? region;
-  final String? orgKind;
+  final Map<String, String> attributes;
   final DateTime createdAt;
   final DateTime updatedAt;
   final List<String> variants;
 
-  bool get isGlobal => bookId == null;
+  GlossaryScope get scope {
+    if (bookId != null) return GlossaryScope.book;
+    if (collectionId != null) return GlossaryScope.collection;
+    return GlossaryScope.global;
+  }
 
-  String get scopeLabel => isGlobal ? '全局' : '本书';
+  bool get isGlobal => scope == GlossaryScope.global;
 
-  /// Serialize only attributes that belong to this term's type. Location and
-  /// organization lines can never accidentally carry character gender fields.
+  String get scopeLabel => switch (scope) {
+    GlossaryScope.book => '本书',
+    GlossaryScope.collection => '本合集',
+    GlossaryScope.global => '全局（旧）',
+  };
+
+  List<MapEntry<String, String>> get visibleAttributes => attributes.entries
+      .where((entry) => entry.value.trim().isNotEmpty)
+      .toList(growable: false);
+
+  String get attributeSummary => visibleAttributes
+      .map((entry) => '${attributeLabelFor(entry.key)}：${entry.value}')
+      .join(' · ');
+
   String promptLine({int maxChars = 150}) {
-    final buffer = StringBuffer('[${type.name}] $source => $target');
-    switch (type) {
-      case GlossaryTermType.character:
-        if (isNonhuman) {
-          buffer.write(' | nonhuman=yes');
-        } else if (gender != null && gender!.trim().isNotEmpty) {
-          buffer.write(' | gender=${gender!.trim()}');
-        }
-        if (species != null && species!.trim().isNotEmpty) {
-          buffer.write(' | species=${species!.trim()}');
-        }
-        break;
-      case GlossaryTermType.location:
-        if (region != null && region!.trim().isNotEmpty) {
-          buffer.write(' | region=${region!.trim()}');
-        }
-        break;
-      case GlossaryTermType.organization:
-        if (orgKind != null && orgKind!.trim().isNotEmpty) {
-          buffer.write(' | kind=${orgKind!.trim()}');
-        }
-        break;
-      case GlossaryTermType.term:
-        break;
+    final buffer = StringBuffer('[$typeLabel] $source => $target');
+    for (final entry in visibleAttributes) {
+      buffer.write(' | ${attributeLabelFor(entry.key)}=${entry.value.trim()}');
     }
     if (note.trim().isNotEmpty) {
       buffer.write(' | ${note.trim()}');
@@ -102,16 +76,17 @@ class GlossaryTerm {
 
   Map<String, Object?> fingerprintJson() => <String, Object?>{
     'id': id,
+    'bookId': bookId,
+    'collectionId': collectionId,
     'source': source,
     'target': target,
-    'type': type.name,
+    'typeKey': typeKey,
     'note': note,
     'caseSensitive': caseSensitive,
-    'gender': type == GlossaryTermType.character ? gender : null,
-    'species': type == GlossaryTermType.character ? species : null,
-    'isNonhuman': type == GlossaryTermType.character ? isNonhuman : null,
-    'region': type == GlossaryTermType.location ? region : null,
-    'orgKind': type == GlossaryTermType.organization ? orgKind : null,
+    'attributes': <String, String>{
+      for (final key in attributes.keys.toList()..sort())
+        key: attributes[key]!,
+    },
     'updatedAt': updatedAt.toIso8601String(),
     'variants': variants,
   };
@@ -119,34 +94,29 @@ class GlossaryTerm {
   GlossaryTerm copyWith({
     String? source,
     String? target,
-    GlossaryTermType? type,
+    String? typeKey,
+    String? typeLabel,
     String? note,
     int? priority,
     bool? active,
     bool? caseSensitive,
-    String? gender,
-    String? species,
-    bool? isNonhuman,
-    String? region,
-    String? orgKind,
+    Map<String, String>? attributes,
     List<String>? variants,
     DateTime? updatedAt,
   }) {
     return GlossaryTerm(
       id: id,
       bookId: bookId,
+      collectionId: collectionId,
       source: source ?? this.source,
       target: target ?? this.target,
-      type: type ?? this.type,
+      typeKey: typeKey ?? this.typeKey,
+      typeLabel: typeLabel ?? this.typeLabel,
       note: note ?? this.note,
       priority: priority ?? this.priority,
       active: active ?? this.active,
       caseSensitive: caseSensitive ?? this.caseSensitive,
-      gender: gender ?? this.gender,
-      species: species ?? this.species,
-      isNonhuman: isNonhuman ?? this.isNonhuman,
-      region: region ?? this.region,
-      orgKind: orgKind ?? this.orgKind,
+      attributes: attributes ?? this.attributes,
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       variants: variants ?? this.variants,
@@ -158,34 +128,26 @@ class GlossaryTermDraft {
   const GlossaryTermDraft({
     required this.source,
     required this.target,
-    required this.type,
+    required this.typeKey,
+    required this.typeLabel,
     required this.scope,
     this.note = '',
     this.priority = 0,
     this.active = true,
     this.caseSensitive = false,
-    this.gender,
-    this.species,
-    this.isNonhuman = false,
-    this.region,
-    this.orgKind,
+    this.attributes = const <String, String>{},
     this.variants = const <String>[],
   });
 
   final String source;
   final String target;
-  final GlossaryTermType type;
+  final String typeKey;
+  final String typeLabel;
   final GlossaryScope scope;
   final String note;
   final int priority;
   final bool active;
   final bool caseSensitive;
-  final String? gender;
-  final String? species;
-  final bool isNonhuman;
-  final String? region;
-  final String? orgKind;
+  final Map<String, String> attributes;
   final List<String> variants;
 }
-
-enum GlossaryScope { global, book }

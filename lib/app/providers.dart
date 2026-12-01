@@ -53,7 +53,11 @@ final shelfProvider = StreamProvider<List<ShelfBook>>((ref) {
   return ref.watch(bookRepositoryProvider).watchShelf();
 });
 
+final collectionsProvider = StreamProvider<List<CollectionRow>>((ref) {
+  return ref.watch(bookRepositoryProvider).watchCollections();
+});
+
 final glossaryTermsProvider =
-    StreamProvider.family<List<GlossaryTerm>, String?>((ref, bookId) {
+    StreamProvider.family<List<GlossaryTerm>, String>((ref, bookId) {
   return ref.watch(glossaryRepositoryProvider).watchForBook(bookId);
 });
