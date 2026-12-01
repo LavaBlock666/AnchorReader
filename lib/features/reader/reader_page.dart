@@ -1,19 +1,20 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:async';
+
 import 'package:flutter_epub_viewer/flutter_epub_viewer.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/models/shelf_book.dart';
+import '../../data/repositories/book_repository.dart';
 
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
     super.key,
-    required this.title,
-    required this.source,
-    this.initialCfi,
-    this.onCfiChanged,
+    required this.book,
+    required this.repository,
   });
 
-  final String title;
-  final EpubSource source;
-  final String? initialCfi;
-  final ValueChanged<String>? onCfiChanged;
+  final ShelfBook book;
+  final BookRepository repository;
 
   @override
   State<ReaderPage> createState() => _ReaderPageState();
@@ -21,20 +22,177 @@ class ReaderPage extends StatefulWidget {
 
 class _ReaderPageState extends State<ReaderPage> {
   final EpubController _controller = EpubController();
+
   String? _currentCfi;
+  String? _currentChapterTitle;
   double _progress = 0;
-  int? _chapterPage;
-  int? _chapterTotalPages;
+  double _fontSize = BookRepository.defaultFontSize;
   bool _loaded = false;
   bool _showControls = true;
+  String _title = '';
+  String _author = '';
+  Timer? _saveTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentCfi = widget.book.cfi;
+    _currentChapterTitle = widget.book.chapterTitle;
+    _progress = widget.book.progress;
+    _title = widget.book.title;
+    _author = widget.book.author;
+    unawaited(_loadFontSize());
+  }
+
+  Future<void> _loadFontSize() async {
+    try {
+      final size = await widget.repository.getFontSize();
+      if (!mounted) return;
+      setState(() => _fontSize = size);
+      if (_loaded) {
+        await _controller.setFontSize(fontSize: size);
+      }
+    } catch (_) {
+      // Keep the default font size if the setting cannot be read.
+    }
+  }
+
+  @override
+  void dispose() {
+    _saveTimer?.cancel();
+    unawaited(_saveProgress());
+    super.dispose();
+  }
+
+  void _queueSave() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 350), () {
+      unawaited(_saveProgress());
+    });
+  }
+
+  Future<void> _saveProgress() async {
+    final cfi = _currentCfi;
+    if (cfi == null || cfi.isEmpty) return;
+    try {
+      await widget.repository.saveProgress(
+        bookId: widget.book.id,
+        cfi: cfi,
+        cfiEnd: null,
+        progress: _progress,
+        chapterTitle: _currentChapterTitle,
+      );
+    } catch (_) {
+      // Reading must not be interrupted by a transient persistence failure.
+    }
+  }
+
+  Future<void> _applyFontSize(double value) async {
+    final next = value.clamp(
+      BookRepository.minFontSize,
+      BookRepository.maxFontSize,
+    ).toDouble();
+    if (next == _fontSize) return;
+
+    // Capture before reflow: setFontSize can emit a relocated event with the
+    // reflowed page start, which would move the anchor backwards.
+    final anchorCfi = _currentCfi;
+    setState(() => _fontSize = next);
+    await _controller.setFontSize(fontSize: next);
+    if (anchorCfi != null && anchorCfi.isNotEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      if (mounted) _controller.display(cfi: anchorCfi);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      _currentCfi = anchorCfi;
+      await widget.repository.saveProgress(
+        bookId: widget.book.id,
+        cfi: anchorCfi,
+        progress: _progress,
+      );
+    }
+    await widget.repository.setFontSize(next);
+  }
+
+  void _showFontDialog() {
+    var temp = _fontSize;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('阅读字号'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('${temp.round()} pt'),
+              Slider(
+                value: temp,
+                min: BookRepository.minFontSize,
+                max: BookRepository.maxFontSize,
+                divisions: 16,
+                label: '${temp.round()}',
+                onChanged: (value) => setDialogState(() => temp = value),
+                onChangeEnd: (value) => unawaited(_applyFontSize(value)),
+              ),
+              const Text('字号变化后会用当前 CFI 重新定位。'),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('完成'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showCfiDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('CFI'),
+        content: SelectableText(
+          _currentCfi ?? widget.book.cfi ?? '尚未获得 CFI',
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            if (_author.trim().isNotEmpty)
+              Text(
+                _author,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w400,
+                ),
+              ),
+          ],
+        ),
         actions: [
+          IconButton(
+            tooltip: '字号',
+            onPressed: _loaded ? _showFontDialog : null,
+            icon: const Icon(Icons.format_size_rounded),
+          ),
           IconButton(
             tooltip: 'CFI 调试信息',
             onPressed: _showCfiDialog,
@@ -49,28 +207,27 @@ class _ReaderPageState extends State<ReaderPage> {
               children: [
                 EpubViewer(
                   epubController: _controller,
-                  epubSource: widget.source,
-                  initialCfi: widget.initialCfi,
+                  epubSource: widget.book.source,
+                  initialCfi: widget.book.cfi,
                   useLocalServer: false,
                   displaySettings: EpubDisplaySettings(
-                    fontSize: 18,
+                    fontSize: _fontSize.round(),
                     flow: EpubFlow.paginated,
                     snap: true,
                     allowScriptedContent: false,
                     theme: EpubTheme.light(),
                   ),
                   onEpubLoaded: () {
+                    if (!mounted) return;
                     setState(() => _loaded = true);
                   },
                   onRelocated: (location) {
                     _currentCfi = location.startCfi;
-                    widget.onCfiChanged?.call(location.startCfi);
+                    _currentChapterTitle = location.printedPage;
+                    _progress = location.progress;
+                    _queueSave();
                     if (!mounted) return;
-                    setState(() {
-                      _progress = location.progress;
-                      _chapterPage = location.chapterPage;
-                      _chapterTotalPages = location.chapterTotalPages;
-                    });
+                    setState(() {});
                   },
                   onLoadError: (error) {
                     if (!mounted) return;
@@ -92,8 +249,6 @@ class _ReaderPageState extends State<ReaderPage> {
             child: _showControls
                 ? _ReaderControls(
                     progress: _progress,
-                    chapterPage: _chapterPage,
-                    chapterTotalPages: _chapterTotalPages,
                     onPrev: _controller.prev,
                     onNext: _controller.next,
                     onToggle: () => setState(() => _showControls = false),
@@ -115,49 +270,23 @@ class _ReaderPageState extends State<ReaderPage> {
       backgroundColor: theme.scaffoldBackgroundColor,
     );
   }
-
-  void _showCfiDialog() {
-    showDialog<void>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('CFI'),
-        content: SelectableText(
-          _currentCfi ?? widget.initialCfi ?? '尚未获得 CFI',
-          style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('关闭'),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class _ReaderControls extends StatelessWidget {
   const _ReaderControls({
     required this.progress,
-    required this.chapterPage,
-    required this.chapterTotalPages,
     required this.onPrev,
     required this.onNext,
     required this.onToggle,
   });
 
   final double progress;
-  final int? chapterPage;
-  final int? chapterTotalPages;
   final VoidCallback onPrev;
   final VoidCallback onNext;
   final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
-    final pageLabel = chapterPage != null && chapterTotalPages != null
-        ? '第 $chapterPage / $chapterTotalPages 页'
-        : '阅读中';
     return SafeArea(
       top: false,
       child: Container(
@@ -189,11 +318,11 @@ class _ReaderControls extends StatelessWidget {
                   child: Column(
                     children: [
                       Text(
-                        pageLabel,
+                        '阅读进度 ${(progress * 100).toStringAsFixed(1)}%',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       Text(
-                        '${(progress * 100).toStringAsFixed(1)}%',
+                        '位置已保存为 CFI',
                         style: Theme.of(context).textTheme.labelSmall,
                       ),
                     ],

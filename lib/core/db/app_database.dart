@@ -1,0 +1,88 @@
+import 'package:drift/drift.dart';
+import 'package:drift_flutter/drift_flutter.dart';
+
+import 'tables.dart';
+
+part 'app_database.g.dart';
+
+@DriftDatabase(tables: [Books, ReadingProgress, AppSettings])
+class AppDatabase extends _$AppDatabase {
+  AppDatabase() : super(driftDatabase(name: 'anchor_reader'));
+
+  AppDatabase.forTesting(super.e);
+
+  @override
+  int get schemaVersion => 1;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+    beforeOpen: (details) async {
+      await customStatement('PRAGMA foreign_keys = ON');
+    },
+  );
+
+  Stream<List<BookRow>> watchBooks() {
+    final query = select(books)
+      ..orderBy([
+        (b) => OrderingTerm(
+          expression: b.lastOpenedAt,
+          mode: OrderingMode.desc,
+        ),
+        (b) => OrderingTerm(expression: b.addedAt, mode: OrderingMode.desc),
+      ]);
+    return query.watch();
+  }
+
+  Future<BookRow?> bookById(String id) {
+    return (select(books)..where((b) => b.id.equals(id))).getSingleOrNull();
+  }
+
+  Future<BookRow?> bookBySha256(String sha256) {
+    return (select(books)..where((b) => b.fileSha256.equals(sha256)))
+        .getSingleOrNull();
+  }
+
+  Future<void> insertBook(BooksCompanion entry) {
+    return into(books).insertOnConflictUpdate(entry);
+  }
+
+  Future<void> updateBookMetadata({
+    required String bookId,
+    String? title,
+    String? author,
+  }) async {
+    await (update(books)..where((b) => b.id.equals(bookId))).write(
+      BooksCompanion(
+        title: title == null ? const Value.absent() : Value(title),
+        author: author == null ? const Value.absent() : Value(author),
+      ),
+    );
+  }
+
+  Future<void> touchBook(String bookId, DateTime openedAt) async {
+    await (update(books)..where((b) => b.id.equals(bookId))).write(
+      BooksCompanion(lastOpenedAt: Value(openedAt)),
+    );
+  }
+
+  Future<ReadingProgressRow?> progressFor(String bookId) {
+    return (select(readingProgress)..where((p) => p.bookId.equals(bookId)))
+        .getSingleOrNull();
+  }
+
+  Future<void> saveProgress(ReadingProgressCompanion entry) {
+    return into(readingProgress).insertOnConflictUpdate(entry);
+  }
+
+  Future<String?> setting(String key) async {
+    final row = await (select(appSettings)..where((s) => s.key.equals(key)))
+        .getSingleOrNull();
+    return row?.value;
+  }
+
+  Future<void> setSetting(String key, String value) {
+    return into(appSettings).insertOnConflictUpdate(
+      AppSettingsCompanion.insert(key: key, value: value),
+    );
+  }
+}

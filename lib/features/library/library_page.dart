@@ -1,87 +1,93 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_epub_viewer/flutter_epub_viewer.dart';
 
-import '../../data/models/imported_book.dart';
+import '../../app/providers.dart';
+import '../../data/models/shelf_book.dart';
 import '../../data/services/book_import_service.dart';
 import '../reader/reader_page.dart';
 import '../settings/settings_page.dart';
 
-class LibraryPage extends StatefulWidget {
-  const LibraryPage({super.key});
+class LibraryPage extends ConsumerStatefulWidget {
+  const LibraryPage({super.key, this.seedSample = true});
+
+  /// Widget tests pass false so they do not touch path_provider or assets.
+  final bool seedSample;
 
   @override
-  State<LibraryPage> createState() => _LibraryPageState();
+  ConsumerState<LibraryPage> createState() => _LibraryPageState();
 }
 
-class _LibraryPageState extends State<LibraryPage> {
+class _LibraryPageState extends ConsumerState<LibraryPage> {
   final _importService = BookImportService();
-  final _books = <ImportedBook>[];
-  final _cfiByBook = <String, String>{};
-  final _sample = const _SampleBook(
-    id: 'sample',
-    title: 'AnchorReader P0 Sample',
-    assetPath: 'assets/fixtures/anchor_sample.epub',
-  );
-
   bool _importing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.seedSample) {
+      Future<void>.microtask(_seedSample);
+    }
+  }
+
+  Future<void> _seedSample() async {
+    try {
+      await ref.read(bookRepositoryProvider).ensureSampleBook();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('内置样书准备失败：$error')),
+      );
+    }
+  }
 
   Future<void> _importEpub() async {
     setState(() => _importing = true);
     try {
-      final book = await _importService.pickAndImport();
-      if (book == null) return;
-      setState(() {
-        final existing = _books.indexWhere((item) => item.sha256 == book.sha256);
-        if (existing >= 0) {
-          _books[existing] = book;
-        } else {
-          _books.insert(0, book);
-        }
-      });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已导入：${book.title}')),
-        );
-      }
+      final picked = await _importService.pickAndCopy();
+      if (picked == null) return;
+      final book = await ref.read(bookRepositoryProvider).importPicked(picked);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已导入：${book.title}')),
+      );
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('导入失败：$error')),
-        );
-      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('导入失败：$error')),
+      );
     } finally {
       if (mounted) setState(() => _importing = false);
     }
   }
 
-  void _openSample() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => ReaderPage(
-          title: _sample.title,
-          source: EpubSource.fromAsset(_sample.assetPath),
-          initialCfi: _cfiByBook[_sample.id],
-          onCfiChanged: (cfi) => _cfiByBook[_sample.id] = cfi,
-        ),
-      ),
-    );
+  Future<void> _openSample() async {
+    final repository = ref.read(bookRepositoryProvider);
+    await repository.ensureSampleBook();
+    final sample = await repository.findSampleBook();
+    if (sample == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('内置样书不可用。')),
+      );
+      return;
+    }
+    await _openBook(sample);
   }
 
-  void _openBook(ImportedBook book) {
-    Navigator.of(context).push(
+  Future<void> _openBook(ShelfBook book) async {
+    final repository = ref.read(bookRepositoryProvider);
+    await repository.markOpened(book.id);
+    if (!mounted) return;
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => ReaderPage(
-          title: book.title,
-          source: book.source,
-          initialCfi: _cfiByBook[book.id],
-          onCfiChanged: (cfi) => _cfiByBook[book.id] = cfi,
-        ),
+        builder: (_) => ReaderPage(book: book, repository: repository),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final shelf = ref.watch(shelfProvider);
     return Scaffold(
       appBar: AppBar(
         title: const Column(
@@ -104,38 +110,53 @@ class _LibraryPageState extends State<LibraryPage> {
           ),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-        children: [
-          _IntroCard(
-            importing: _importing,
-            onImport: _importEpub,
-            onOpenSample: _openSample,
+      body: shelf.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, stack) => Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text('书架读取失败：$error'),
           ),
-          const SizedBox(height: 24),
-          Row(
+        ),
+        data: (books) => RefreshIndicator(
+          onRefresh: _seedSample,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
             children: [
-              Text('书架', style: Theme.of(context).textTheme.titleLarge),
-              const Spacer(),
-              Text(
-                '${_books.length} 本',
-                style: Theme.of(context).textTheme.bodySmall,
+              _IntroCard(
+                importing: _importing,
+                onImport: _importEpub,
+                onOpenSample: _openSample,
               ),
+              const SizedBox(height: 24),
+              Row(
+                children: [
+                  Text('书架', style: Theme.of(context).textTheme.titleLarge),
+                  const Spacer(),
+                  Text(
+                    '${books.length} 本',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (books.isEmpty)
+                const _EmptyShelf()
+              else
+                ...books.map(
+                  (book) => Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _BookTile(
+                      book: book,
+                      onTap: () => _openBook(book),
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 24),
+              const _MilestoneCard(),
             ],
           ),
-          const SizedBox(height: 10),
-          if (_books.isEmpty)
-            const _EmptyShelf()
-          else
-            ..._books.map(
-              (book) => Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: _BookTile(book: book, onTap: () => _openBook(book)),
-              ),
-            ),
-          const SizedBox(height: 24),
-          const _MilestoneCard(),
-        ],
+        ),
       ),
     );
   }
@@ -175,7 +196,7 @@ class _IntroCard extends StatelessWidget {
           const SizedBox(height: 10),
           Text(
             'EPUB 原文阅读 · 本地 GGUF 翻译 · 术语选择性注入。'
-            'P0.0 先验证阅读器、CFI 与模型加载链路。',
+            'P0.1 已验证书架持久化、CFI 进度与字号恢复。',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: const Color(0xFFF6F0E4).withValues(alpha: 0.72),
             ),
@@ -222,11 +243,15 @@ class _IntroCard extends StatelessWidget {
 class _BookTile extends StatelessWidget {
   const _BookTile({required this.book, required this.onTap});
 
-  final ImportedBook book;
+  final ShelfBook book;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final initial = book.title.trim().isEmpty
+        ? '?'
+        : book.title.substring(0, 1).toUpperCase();
     return Card(
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
@@ -234,6 +259,7 @@ class _BookTile extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
                 width: 48,
@@ -244,7 +270,7 @@ class _BookTile extends StatelessWidget {
                 ),
                 alignment: Alignment.center,
                 child: Text(
-                  book.title.substring(0, 1).toUpperCase(),
+                  initial,
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 24,
@@ -261,17 +287,43 @@ class _BookTile extends StatelessWidget {
                       book.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      book.authorLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${book.sizeLabel} · ${book.shortHash}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: book.progress.clamp(0, 1),
+                        minHeight: 4,
+                        backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${(book.sizeBytes / 1024 / 1024).toStringAsFixed(1)} MB · ${book.shortHash}',
-                      style: Theme.of(context).textTheme.bodySmall,
+                      book.progress > 0
+                          ? '阅读进度 ${book.progressLabel}'
+                          : '尚未开始',
+                      style: theme.textTheme.labelSmall,
                     ),
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right_rounded),
+              const Padding(
+                padding: EdgeInsets.only(top: 20),
+                child: Icon(Icons.chevron_right_rounded),
+              ),
             ],
           ),
         ),
@@ -291,14 +343,13 @@ class _EmptyShelf extends StatelessWidget {
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
           color: Theme.of(context).colorScheme.outlineVariant,
-          style: BorderStyle.solid,
         ),
       ),
       child: const Row(
         children: [
           Icon(Icons.library_books_outlined),
           SizedBox(width: 12),
-          Expanded(child: Text('还没有导入书籍。先用内置样书验证阅读器。')),
+          Expanded(child: Text('还没有导入书籍。点上方“导入 EPUB”开始。')),
         ],
       ),
     );
@@ -321,16 +372,16 @@ class _MilestoneCard extends StatelessWidget {
                 const Icon(Icons.check_circle_outline_rounded, size: 20),
                 const SizedBox(width: 8),
                 Text(
-                  'P0.0 验收链路',
+                  'P0.1 验收链路',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            const _CheckLine('Flutter 3.50.1 / Android SDK 36'),
-            const _CheckLine('EPUB 渲染 + CFI 位置保存/恢复'),
-            const _CheckLine('Hy-MT3 Q8_0 本地模型加载与单段翻译'),
-            const _CheckLine('真机 8GB 连续翻译 30 分钟（P0.4）'),
+            const _CheckLine('Drift 持久化书架与阅读进度'),
+            const _CheckLine('原始 EPUB 只读副本 + SHA-256'),
+            const _CheckLine('CFI 重启恢复与字号变化恢复'),
+            const _CheckLine('8GB 连续 30 分钟翻译（P0.4）'),
           ],
         ),
       ),
@@ -360,16 +411,4 @@ class _CheckLine extends StatelessWidget {
       ),
     );
   }
-}
-
-class _SampleBook {
-  const _SampleBook({
-    required this.id,
-    required this.title,
-    required this.assetPath,
-  });
-
-  final String id;
-  final String title;
-  final String assetPath;
 }
