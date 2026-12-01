@@ -1,27 +1,144 @@
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-class SettingsPage extends StatelessWidget {
+import '../../app/providers.dart';
+import '../../data/services/model_manager.dart';
+
+class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
+
+  @override
+  ConsumerState<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends ConsumerState<SettingsPage> {
+  late Future<ModelStatus> _status;
+  bool _importing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _status = ref.read(modelManagerProvider).status();
+  }
+
+  void _refresh() {
+    setState(() => _status = ref.read(modelManagerProvider).status());
+  }
+
+  Future<void> _importModel() async {
+    setState(() => _importing = true);
+    try {
+      final file = await ref.read(modelManagerProvider).importModel();
+      if (!mounted) return;
+      if (file == null) return;
+      _refresh();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('模型已导入：${file.path}')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('模型导入失败：$error')),
+      );
+    } finally {
+      if (mounted) setState(() => _importing = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('设置与诊断')),
+      appBar: AppBar(
+        title: const Text('设置与诊断'),
+        actions: [
+          IconButton(
+            tooltip: '刷新模型状态',
+            onPressed: _refresh,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
         children: [
           _Section(
             title: '本地模型',
-            children: const [
-              _KeyValueRow('模型', 'Hy-MT3-1.8B-Q8_0.gguf'),
-              _KeyValueRow('量化', 'Q8_0 · 1.78 GiB'),
-              _KeyValueRow('架构', 'hunyuan-dense · 32 层'),
-              _KeyValueRow('运行时', 'llamadart 0.23.1 / llama.cpp'),
-              _KeyValueRow('默认上下文', '4096 tokens'),
-              SizedBox(height: 8),
-              Text(
-                'P0.0 先用 Windows 冒烟验证模型；P0.2 接入 Android 应用内推理。'
-                '模型通过文件选择器或 adb push 放入应用私有目录，不打包进 APK。',
+            children: [
+              FutureBuilder<ModelStatus>(
+                future: _status,
+                builder: (context, snapshot) {
+                  final status = snapshot.data;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const _KeyValueRow('模型', ModelManager.modelFileName),
+                      const _KeyValueRow('量化', 'Q8_0 · 1.78 GiB'),
+                      const _KeyValueRow('架构', 'hunyuan-dense · 32 层'),
+                      const _KeyValueRow(
+                        '运行时',
+                        'llamadart 0.23.1 / llama.cpp',
+                      ),
+                      _KeyValueRow(
+                        '状态',
+                        snapshot.connectionState == ConnectionState.waiting
+                            ? '检查中…'
+                            : status?.exists == true
+                            ? '已找到 · ${status!.sizeLabel}'
+                            : '未找到',
+                      ),
+                      if (status != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          status.file.path,
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: _importing ? null : _importModel,
+                              icon: _importing
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.file_open_rounded),
+                              label: Text(
+                                _importing ? '导入中…' : '导入 GGUF 模型',
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () {
+                                Clipboard.setData(
+                                  ClipboardData(text: status.file.path),
+                                );
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('路径已复制')),
+                                );
+                              },
+                              icon: const Icon(Icons.copy_rounded),
+                              label: const Text('复制路径'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '开发期也可 adb push 到 /data/local/tmp/，应用会依次查找；模型不会打包进 APK。',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ],
+                  );
+                },
               ),
             ],
           ),
@@ -34,7 +151,7 @@ class SettingsPage extends StatelessWidget {
               _KeyValueRow('本段术语', '≤ 10 条'),
               _KeyValueRow('单条术语', '≤ 150 字符'),
               SizedBox(height: 8),
-              Text('P0 只启用术语注入；世界书与章节上下文在 P1 接入。'),
+              Text('P0.2 只启用术语注入；世界书与章节上下文在 P1 接入。'),
             ],
           ),
           const SizedBox(height: 16),
@@ -43,7 +160,7 @@ class SettingsPage extends StatelessWidget {
             children: const [
               Text('默认不发起外部网络请求，不使用付费 API，不需要 API Key。'),
               SizedBox(height: 6),
-              Text('原始 EPUB 不被改写；导入后只读，标注/译文/术语写入独立数据库。'),
+              Text('原始 EPUB 不被改写；标注/译文/术语写入独立数据库。'),
             ],
           ),
           const SizedBox(height: 16),

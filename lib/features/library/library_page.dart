@@ -31,7 +31,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
   Future<void> _seedSample() async {
     try {
-      await ref.read(bookRepositoryProvider).ensureSampleBook();
+      final books = ref.read(bookRepositoryProvider);
+      await books.ensureSampleBook();
+      final sample = await books.findSampleBook();
+      if (sample != null) {
+        await ref.read(glossaryRepositoryProvider).ensureSampleTerms(sample.id);
+      }
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -71,6 +76,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       );
       return;
     }
+    await ref.read(glossaryRepositoryProvider).ensureSampleTerms(sample.id);
     await _openBook(sample);
   }
 
@@ -80,7 +86,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => ReaderPage(book: book, repository: repository),
+        builder: (_) => ReaderPage(
+          book: book,
+          repository: repository,
+          translationService: ref.read(translationServiceProvider),
+        ),
       ),
     );
   }
@@ -196,7 +206,7 @@ class _IntroCard extends StatelessWidget {
           const SizedBox(height: 10),
           Text(
             'EPUB 原文阅读 · 本地 GGUF 翻译 · 术语选择性注入。'
-            'P0.1 已验证书架持久化、CFI 进度与字号恢复。',
+            'P0.2 已验证模型加载、术语注入与译文缓存。',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: const Color(0xFFF6F0E4).withValues(alpha: 0.72),
             ),
@@ -372,16 +382,17 @@ class _MilestoneCard extends StatelessWidget {
                 const Icon(Icons.check_circle_outline_rounded, size: 20),
                 const SizedBox(width: 8),
                 Text(
-                  'P0.1 验收链路',
+                  'P0.2 验收链路',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            const _CheckLine('Drift 持久化书架与阅读进度'),
-            const _CheckLine('原始 EPUB 只读副本 + SHA-256'),
-            const _CheckLine('CFI 重启恢复与字号变化恢复'),
-            const _CheckLine('8GB 连续 30 分钟翻译（P0.4）'),
+            const _CheckLine('Drift schema v2 迁移保留书架与 CFI'),
+            const _CheckLine('类型化术语、本书/全局作用域、错误变体'),
+            const _CheckLine('当前页本地翻译，术语注入 ≤ 10 条'),
+            const _CheckLine('译文缓存；修改术语后自动失效'),
+            const _CheckLine('16GB Redmi K70 真机验证'),
           ],
         ),
       ),

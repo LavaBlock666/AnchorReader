@@ -1,0 +1,44 @@
+import 'package:characters/characters.dart';
+
+class PromptBudget {
+  const PromptBudget._();
+
+  static const int worldbookMaxChars = 1000;
+  static const int contextMaxChars = 2000;
+  static const int maxTerms = 10;
+  static const int termLineMaxChars = 150;
+  static const int promptMaxChars = 12000;
+  static const int sourceMaxChars = 6000;
+
+  static String truncate(String value, int maxChars) {
+    if (value.characters.length <= maxChars) return value;
+    return value.characters.take(maxChars).toString();
+  }
+}
+
+class PromptBudgetReport {
+  const PromptBudgetReport({
+    required this.systemChars,
+    required this.sourceChars,
+    required this.glossaryChars,
+    required this.termCount,
+    required this.promptChars,
+    required this.truncated,
+  });
+
+  final int systemChars;
+  final int sourceChars;
+  final int glossaryChars;
+  final int termCount;
+  final int promptChars;
+  final bool truncated;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'systemChars': systemChars,
+    'sourceChars': sourceChars,
+    'glossaryChars': glossaryChars,
+    'termCount': termCount,
+    'promptChars': promptChars,
+    'truncated': truncated,
+  };
+}

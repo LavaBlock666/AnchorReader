@@ -5,16 +5,22 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_repository.dart';
+import '../../data/services/translation_service.dart';
+import '../../domain/translation/page_text_splitter.dart';
+import '../glossary/glossary_page.dart';
+import '../translation/translation_sheet.dart';
 
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
     super.key,
     required this.book,
     required this.repository,
+    required this.translationService,
   });
 
   final ShelfBook book;
   final BookRepository repository;
+  final TranslationService translationService;
 
   @override
   State<ReaderPage> createState() => _ReaderPageState();
@@ -147,6 +153,51 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
+  Future<void> _openTranslation() async {
+    if (!_loaded) return;
+    try {
+      final page = await _controller.extractCurrentPageText();
+      final raw = page.text?.trim() ?? '';
+      final blocks = const PageTextSplitter().split(raw);
+      if (blocks.isEmpty) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('当前页没有可翻译的正文块。')),
+        );
+        return;
+      }
+      if (!mounted) return;
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (_) => TranslationSheet(
+          book: widget.book,
+          service: widget.translationService,
+          blocks: blocks,
+          cfiStart: page.cfiRange,
+          cfiEnd: null,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('提取当前页失败：$error')),
+      );
+    }
+  }
+
+  void _openGlossary() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => GlossaryPage(
+          bookId: widget.book.id,
+          bookTitle: widget.book.title,
+        ),
+      ),
+    );
+  }
+
   void _showCfiDialog() {
     showDialog<void>(
       context: context,
@@ -188,6 +239,16 @@ class _ReaderPageState extends State<ReaderPage> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: '翻译当前页',
+            onPressed: _loaded ? _openTranslation : null,
+            icon: const Icon(Icons.translate_rounded),
+          ),
+          IconButton(
+            tooltip: '术语库',
+            onPressed: _openGlossary,
+            icon: const Icon(Icons.account_tree_rounded),
+          ),
           IconButton(
             tooltip: '字号',
             onPressed: _loaded ? _showFontDialog : null,

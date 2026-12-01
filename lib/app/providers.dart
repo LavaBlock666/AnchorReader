@@ -3,6 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/db/app_database.dart';
 import '../data/models/shelf_book.dart';
 import '../data/repositories/book_repository.dart';
+import '../data/repositories/glossary_repository.dart';
+import '../data/repositories/translation_repository.dart';
+import '../data/services/llama_translation_engine.dart';
+import '../data/services/model_manager.dart';
+import '../data/services/translation_service.dart';
+import '../domain/glossary/glossary_term.dart';
 
 final databaseProvider = Provider<AppDatabase>((ref) {
   final database = AppDatabase();
@@ -14,6 +20,40 @@ final bookRepositoryProvider = Provider<BookRepository>((ref) {
   return BookRepository(ref.watch(databaseProvider));
 });
 
+final glossaryRepositoryProvider = Provider<GlossaryRepository>((ref) {
+  return GlossaryRepository(ref.watch(databaseProvider));
+});
+
+final translationRepositoryProvider = Provider<TranslationRepository>((ref) {
+  return TranslationRepository(ref.watch(databaseProvider));
+});
+
+final modelManagerProvider = Provider<ModelManager>((ref) {
+  return ModelManager(ref.watch(databaseProvider));
+});
+
+final llamaEngineProvider = Provider<LlamaTranslationEngine>((ref) {
+  final engine = LlamaTranslationEngine();
+  ref.onDispose(engine.dispose);
+  return engine;
+});
+
+final translationServiceProvider = Provider<TranslationService>((ref) {
+  final service = TranslationService(
+    modelManager: ref.watch(modelManagerProvider),
+    glossary: ref.watch(glossaryRepositoryProvider),
+    translations: ref.watch(translationRepositoryProvider),
+    engine: ref.watch(llamaEngineProvider),
+  );
+  ref.onDispose(service.dispose);
+  return service;
+});
+
 final shelfProvider = StreamProvider<List<ShelfBook>>((ref) {
   return ref.watch(bookRepositoryProvider).watchShelf();
+});
+
+final glossaryTermsProvider =
+    StreamProvider.family<List<GlossaryTerm>, String?>((ref, bookId) {
+  return ref.watch(glossaryRepositoryProvider).watchForBook(bookId);
 });

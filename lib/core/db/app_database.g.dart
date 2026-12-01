@@ -1192,6 +1192,2180 @@ class AppSettingsCompanion extends UpdateCompanion<AppSettingRow> {
   }
 }
 
+class $GlossaryTermsTable extends GlossaryTerms
+    with TableInfo<$GlossaryTermsTable, GlossaryTermRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $GlossaryTermsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookIdMeta = const VerificationMeta('bookId');
+  @override
+  late final GeneratedColumn<String> bookId = GeneratedColumn<String>(
+    'book_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES books (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _sourceMeta = const VerificationMeta('source');
+  @override
+  late final GeneratedColumn<String> source = GeneratedColumn<String>(
+    'source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _targetMeta = const VerificationMeta('target');
+  @override
+  late final GeneratedColumn<String> target = GeneratedColumn<String>(
+    'target',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _typeMeta = const VerificationMeta('type');
+  @override
+  late final GeneratedColumn<String> type = GeneratedColumn<String>(
+    'type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _noteMeta = const VerificationMeta('note');
+  @override
+  late final GeneratedColumn<String> note = GeneratedColumn<String>(
+    'note',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _priorityMeta = const VerificationMeta(
+    'priority',
+  );
+  @override
+  late final GeneratedColumn<int> priority = GeneratedColumn<int>(
+    'priority',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _activeMeta = const VerificationMeta('active');
+  @override
+  late final GeneratedColumn<bool> active = GeneratedColumn<bool>(
+    'active',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("active" IN (0, 1))',
+    ),
+    defaultValue: const Constant(true),
+  );
+  static const VerificationMeta _caseSensitiveMeta = const VerificationMeta(
+    'caseSensitive',
+  );
+  @override
+  late final GeneratedColumn<bool> caseSensitive = GeneratedColumn<bool>(
+    'case_sensitive',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("case_sensitive" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _genderMeta = const VerificationMeta('gender');
+  @override
+  late final GeneratedColumn<String> gender = GeneratedColumn<String>(
+    'gender',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _speciesMeta = const VerificationMeta(
+    'species',
+  );
+  @override
+  late final GeneratedColumn<String> species = GeneratedColumn<String>(
+    'species',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _isNonhumanMeta = const VerificationMeta(
+    'isNonhuman',
+  );
+  @override
+  late final GeneratedColumn<bool> isNonhuman = GeneratedColumn<bool>(
+    'is_nonhuman',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_nonhuman" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _regionMeta = const VerificationMeta('region');
+  @override
+  late final GeneratedColumn<String> region = GeneratedColumn<String>(
+    'region',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _orgKindMeta = const VerificationMeta(
+    'orgKind',
+  );
+  @override
+  late final GeneratedColumn<String> orgKind = GeneratedColumn<String>(
+    'org_kind',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    bookId,
+    source,
+    target,
+    type,
+    note,
+    priority,
+    active,
+    caseSensitive,
+    gender,
+    species,
+    isNonhuman,
+    region,
+    orgKind,
+    createdAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'glossary_terms';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<GlossaryTermRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('book_id')) {
+      context.handle(
+        _bookIdMeta,
+        bookId.isAcceptableOrUnknown(data['book_id']!, _bookIdMeta),
+      );
+    }
+    if (data.containsKey('source')) {
+      context.handle(
+        _sourceMeta,
+        source.isAcceptableOrUnknown(data['source']!, _sourceMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceMeta);
+    }
+    if (data.containsKey('target')) {
+      context.handle(
+        _targetMeta,
+        target.isAcceptableOrUnknown(data['target']!, _targetMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_targetMeta);
+    }
+    if (data.containsKey('type')) {
+      context.handle(
+        _typeMeta,
+        type.isAcceptableOrUnknown(data['type']!, _typeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_typeMeta);
+    }
+    if (data.containsKey('note')) {
+      context.handle(
+        _noteMeta,
+        note.isAcceptableOrUnknown(data['note']!, _noteMeta),
+      );
+    }
+    if (data.containsKey('priority')) {
+      context.handle(
+        _priorityMeta,
+        priority.isAcceptableOrUnknown(data['priority']!, _priorityMeta),
+      );
+    }
+    if (data.containsKey('active')) {
+      context.handle(
+        _activeMeta,
+        active.isAcceptableOrUnknown(data['active']!, _activeMeta),
+      );
+    }
+    if (data.containsKey('case_sensitive')) {
+      context.handle(
+        _caseSensitiveMeta,
+        caseSensitive.isAcceptableOrUnknown(
+          data['case_sensitive']!,
+          _caseSensitiveMeta,
+        ),
+      );
+    }
+    if (data.containsKey('gender')) {
+      context.handle(
+        _genderMeta,
+        gender.isAcceptableOrUnknown(data['gender']!, _genderMeta),
+      );
+    }
+    if (data.containsKey('species')) {
+      context.handle(
+        _speciesMeta,
+        species.isAcceptableOrUnknown(data['species']!, _speciesMeta),
+      );
+    }
+    if (data.containsKey('is_nonhuman')) {
+      context.handle(
+        _isNonhumanMeta,
+        isNonhuman.isAcceptableOrUnknown(data['is_nonhuman']!, _isNonhumanMeta),
+      );
+    }
+    if (data.containsKey('region')) {
+      context.handle(
+        _regionMeta,
+        region.isAcceptableOrUnknown(data['region']!, _regionMeta),
+      );
+    }
+    if (data.containsKey('org_kind')) {
+      context.handle(
+        _orgKindMeta,
+        orgKind.isAcceptableOrUnknown(data['org_kind']!, _orgKindMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  GlossaryTermRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return GlossaryTermRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      bookId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}book_id'],
+      ),
+      source: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source'],
+      )!,
+      target: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target'],
+      )!,
+      type: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}type'],
+      )!,
+      note: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}note'],
+      )!,
+      priority: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}priority'],
+      )!,
+      active: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}active'],
+      )!,
+      caseSensitive: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}case_sensitive'],
+      )!,
+      gender: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}gender'],
+      ),
+      species: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}species'],
+      ),
+      isNonhuman: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_nonhuman'],
+      )!,
+      region: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}region'],
+      ),
+      orgKind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}org_kind'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $GlossaryTermsTable createAlias(String alias) {
+    return $GlossaryTermsTable(attachedDatabase, alias);
+  }
+}
+
+class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
+  final String id;
+  final String? bookId;
+  final String source;
+  final String target;
+  final String type;
+  final String note;
+  final int priority;
+  final bool active;
+  final bool caseSensitive;
+  final String? gender;
+  final String? species;
+  final bool isNonhuman;
+  final String? region;
+  final String? orgKind;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  const GlossaryTermRow({
+    required this.id,
+    this.bookId,
+    required this.source,
+    required this.target,
+    required this.type,
+    required this.note,
+    required this.priority,
+    required this.active,
+    required this.caseSensitive,
+    this.gender,
+    this.species,
+    required this.isNonhuman,
+    this.region,
+    this.orgKind,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    if (!nullToAbsent || bookId != null) {
+      map['book_id'] = Variable<String>(bookId);
+    }
+    map['source'] = Variable<String>(source);
+    map['target'] = Variable<String>(target);
+    map['type'] = Variable<String>(type);
+    map['note'] = Variable<String>(note);
+    map['priority'] = Variable<int>(priority);
+    map['active'] = Variable<bool>(active);
+    map['case_sensitive'] = Variable<bool>(caseSensitive);
+    if (!nullToAbsent || gender != null) {
+      map['gender'] = Variable<String>(gender);
+    }
+    if (!nullToAbsent || species != null) {
+      map['species'] = Variable<String>(species);
+    }
+    map['is_nonhuman'] = Variable<bool>(isNonhuman);
+    if (!nullToAbsent || region != null) {
+      map['region'] = Variable<String>(region);
+    }
+    if (!nullToAbsent || orgKind != null) {
+      map['org_kind'] = Variable<String>(orgKind);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  GlossaryTermsCompanion toCompanion(bool nullToAbsent) {
+    return GlossaryTermsCompanion(
+      id: Value(id),
+      bookId: bookId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bookId),
+      source: Value(source),
+      target: Value(target),
+      type: Value(type),
+      note: Value(note),
+      priority: Value(priority),
+      active: Value(active),
+      caseSensitive: Value(caseSensitive),
+      gender: gender == null && nullToAbsent
+          ? const Value.absent()
+          : Value(gender),
+      species: species == null && nullToAbsent
+          ? const Value.absent()
+          : Value(species),
+      isNonhuman: Value(isNonhuman),
+      region: region == null && nullToAbsent
+          ? const Value.absent()
+          : Value(region),
+      orgKind: orgKind == null && nullToAbsent
+          ? const Value.absent()
+          : Value(orgKind),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory GlossaryTermRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return GlossaryTermRow(
+      id: serializer.fromJson<String>(json['id']),
+      bookId: serializer.fromJson<String?>(json['bookId']),
+      source: serializer.fromJson<String>(json['source']),
+      target: serializer.fromJson<String>(json['target']),
+      type: serializer.fromJson<String>(json['type']),
+      note: serializer.fromJson<String>(json['note']),
+      priority: serializer.fromJson<int>(json['priority']),
+      active: serializer.fromJson<bool>(json['active']),
+      caseSensitive: serializer.fromJson<bool>(json['caseSensitive']),
+      gender: serializer.fromJson<String?>(json['gender']),
+      species: serializer.fromJson<String?>(json['species']),
+      isNonhuman: serializer.fromJson<bool>(json['isNonhuman']),
+      region: serializer.fromJson<String?>(json['region']),
+      orgKind: serializer.fromJson<String?>(json['orgKind']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'bookId': serializer.toJson<String?>(bookId),
+      'source': serializer.toJson<String>(source),
+      'target': serializer.toJson<String>(target),
+      'type': serializer.toJson<String>(type),
+      'note': serializer.toJson<String>(note),
+      'priority': serializer.toJson<int>(priority),
+      'active': serializer.toJson<bool>(active),
+      'caseSensitive': serializer.toJson<bool>(caseSensitive),
+      'gender': serializer.toJson<String?>(gender),
+      'species': serializer.toJson<String?>(species),
+      'isNonhuman': serializer.toJson<bool>(isNonhuman),
+      'region': serializer.toJson<String?>(region),
+      'orgKind': serializer.toJson<String?>(orgKind),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  GlossaryTermRow copyWith({
+    String? id,
+    Value<String?> bookId = const Value.absent(),
+    String? source,
+    String? target,
+    String? type,
+    String? note,
+    int? priority,
+    bool? active,
+    bool? caseSensitive,
+    Value<String?> gender = const Value.absent(),
+    Value<String?> species = const Value.absent(),
+    bool? isNonhuman,
+    Value<String?> region = const Value.absent(),
+    Value<String?> orgKind = const Value.absent(),
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) => GlossaryTermRow(
+    id: id ?? this.id,
+    bookId: bookId.present ? bookId.value : this.bookId,
+    source: source ?? this.source,
+    target: target ?? this.target,
+    type: type ?? this.type,
+    note: note ?? this.note,
+    priority: priority ?? this.priority,
+    active: active ?? this.active,
+    caseSensitive: caseSensitive ?? this.caseSensitive,
+    gender: gender.present ? gender.value : this.gender,
+    species: species.present ? species.value : this.species,
+    isNonhuman: isNonhuman ?? this.isNonhuman,
+    region: region.present ? region.value : this.region,
+    orgKind: orgKind.present ? orgKind.value : this.orgKind,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  GlossaryTermRow copyWithCompanion(GlossaryTermsCompanion data) {
+    return GlossaryTermRow(
+      id: data.id.present ? data.id.value : this.id,
+      bookId: data.bookId.present ? data.bookId.value : this.bookId,
+      source: data.source.present ? data.source.value : this.source,
+      target: data.target.present ? data.target.value : this.target,
+      type: data.type.present ? data.type.value : this.type,
+      note: data.note.present ? data.note.value : this.note,
+      priority: data.priority.present ? data.priority.value : this.priority,
+      active: data.active.present ? data.active.value : this.active,
+      caseSensitive: data.caseSensitive.present
+          ? data.caseSensitive.value
+          : this.caseSensitive,
+      gender: data.gender.present ? data.gender.value : this.gender,
+      species: data.species.present ? data.species.value : this.species,
+      isNonhuman: data.isNonhuman.present
+          ? data.isNonhuman.value
+          : this.isNonhuman,
+      region: data.region.present ? data.region.value : this.region,
+      orgKind: data.orgKind.present ? data.orgKind.value : this.orgKind,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('GlossaryTermRow(')
+          ..write('id: $id, ')
+          ..write('bookId: $bookId, ')
+          ..write('source: $source, ')
+          ..write('target: $target, ')
+          ..write('type: $type, ')
+          ..write('note: $note, ')
+          ..write('priority: $priority, ')
+          ..write('active: $active, ')
+          ..write('caseSensitive: $caseSensitive, ')
+          ..write('gender: $gender, ')
+          ..write('species: $species, ')
+          ..write('isNonhuman: $isNonhuman, ')
+          ..write('region: $region, ')
+          ..write('orgKind: $orgKind, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    bookId,
+    source,
+    target,
+    type,
+    note,
+    priority,
+    active,
+    caseSensitive,
+    gender,
+    species,
+    isNonhuman,
+    region,
+    orgKind,
+    createdAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is GlossaryTermRow &&
+          other.id == this.id &&
+          other.bookId == this.bookId &&
+          other.source == this.source &&
+          other.target == this.target &&
+          other.type == this.type &&
+          other.note == this.note &&
+          other.priority == this.priority &&
+          other.active == this.active &&
+          other.caseSensitive == this.caseSensitive &&
+          other.gender == this.gender &&
+          other.species == this.species &&
+          other.isNonhuman == this.isNonhuman &&
+          other.region == this.region &&
+          other.orgKind == this.orgKind &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
+  final Value<String> id;
+  final Value<String?> bookId;
+  final Value<String> source;
+  final Value<String> target;
+  final Value<String> type;
+  final Value<String> note;
+  final Value<int> priority;
+  final Value<bool> active;
+  final Value<bool> caseSensitive;
+  final Value<String?> gender;
+  final Value<String?> species;
+  final Value<bool> isNonhuman;
+  final Value<String?> region;
+  final Value<String?> orgKind;
+  final Value<DateTime> createdAt;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const GlossaryTermsCompanion({
+    this.id = const Value.absent(),
+    this.bookId = const Value.absent(),
+    this.source = const Value.absent(),
+    this.target = const Value.absent(),
+    this.type = const Value.absent(),
+    this.note = const Value.absent(),
+    this.priority = const Value.absent(),
+    this.active = const Value.absent(),
+    this.caseSensitive = const Value.absent(),
+    this.gender = const Value.absent(),
+    this.species = const Value.absent(),
+    this.isNonhuman = const Value.absent(),
+    this.region = const Value.absent(),
+    this.orgKind = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  GlossaryTermsCompanion.insert({
+    required String id,
+    this.bookId = const Value.absent(),
+    required String source,
+    required String target,
+    required String type,
+    this.note = const Value.absent(),
+    this.priority = const Value.absent(),
+    this.active = const Value.absent(),
+    this.caseSensitive = const Value.absent(),
+    this.gender = const Value.absent(),
+    this.species = const Value.absent(),
+    this.isNonhuman = const Value.absent(),
+    this.region = const Value.absent(),
+    this.orgKind = const Value.absent(),
+    required DateTime createdAt,
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       source = Value(source),
+       target = Value(target),
+       type = Value(type),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<GlossaryTermRow> custom({
+    Expression<String>? id,
+    Expression<String>? bookId,
+    Expression<String>? source,
+    Expression<String>? target,
+    Expression<String>? type,
+    Expression<String>? note,
+    Expression<int>? priority,
+    Expression<bool>? active,
+    Expression<bool>? caseSensitive,
+    Expression<String>? gender,
+    Expression<String>? species,
+    Expression<bool>? isNonhuman,
+    Expression<String>? region,
+    Expression<String>? orgKind,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (bookId != null) 'book_id': bookId,
+      if (source != null) 'source': source,
+      if (target != null) 'target': target,
+      if (type != null) 'type': type,
+      if (note != null) 'note': note,
+      if (priority != null) 'priority': priority,
+      if (active != null) 'active': active,
+      if (caseSensitive != null) 'case_sensitive': caseSensitive,
+      if (gender != null) 'gender': gender,
+      if (species != null) 'species': species,
+      if (isNonhuman != null) 'is_nonhuman': isNonhuman,
+      if (region != null) 'region': region,
+      if (orgKind != null) 'org_kind': orgKind,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  GlossaryTermsCompanion copyWith({
+    Value<String>? id,
+    Value<String?>? bookId,
+    Value<String>? source,
+    Value<String>? target,
+    Value<String>? type,
+    Value<String>? note,
+    Value<int>? priority,
+    Value<bool>? active,
+    Value<bool>? caseSensitive,
+    Value<String?>? gender,
+    Value<String?>? species,
+    Value<bool>? isNonhuman,
+    Value<String?>? region,
+    Value<String?>? orgKind,
+    Value<DateTime>? createdAt,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return GlossaryTermsCompanion(
+      id: id ?? this.id,
+      bookId: bookId ?? this.bookId,
+      source: source ?? this.source,
+      target: target ?? this.target,
+      type: type ?? this.type,
+      note: note ?? this.note,
+      priority: priority ?? this.priority,
+      active: active ?? this.active,
+      caseSensitive: caseSensitive ?? this.caseSensitive,
+      gender: gender ?? this.gender,
+      species: species ?? this.species,
+      isNonhuman: isNonhuman ?? this.isNonhuman,
+      region: region ?? this.region,
+      orgKind: orgKind ?? this.orgKind,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (bookId.present) {
+      map['book_id'] = Variable<String>(bookId.value);
+    }
+    if (source.present) {
+      map['source'] = Variable<String>(source.value);
+    }
+    if (target.present) {
+      map['target'] = Variable<String>(target.value);
+    }
+    if (type.present) {
+      map['type'] = Variable<String>(type.value);
+    }
+    if (note.present) {
+      map['note'] = Variable<String>(note.value);
+    }
+    if (priority.present) {
+      map['priority'] = Variable<int>(priority.value);
+    }
+    if (active.present) {
+      map['active'] = Variable<bool>(active.value);
+    }
+    if (caseSensitive.present) {
+      map['case_sensitive'] = Variable<bool>(caseSensitive.value);
+    }
+    if (gender.present) {
+      map['gender'] = Variable<String>(gender.value);
+    }
+    if (species.present) {
+      map['species'] = Variable<String>(species.value);
+    }
+    if (isNonhuman.present) {
+      map['is_nonhuman'] = Variable<bool>(isNonhuman.value);
+    }
+    if (region.present) {
+      map['region'] = Variable<String>(region.value);
+    }
+    if (orgKind.present) {
+      map['org_kind'] = Variable<String>(orgKind.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('GlossaryTermsCompanion(')
+          ..write('id: $id, ')
+          ..write('bookId: $bookId, ')
+          ..write('source: $source, ')
+          ..write('target: $target, ')
+          ..write('type: $type, ')
+          ..write('note: $note, ')
+          ..write('priority: $priority, ')
+          ..write('active: $active, ')
+          ..write('caseSensitive: $caseSensitive, ')
+          ..write('gender: $gender, ')
+          ..write('species: $species, ')
+          ..write('isNonhuman: $isNonhuman, ')
+          ..write('region: $region, ')
+          ..write('orgKind: $orgKind, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $TermVariantsTable extends TermVariants
+    with TableInfo<$TermVariantsTable, TermVariantRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $TermVariantsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _termIdMeta = const VerificationMeta('termId');
+  @override
+  late final GeneratedColumn<String> termId = GeneratedColumn<String>(
+    'term_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES glossary_terms (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _wrongTextMeta = const VerificationMeta(
+    'wrongText',
+  );
+  @override
+  late final GeneratedColumn<String> wrongText = GeneratedColumn<String>(
+    'wrong_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _hitCountMeta = const VerificationMeta(
+    'hitCount',
+  );
+  @override
+  late final GeneratedColumn<int> hitCount = GeneratedColumn<int>(
+    'hit_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _lastHitAtMeta = const VerificationMeta(
+    'lastHitAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> lastHitAt = GeneratedColumn<DateTime>(
+    'last_hit_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    termId,
+    wrongText,
+    hitCount,
+    lastHitAt,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'term_variants';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<TermVariantRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('term_id')) {
+      context.handle(
+        _termIdMeta,
+        termId.isAcceptableOrUnknown(data['term_id']!, _termIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_termIdMeta);
+    }
+    if (data.containsKey('wrong_text')) {
+      context.handle(
+        _wrongTextMeta,
+        wrongText.isAcceptableOrUnknown(data['wrong_text']!, _wrongTextMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_wrongTextMeta);
+    }
+    if (data.containsKey('hit_count')) {
+      context.handle(
+        _hitCountMeta,
+        hitCount.isAcceptableOrUnknown(data['hit_count']!, _hitCountMeta),
+      );
+    }
+    if (data.containsKey('last_hit_at')) {
+      context.handle(
+        _lastHitAtMeta,
+        lastHitAt.isAcceptableOrUnknown(data['last_hit_at']!, _lastHitAtMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  TermVariantRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return TermVariantRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      termId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}term_id'],
+      )!,
+      wrongText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}wrong_text'],
+      )!,
+      hitCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}hit_count'],
+      )!,
+      lastHitAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}last_hit_at'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $TermVariantsTable createAlias(String alias) {
+    return $TermVariantsTable(attachedDatabase, alias);
+  }
+}
+
+class TermVariantRow extends DataClass implements Insertable<TermVariantRow> {
+  final String id;
+  final String termId;
+  final String wrongText;
+  final int hitCount;
+  final DateTime? lastHitAt;
+  final DateTime createdAt;
+  const TermVariantRow({
+    required this.id,
+    required this.termId,
+    required this.wrongText,
+    required this.hitCount,
+    this.lastHitAt,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['term_id'] = Variable<String>(termId);
+    map['wrong_text'] = Variable<String>(wrongText);
+    map['hit_count'] = Variable<int>(hitCount);
+    if (!nullToAbsent || lastHitAt != null) {
+      map['last_hit_at'] = Variable<DateTime>(lastHitAt);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  TermVariantsCompanion toCompanion(bool nullToAbsent) {
+    return TermVariantsCompanion(
+      id: Value(id),
+      termId: Value(termId),
+      wrongText: Value(wrongText),
+      hitCount: Value(hitCount),
+      lastHitAt: lastHitAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastHitAt),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory TermVariantRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return TermVariantRow(
+      id: serializer.fromJson<String>(json['id']),
+      termId: serializer.fromJson<String>(json['termId']),
+      wrongText: serializer.fromJson<String>(json['wrongText']),
+      hitCount: serializer.fromJson<int>(json['hitCount']),
+      lastHitAt: serializer.fromJson<DateTime?>(json['lastHitAt']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'termId': serializer.toJson<String>(termId),
+      'wrongText': serializer.toJson<String>(wrongText),
+      'hitCount': serializer.toJson<int>(hitCount),
+      'lastHitAt': serializer.toJson<DateTime?>(lastHitAt),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  TermVariantRow copyWith({
+    String? id,
+    String? termId,
+    String? wrongText,
+    int? hitCount,
+    Value<DateTime?> lastHitAt = const Value.absent(),
+    DateTime? createdAt,
+  }) => TermVariantRow(
+    id: id ?? this.id,
+    termId: termId ?? this.termId,
+    wrongText: wrongText ?? this.wrongText,
+    hitCount: hitCount ?? this.hitCount,
+    lastHitAt: lastHitAt.present ? lastHitAt.value : this.lastHitAt,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  TermVariantRow copyWithCompanion(TermVariantsCompanion data) {
+    return TermVariantRow(
+      id: data.id.present ? data.id.value : this.id,
+      termId: data.termId.present ? data.termId.value : this.termId,
+      wrongText: data.wrongText.present ? data.wrongText.value : this.wrongText,
+      hitCount: data.hitCount.present ? data.hitCount.value : this.hitCount,
+      lastHitAt: data.lastHitAt.present ? data.lastHitAt.value : this.lastHitAt,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TermVariantRow(')
+          ..write('id: $id, ')
+          ..write('termId: $termId, ')
+          ..write('wrongText: $wrongText, ')
+          ..write('hitCount: $hitCount, ')
+          ..write('lastHitAt: $lastHitAt, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, termId, wrongText, hitCount, lastHitAt, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TermVariantRow &&
+          other.id == this.id &&
+          other.termId == this.termId &&
+          other.wrongText == this.wrongText &&
+          other.hitCount == this.hitCount &&
+          other.lastHitAt == this.lastHitAt &&
+          other.createdAt == this.createdAt);
+}
+
+class TermVariantsCompanion extends UpdateCompanion<TermVariantRow> {
+  final Value<String> id;
+  final Value<String> termId;
+  final Value<String> wrongText;
+  final Value<int> hitCount;
+  final Value<DateTime?> lastHitAt;
+  final Value<DateTime> createdAt;
+  final Value<int> rowid;
+  const TermVariantsCompanion({
+    this.id = const Value.absent(),
+    this.termId = const Value.absent(),
+    this.wrongText = const Value.absent(),
+    this.hitCount = const Value.absent(),
+    this.lastHitAt = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  TermVariantsCompanion.insert({
+    required String id,
+    required String termId,
+    required String wrongText,
+    this.hitCount = const Value.absent(),
+    this.lastHitAt = const Value.absent(),
+    required DateTime createdAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       termId = Value(termId),
+       wrongText = Value(wrongText),
+       createdAt = Value(createdAt);
+  static Insertable<TermVariantRow> custom({
+    Expression<String>? id,
+    Expression<String>? termId,
+    Expression<String>? wrongText,
+    Expression<int>? hitCount,
+    Expression<DateTime>? lastHitAt,
+    Expression<DateTime>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (termId != null) 'term_id': termId,
+      if (wrongText != null) 'wrong_text': wrongText,
+      if (hitCount != null) 'hit_count': hitCount,
+      if (lastHitAt != null) 'last_hit_at': lastHitAt,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  TermVariantsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? termId,
+    Value<String>? wrongText,
+    Value<int>? hitCount,
+    Value<DateTime?>? lastHitAt,
+    Value<DateTime>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return TermVariantsCompanion(
+      id: id ?? this.id,
+      termId: termId ?? this.termId,
+      wrongText: wrongText ?? this.wrongText,
+      hitCount: hitCount ?? this.hitCount,
+      lastHitAt: lastHitAt ?? this.lastHitAt,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (termId.present) {
+      map['term_id'] = Variable<String>(termId.value);
+    }
+    if (wrongText.present) {
+      map['wrong_text'] = Variable<String>(wrongText.value);
+    }
+    if (hitCount.present) {
+      map['hit_count'] = Variable<int>(hitCount.value);
+    }
+    if (lastHitAt.present) {
+      map['last_hit_at'] = Variable<DateTime>(lastHitAt.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TermVariantsCompanion(')
+          ..write('id: $id, ')
+          ..write('termId: $termId, ')
+          ..write('wrongText: $wrongText, ')
+          ..write('hitCount: $hitCount, ')
+          ..write('lastHitAt: $lastHitAt, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $TranslationsTable extends Translations
+    with TableInfo<$TranslationsTable, TranslationRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $TranslationsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookIdMeta = const VerificationMeta('bookId');
+  @override
+  late final GeneratedColumn<String> bookId = GeneratedColumn<String>(
+    'book_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES books (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _sourceHashMeta = const VerificationMeta(
+    'sourceHash',
+  );
+  @override
+  late final GeneratedColumn<String> sourceHash = GeneratedColumn<String>(
+    'source_hash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sourceTextMeta = const VerificationMeta(
+    'sourceText',
+  );
+  @override
+  late final GeneratedColumn<String> sourceText = GeneratedColumn<String>(
+    'source_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _targetTextMeta = const VerificationMeta(
+    'targetText',
+  );
+  @override
+  late final GeneratedColumn<String> targetText = GeneratedColumn<String>(
+    'target_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _cfiStartMeta = const VerificationMeta(
+    'cfiStart',
+  );
+  @override
+  late final GeneratedColumn<String> cfiStart = GeneratedColumn<String>(
+    'cfi_start',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _cfiEndMeta = const VerificationMeta('cfiEnd');
+  @override
+  late final GeneratedColumn<String> cfiEnd = GeneratedColumn<String>(
+    'cfi_end',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _paragraphIndexMeta = const VerificationMeta(
+    'paragraphIndex',
+  );
+  @override
+  late final GeneratedColumn<int> paragraphIndex = GeneratedColumn<int>(
+    'paragraph_index',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _glossaryFingerprintMeta =
+      const VerificationMeta('glossaryFingerprint');
+  @override
+  late final GeneratedColumn<String> glossaryFingerprint =
+      GeneratedColumn<String>(
+        'glossary_fingerprint',
+        aliasedName,
+        false,
+        type: DriftSqlType.string,
+        requiredDuringInsert: true,
+      );
+  static const VerificationMeta _promptVersionMeta = const VerificationMeta(
+    'promptVersion',
+  );
+  @override
+  late final GeneratedColumn<String> promptVersion = GeneratedColumn<String>(
+    'prompt_version',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _modelIdMeta = const VerificationMeta(
+    'modelId',
+  );
+  @override
+  late final GeneratedColumn<String> modelId = GeneratedColumn<String>(
+    'model_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('machine'),
+  );
+  static const VerificationMeta _userEditedMeta = const VerificationMeta(
+    'userEdited',
+  );
+  @override
+  late final GeneratedColumn<bool> userEdited = GeneratedColumn<bool>(
+    'user_edited',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("user_edited" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    bookId,
+    sourceHash,
+    sourceText,
+    targetText,
+    cfiStart,
+    cfiEnd,
+    paragraphIndex,
+    glossaryFingerprint,
+    promptVersion,
+    modelId,
+    status,
+    userEdited,
+    createdAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'translations';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<TranslationRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('book_id')) {
+      context.handle(
+        _bookIdMeta,
+        bookId.isAcceptableOrUnknown(data['book_id']!, _bookIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_bookIdMeta);
+    }
+    if (data.containsKey('source_hash')) {
+      context.handle(
+        _sourceHashMeta,
+        sourceHash.isAcceptableOrUnknown(data['source_hash']!, _sourceHashMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceHashMeta);
+    }
+    if (data.containsKey('source_text')) {
+      context.handle(
+        _sourceTextMeta,
+        sourceText.isAcceptableOrUnknown(data['source_text']!, _sourceTextMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceTextMeta);
+    }
+    if (data.containsKey('target_text')) {
+      context.handle(
+        _targetTextMeta,
+        targetText.isAcceptableOrUnknown(data['target_text']!, _targetTextMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_targetTextMeta);
+    }
+    if (data.containsKey('cfi_start')) {
+      context.handle(
+        _cfiStartMeta,
+        cfiStart.isAcceptableOrUnknown(data['cfi_start']!, _cfiStartMeta),
+      );
+    }
+    if (data.containsKey('cfi_end')) {
+      context.handle(
+        _cfiEndMeta,
+        cfiEnd.isAcceptableOrUnknown(data['cfi_end']!, _cfiEndMeta),
+      );
+    }
+    if (data.containsKey('paragraph_index')) {
+      context.handle(
+        _paragraphIndexMeta,
+        paragraphIndex.isAcceptableOrUnknown(
+          data['paragraph_index']!,
+          _paragraphIndexMeta,
+        ),
+      );
+    }
+    if (data.containsKey('glossary_fingerprint')) {
+      context.handle(
+        _glossaryFingerprintMeta,
+        glossaryFingerprint.isAcceptableOrUnknown(
+          data['glossary_fingerprint']!,
+          _glossaryFingerprintMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_glossaryFingerprintMeta);
+    }
+    if (data.containsKey('prompt_version')) {
+      context.handle(
+        _promptVersionMeta,
+        promptVersion.isAcceptableOrUnknown(
+          data['prompt_version']!,
+          _promptVersionMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_promptVersionMeta);
+    }
+    if (data.containsKey('model_id')) {
+      context.handle(
+        _modelIdMeta,
+        modelId.isAcceptableOrUnknown(data['model_id']!, _modelIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_modelIdMeta);
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    }
+    if (data.containsKey('user_edited')) {
+      context.handle(
+        _userEditedMeta,
+        userEdited.isAcceptableOrUnknown(data['user_edited']!, _userEditedMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  TranslationRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return TranslationRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      bookId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}book_id'],
+      )!,
+      sourceHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_hash'],
+      )!,
+      sourceText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_text'],
+      )!,
+      targetText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_text'],
+      )!,
+      cfiStart: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cfi_start'],
+      ),
+      cfiEnd: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cfi_end'],
+      ),
+      paragraphIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}paragraph_index'],
+      )!,
+      glossaryFingerprint: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}glossary_fingerprint'],
+      )!,
+      promptVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}prompt_version'],
+      )!,
+      modelId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}model_id'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      userEdited: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}user_edited'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $TranslationsTable createAlias(String alias) {
+    return $TranslationsTable(attachedDatabase, alias);
+  }
+}
+
+class TranslationRow extends DataClass implements Insertable<TranslationRow> {
+  final String id;
+  final String bookId;
+  final String sourceHash;
+  final String sourceText;
+  final String targetText;
+  final String? cfiStart;
+  final String? cfiEnd;
+  final int paragraphIndex;
+  final String glossaryFingerprint;
+  final String promptVersion;
+  final String modelId;
+  final String status;
+  final bool userEdited;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  const TranslationRow({
+    required this.id,
+    required this.bookId,
+    required this.sourceHash,
+    required this.sourceText,
+    required this.targetText,
+    this.cfiStart,
+    this.cfiEnd,
+    required this.paragraphIndex,
+    required this.glossaryFingerprint,
+    required this.promptVersion,
+    required this.modelId,
+    required this.status,
+    required this.userEdited,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['book_id'] = Variable<String>(bookId);
+    map['source_hash'] = Variable<String>(sourceHash);
+    map['source_text'] = Variable<String>(sourceText);
+    map['target_text'] = Variable<String>(targetText);
+    if (!nullToAbsent || cfiStart != null) {
+      map['cfi_start'] = Variable<String>(cfiStart);
+    }
+    if (!nullToAbsent || cfiEnd != null) {
+      map['cfi_end'] = Variable<String>(cfiEnd);
+    }
+    map['paragraph_index'] = Variable<int>(paragraphIndex);
+    map['glossary_fingerprint'] = Variable<String>(glossaryFingerprint);
+    map['prompt_version'] = Variable<String>(promptVersion);
+    map['model_id'] = Variable<String>(modelId);
+    map['status'] = Variable<String>(status);
+    map['user_edited'] = Variable<bool>(userEdited);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  TranslationsCompanion toCompanion(bool nullToAbsent) {
+    return TranslationsCompanion(
+      id: Value(id),
+      bookId: Value(bookId),
+      sourceHash: Value(sourceHash),
+      sourceText: Value(sourceText),
+      targetText: Value(targetText),
+      cfiStart: cfiStart == null && nullToAbsent
+          ? const Value.absent()
+          : Value(cfiStart),
+      cfiEnd: cfiEnd == null && nullToAbsent
+          ? const Value.absent()
+          : Value(cfiEnd),
+      paragraphIndex: Value(paragraphIndex),
+      glossaryFingerprint: Value(glossaryFingerprint),
+      promptVersion: Value(promptVersion),
+      modelId: Value(modelId),
+      status: Value(status),
+      userEdited: Value(userEdited),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory TranslationRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return TranslationRow(
+      id: serializer.fromJson<String>(json['id']),
+      bookId: serializer.fromJson<String>(json['bookId']),
+      sourceHash: serializer.fromJson<String>(json['sourceHash']),
+      sourceText: serializer.fromJson<String>(json['sourceText']),
+      targetText: serializer.fromJson<String>(json['targetText']),
+      cfiStart: serializer.fromJson<String?>(json['cfiStart']),
+      cfiEnd: serializer.fromJson<String?>(json['cfiEnd']),
+      paragraphIndex: serializer.fromJson<int>(json['paragraphIndex']),
+      glossaryFingerprint: serializer.fromJson<String>(
+        json['glossaryFingerprint'],
+      ),
+      promptVersion: serializer.fromJson<String>(json['promptVersion']),
+      modelId: serializer.fromJson<String>(json['modelId']),
+      status: serializer.fromJson<String>(json['status']),
+      userEdited: serializer.fromJson<bool>(json['userEdited']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'bookId': serializer.toJson<String>(bookId),
+      'sourceHash': serializer.toJson<String>(sourceHash),
+      'sourceText': serializer.toJson<String>(sourceText),
+      'targetText': serializer.toJson<String>(targetText),
+      'cfiStart': serializer.toJson<String?>(cfiStart),
+      'cfiEnd': serializer.toJson<String?>(cfiEnd),
+      'paragraphIndex': serializer.toJson<int>(paragraphIndex),
+      'glossaryFingerprint': serializer.toJson<String>(glossaryFingerprint),
+      'promptVersion': serializer.toJson<String>(promptVersion),
+      'modelId': serializer.toJson<String>(modelId),
+      'status': serializer.toJson<String>(status),
+      'userEdited': serializer.toJson<bool>(userEdited),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  TranslationRow copyWith({
+    String? id,
+    String? bookId,
+    String? sourceHash,
+    String? sourceText,
+    String? targetText,
+    Value<String?> cfiStart = const Value.absent(),
+    Value<String?> cfiEnd = const Value.absent(),
+    int? paragraphIndex,
+    String? glossaryFingerprint,
+    String? promptVersion,
+    String? modelId,
+    String? status,
+    bool? userEdited,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) => TranslationRow(
+    id: id ?? this.id,
+    bookId: bookId ?? this.bookId,
+    sourceHash: sourceHash ?? this.sourceHash,
+    sourceText: sourceText ?? this.sourceText,
+    targetText: targetText ?? this.targetText,
+    cfiStart: cfiStart.present ? cfiStart.value : this.cfiStart,
+    cfiEnd: cfiEnd.present ? cfiEnd.value : this.cfiEnd,
+    paragraphIndex: paragraphIndex ?? this.paragraphIndex,
+    glossaryFingerprint: glossaryFingerprint ?? this.glossaryFingerprint,
+    promptVersion: promptVersion ?? this.promptVersion,
+    modelId: modelId ?? this.modelId,
+    status: status ?? this.status,
+    userEdited: userEdited ?? this.userEdited,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  TranslationRow copyWithCompanion(TranslationsCompanion data) {
+    return TranslationRow(
+      id: data.id.present ? data.id.value : this.id,
+      bookId: data.bookId.present ? data.bookId.value : this.bookId,
+      sourceHash: data.sourceHash.present
+          ? data.sourceHash.value
+          : this.sourceHash,
+      sourceText: data.sourceText.present
+          ? data.sourceText.value
+          : this.sourceText,
+      targetText: data.targetText.present
+          ? data.targetText.value
+          : this.targetText,
+      cfiStart: data.cfiStart.present ? data.cfiStart.value : this.cfiStart,
+      cfiEnd: data.cfiEnd.present ? data.cfiEnd.value : this.cfiEnd,
+      paragraphIndex: data.paragraphIndex.present
+          ? data.paragraphIndex.value
+          : this.paragraphIndex,
+      glossaryFingerprint: data.glossaryFingerprint.present
+          ? data.glossaryFingerprint.value
+          : this.glossaryFingerprint,
+      promptVersion: data.promptVersion.present
+          ? data.promptVersion.value
+          : this.promptVersion,
+      modelId: data.modelId.present ? data.modelId.value : this.modelId,
+      status: data.status.present ? data.status.value : this.status,
+      userEdited: data.userEdited.present
+          ? data.userEdited.value
+          : this.userEdited,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TranslationRow(')
+          ..write('id: $id, ')
+          ..write('bookId: $bookId, ')
+          ..write('sourceHash: $sourceHash, ')
+          ..write('sourceText: $sourceText, ')
+          ..write('targetText: $targetText, ')
+          ..write('cfiStart: $cfiStart, ')
+          ..write('cfiEnd: $cfiEnd, ')
+          ..write('paragraphIndex: $paragraphIndex, ')
+          ..write('glossaryFingerprint: $glossaryFingerprint, ')
+          ..write('promptVersion: $promptVersion, ')
+          ..write('modelId: $modelId, ')
+          ..write('status: $status, ')
+          ..write('userEdited: $userEdited, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    bookId,
+    sourceHash,
+    sourceText,
+    targetText,
+    cfiStart,
+    cfiEnd,
+    paragraphIndex,
+    glossaryFingerprint,
+    promptVersion,
+    modelId,
+    status,
+    userEdited,
+    createdAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TranslationRow &&
+          other.id == this.id &&
+          other.bookId == this.bookId &&
+          other.sourceHash == this.sourceHash &&
+          other.sourceText == this.sourceText &&
+          other.targetText == this.targetText &&
+          other.cfiStart == this.cfiStart &&
+          other.cfiEnd == this.cfiEnd &&
+          other.paragraphIndex == this.paragraphIndex &&
+          other.glossaryFingerprint == this.glossaryFingerprint &&
+          other.promptVersion == this.promptVersion &&
+          other.modelId == this.modelId &&
+          other.status == this.status &&
+          other.userEdited == this.userEdited &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class TranslationsCompanion extends UpdateCompanion<TranslationRow> {
+  final Value<String> id;
+  final Value<String> bookId;
+  final Value<String> sourceHash;
+  final Value<String> sourceText;
+  final Value<String> targetText;
+  final Value<String?> cfiStart;
+  final Value<String?> cfiEnd;
+  final Value<int> paragraphIndex;
+  final Value<String> glossaryFingerprint;
+  final Value<String> promptVersion;
+  final Value<String> modelId;
+  final Value<String> status;
+  final Value<bool> userEdited;
+  final Value<DateTime> createdAt;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const TranslationsCompanion({
+    this.id = const Value.absent(),
+    this.bookId = const Value.absent(),
+    this.sourceHash = const Value.absent(),
+    this.sourceText = const Value.absent(),
+    this.targetText = const Value.absent(),
+    this.cfiStart = const Value.absent(),
+    this.cfiEnd = const Value.absent(),
+    this.paragraphIndex = const Value.absent(),
+    this.glossaryFingerprint = const Value.absent(),
+    this.promptVersion = const Value.absent(),
+    this.modelId = const Value.absent(),
+    this.status = const Value.absent(),
+    this.userEdited = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  TranslationsCompanion.insert({
+    required String id,
+    required String bookId,
+    required String sourceHash,
+    required String sourceText,
+    required String targetText,
+    this.cfiStart = const Value.absent(),
+    this.cfiEnd = const Value.absent(),
+    this.paragraphIndex = const Value.absent(),
+    required String glossaryFingerprint,
+    required String promptVersion,
+    required String modelId,
+    this.status = const Value.absent(),
+    this.userEdited = const Value.absent(),
+    required DateTime createdAt,
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       bookId = Value(bookId),
+       sourceHash = Value(sourceHash),
+       sourceText = Value(sourceText),
+       targetText = Value(targetText),
+       glossaryFingerprint = Value(glossaryFingerprint),
+       promptVersion = Value(promptVersion),
+       modelId = Value(modelId),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<TranslationRow> custom({
+    Expression<String>? id,
+    Expression<String>? bookId,
+    Expression<String>? sourceHash,
+    Expression<String>? sourceText,
+    Expression<String>? targetText,
+    Expression<String>? cfiStart,
+    Expression<String>? cfiEnd,
+    Expression<int>? paragraphIndex,
+    Expression<String>? glossaryFingerprint,
+    Expression<String>? promptVersion,
+    Expression<String>? modelId,
+    Expression<String>? status,
+    Expression<bool>? userEdited,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (bookId != null) 'book_id': bookId,
+      if (sourceHash != null) 'source_hash': sourceHash,
+      if (sourceText != null) 'source_text': sourceText,
+      if (targetText != null) 'target_text': targetText,
+      if (cfiStart != null) 'cfi_start': cfiStart,
+      if (cfiEnd != null) 'cfi_end': cfiEnd,
+      if (paragraphIndex != null) 'paragraph_index': paragraphIndex,
+      if (glossaryFingerprint != null)
+        'glossary_fingerprint': glossaryFingerprint,
+      if (promptVersion != null) 'prompt_version': promptVersion,
+      if (modelId != null) 'model_id': modelId,
+      if (status != null) 'status': status,
+      if (userEdited != null) 'user_edited': userEdited,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  TranslationsCompanion copyWith({
+    Value<String>? id,
+    Value<String>? bookId,
+    Value<String>? sourceHash,
+    Value<String>? sourceText,
+    Value<String>? targetText,
+    Value<String?>? cfiStart,
+    Value<String?>? cfiEnd,
+    Value<int>? paragraphIndex,
+    Value<String>? glossaryFingerprint,
+    Value<String>? promptVersion,
+    Value<String>? modelId,
+    Value<String>? status,
+    Value<bool>? userEdited,
+    Value<DateTime>? createdAt,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return TranslationsCompanion(
+      id: id ?? this.id,
+      bookId: bookId ?? this.bookId,
+      sourceHash: sourceHash ?? this.sourceHash,
+      sourceText: sourceText ?? this.sourceText,
+      targetText: targetText ?? this.targetText,
+      cfiStart: cfiStart ?? this.cfiStart,
+      cfiEnd: cfiEnd ?? this.cfiEnd,
+      paragraphIndex: paragraphIndex ?? this.paragraphIndex,
+      glossaryFingerprint: glossaryFingerprint ?? this.glossaryFingerprint,
+      promptVersion: promptVersion ?? this.promptVersion,
+      modelId: modelId ?? this.modelId,
+      status: status ?? this.status,
+      userEdited: userEdited ?? this.userEdited,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (bookId.present) {
+      map['book_id'] = Variable<String>(bookId.value);
+    }
+    if (sourceHash.present) {
+      map['source_hash'] = Variable<String>(sourceHash.value);
+    }
+    if (sourceText.present) {
+      map['source_text'] = Variable<String>(sourceText.value);
+    }
+    if (targetText.present) {
+      map['target_text'] = Variable<String>(targetText.value);
+    }
+    if (cfiStart.present) {
+      map['cfi_start'] = Variable<String>(cfiStart.value);
+    }
+    if (cfiEnd.present) {
+      map['cfi_end'] = Variable<String>(cfiEnd.value);
+    }
+    if (paragraphIndex.present) {
+      map['paragraph_index'] = Variable<int>(paragraphIndex.value);
+    }
+    if (glossaryFingerprint.present) {
+      map['glossary_fingerprint'] = Variable<String>(glossaryFingerprint.value);
+    }
+    if (promptVersion.present) {
+      map['prompt_version'] = Variable<String>(promptVersion.value);
+    }
+    if (modelId.present) {
+      map['model_id'] = Variable<String>(modelId.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (userEdited.present) {
+      map['user_edited'] = Variable<bool>(userEdited.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TranslationsCompanion(')
+          ..write('id: $id, ')
+          ..write('bookId: $bookId, ')
+          ..write('sourceHash: $sourceHash, ')
+          ..write('sourceText: $sourceText, ')
+          ..write('targetText: $targetText, ')
+          ..write('cfiStart: $cfiStart, ')
+          ..write('cfiEnd: $cfiEnd, ')
+          ..write('paragraphIndex: $paragraphIndex, ')
+          ..write('glossaryFingerprint: $glossaryFingerprint, ')
+          ..write('promptVersion: $promptVersion, ')
+          ..write('modelId: $modelId, ')
+          ..write('status: $status, ')
+          ..write('userEdited: $userEdited, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -1200,6 +3374,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     this,
   );
   late final $AppSettingsTable appSettings = $AppSettingsTable(this);
+  late final $GlossaryTermsTable glossaryTerms = $GlossaryTermsTable(this);
+  late final $TermVariantsTable termVariants = $TermVariantsTable(this);
+  late final $TranslationsTable translations = $TranslationsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -1208,6 +3385,9 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     books,
     readingProgress,
     appSettings,
+    glossaryTerms,
+    termVariants,
+    translations,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -1217,6 +3397,27 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('reading_progress', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'books',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('glossary_terms', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'glossary_terms',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('term_variants', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'books',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('translations', kind: UpdateKind.delete)],
     ),
   ]);
 }
@@ -1265,6 +3466,42 @@ final class $$BooksTableReferences
     final cache = $_typedResult.readTableOrNull(
       _readingProgressRefsTable($_db),
     );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<$GlossaryTermsTable, List<GlossaryTermRow>>
+  _glossaryTermsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.glossaryTerms,
+    aliasName: 'books__id__glossary_terms__book_id',
+  );
+
+  $$GlossaryTermsTableProcessedTableManager get glossaryTermsRefs {
+    final manager = $$GlossaryTermsTableTableManager(
+      $_db,
+      $_db.glossaryTerms,
+    ).filter((f) => f.bookId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_glossaryTermsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
+  static MultiTypedResultKey<$TranslationsTable, List<TranslationRow>>
+  _translationsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.translations,
+    aliasName: 'books__id__translations__book_id',
+  );
+
+  $$TranslationsTableProcessedTableManager get translationsRefs {
+    final manager = $$TranslationsTableTableManager(
+      $_db,
+      $_db.translations,
+    ).filter((f) => f.bookId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_translationsRefsTable($_db));
     return ProcessedTableManager(
       manager.$state.copyWith(prefetchedData: cache),
     );
@@ -1340,6 +3577,56 @@ class $$BooksTableFilterComposer extends Composer<_$AppDatabase, $BooksTable> {
           }) => $$ReadingProgressTableFilterComposer(
             $db: $db,
             $table: $db.readingProgress,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> glossaryTermsRefs(
+    Expression<bool> Function($$GlossaryTermsTableFilterComposer f) f,
+  ) {
+    final $$GlossaryTermsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.glossaryTerms,
+      getReferencedColumn: (t) => t.bookId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$GlossaryTermsTableFilterComposer(
+            $db: $db,
+            $table: $db.glossaryTerms,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> translationsRefs(
+    Expression<bool> Function($$TranslationsTableFilterComposer f) f,
+  ) {
+    final $$TranslationsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.translations,
+      getReferencedColumn: (t) => t.bookId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TranslationsTableFilterComposer(
+            $db: $db,
+            $table: $db.translations,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -1469,6 +3756,56 @@ class $$BooksTableAnnotationComposer
     );
     return f(composer);
   }
+
+  Expression<T> glossaryTermsRefs<T extends Object>(
+    Expression<T> Function($$GlossaryTermsTableAnnotationComposer a) f,
+  ) {
+    final $$GlossaryTermsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.glossaryTerms,
+      getReferencedColumn: (t) => t.bookId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$GlossaryTermsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.glossaryTerms,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<T> translationsRefs<T extends Object>(
+    Expression<T> Function($$TranslationsTableAnnotationComposer a) f,
+  ) {
+    final $$TranslationsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.translations,
+      getReferencedColumn: (t) => t.bookId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TranslationsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.translations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$BooksTableTableManager
@@ -1484,7 +3821,11 @@ class $$BooksTableTableManager
           $$BooksTableUpdateCompanionBuilder,
           (BookRow, $$BooksTableReferences),
           BookRow,
-          PrefetchHooks Function({bool readingProgressRefs})
+          PrefetchHooks Function({
+            bool readingProgressRefs,
+            bool glossaryTermsRefs,
+            bool translationsRefs,
+          })
         > {
   $$BooksTableTableManager(_$AppDatabase db, $BooksTable table)
     : super(
@@ -1553,38 +3894,86 @@ class $$BooksTableTableManager
                 ),
               )
               .toList(),
-          prefetchHooksCallback: ({readingProgressRefs = false}) {
-            return PrefetchHooks(
-              db: db,
-              explicitlyWatchedTables: [
-                if (readingProgressRefs) db.readingProgress,
-              ],
-              addJoins: null,
-              getPrefetchedDataCallback: (items) async {
-                return [
-                  if (readingProgressRefs)
-                    await $_getPrefetchedDataByColumns<
-                      BookRow,
-                      $BooksTable,
-                      ReadingProgressRow,
-                      $ReadingProgressTable
-                    >(
-                      currentTable: table,
-                      referencedTable: $$BooksTableReferences
-                          ._readingProgressRefsTable(db),
-                      managerFromTypedResult: (p0) => $$BooksTableReferences(
-                        db,
-                        table,
-                        p0,
-                      ).readingProgressRefs,
-                      currentColumn: 'id',
-                      referencedColumn: 'book_id',
-                      typedResults: items,
-                    ),
-                ];
+          prefetchHooksCallback:
+              ({
+                readingProgressRefs = false,
+                glossaryTermsRefs = false,
+                translationsRefs = false,
+              }) {
+                return PrefetchHooks(
+                  db: db,
+                  explicitlyWatchedTables: [
+                    if (readingProgressRefs) db.readingProgress,
+                    if (glossaryTermsRefs) db.glossaryTerms,
+                    if (translationsRefs) db.translations,
+                  ],
+                  addJoins: null,
+                  getPrefetchedDataCallback: (items) async {
+                    return [
+                      if (readingProgressRefs)
+                        await $_getPrefetchedDataByColumns<
+                          BookRow,
+                          $BooksTable,
+                          ReadingProgressRow,
+                          $ReadingProgressTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$BooksTableReferences
+                              ._readingProgressRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$BooksTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).readingProgressRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'book_id',
+                          typedResults: items,
+                        ),
+                      if (glossaryTermsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          BookRow,
+                          $BooksTable,
+                          GlossaryTermRow,
+                          $GlossaryTermsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$BooksTableReferences
+                              ._glossaryTermsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$BooksTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).glossaryTermsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'book_id',
+                          typedResults: items,
+                        ),
+                      if (translationsRefs)
+                        await $_getPrefetchedDataByColumns<
+                          BookRow,
+                          $BooksTable,
+                          TranslationRow,
+                          $TranslationsTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$BooksTableReferences
+                              ._translationsRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$BooksTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).translationsRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'book_id',
+                          typedResults: items,
+                        ),
+                    ];
+                  },
+                );
               },
-            );
-          },
         ),
       );
 }
@@ -1601,7 +3990,11 @@ typedef $$BooksTableProcessedTableManager =
       $$BooksTableUpdateCompanionBuilder,
       (BookRow, $$BooksTableReferences),
       BookRow,
-      PrefetchHooks Function({bool readingProgressRefs})
+      PrefetchHooks Function({
+        bool readingProgressRefs,
+        bool glossaryTermsRefs,
+        bool translationsRefs,
+      })
     >;
 typedef $$ReadingProgressTableCreateCompanionBuilder =
     ReadingProgressCompanion Function({
@@ -2097,6 +4490,1481 @@ typedef $$AppSettingsTableProcessedTableManager =
       AppSettingRow,
       PrefetchHooks Function()
     >;
+typedef $$GlossaryTermsTableCreateCompanionBuilder =
+    GlossaryTermsCompanion Function({
+      required String id,
+      Value<String?> bookId,
+      required String source,
+      required String target,
+      required String type,
+      Value<String> note,
+      Value<int> priority,
+      Value<bool> active,
+      Value<bool> caseSensitive,
+      Value<String?> gender,
+      Value<String?> species,
+      Value<bool> isNonhuman,
+      Value<String?> region,
+      Value<String?> orgKind,
+      required DateTime createdAt,
+      required DateTime updatedAt,
+      Value<int> rowid,
+    });
+typedef $$GlossaryTermsTableUpdateCompanionBuilder =
+    GlossaryTermsCompanion Function({
+      Value<String> id,
+      Value<String?> bookId,
+      Value<String> source,
+      Value<String> target,
+      Value<String> type,
+      Value<String> note,
+      Value<int> priority,
+      Value<bool> active,
+      Value<bool> caseSensitive,
+      Value<String?> gender,
+      Value<String?> species,
+      Value<bool> isNonhuman,
+      Value<String?> region,
+      Value<String?> orgKind,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+final class $$GlossaryTermsTableReferences
+    extends
+        BaseReferences<_$AppDatabase, $GlossaryTermsTable, GlossaryTermRow> {
+  $$GlossaryTermsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $BooksTable _bookIdTable(_$AppDatabase db) =>
+      db.books.createAlias('glossary_terms__book_id__books__id');
+
+  $$BooksTableProcessedTableManager? get bookId {
+    final $_column = $_itemColumn<String>('book_id');
+    if ($_column == null) return null;
+    final manager = $$BooksTableTableManager(
+      $_db,
+      $_db.books,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_bookIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+
+  static MultiTypedResultKey<$TermVariantsTable, List<TermVariantRow>>
+  _termVariantsRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.termVariants,
+    aliasName: 'glossary_terms__id__term_variants__term_id',
+  );
+
+  $$TermVariantsTableProcessedTableManager get termVariantsRefs {
+    final manager = $$TermVariantsTableTableManager(
+      $_db,
+      $_db.termVariants,
+    ).filter((f) => f.termId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(_termVariantsRefsTable($_db));
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$GlossaryTermsTableFilterComposer
+    extends Composer<_$AppDatabase, $GlossaryTermsTable> {
+  $$GlossaryTermsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get target => $composableBuilder(
+    column: $table.target,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get type => $composableBuilder(
+    column: $table.type,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get note => $composableBuilder(
+    column: $table.note,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get priority => $composableBuilder(
+    column: $table.priority,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get active => $composableBuilder(
+    column: $table.active,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get caseSensitive => $composableBuilder(
+    column: $table.caseSensitive,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get gender => $composableBuilder(
+    column: $table.gender,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get species => $composableBuilder(
+    column: $table.species,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isNonhuman => $composableBuilder(
+    column: $table.isNonhuman,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get region => $composableBuilder(
+    column: $table.region,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get orgKind => $composableBuilder(
+    column: $table.orgKind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$BooksTableFilterComposer get bookId {
+    final $$BooksTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.bookId,
+      referencedTable: $db.books,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$BooksTableFilterComposer(
+            $db: $db,
+            $table: $db.books,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<bool> termVariantsRefs(
+    Expression<bool> Function($$TermVariantsTableFilterComposer f) f,
+  ) {
+    final $$TermVariantsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.termVariants,
+      getReferencedColumn: (t) => t.termId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TermVariantsTableFilterComposer(
+            $db: $db,
+            $table: $db.termVariants,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$GlossaryTermsTableOrderingComposer
+    extends Composer<_$AppDatabase, $GlossaryTermsTable> {
+  $$GlossaryTermsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get target => $composableBuilder(
+    column: $table.target,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get type => $composableBuilder(
+    column: $table.type,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get note => $composableBuilder(
+    column: $table.note,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get priority => $composableBuilder(
+    column: $table.priority,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get active => $composableBuilder(
+    column: $table.active,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get caseSensitive => $composableBuilder(
+    column: $table.caseSensitive,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get gender => $composableBuilder(
+    column: $table.gender,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get species => $composableBuilder(
+    column: $table.species,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isNonhuman => $composableBuilder(
+    column: $table.isNonhuman,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get region => $composableBuilder(
+    column: $table.region,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get orgKind => $composableBuilder(
+    column: $table.orgKind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$BooksTableOrderingComposer get bookId {
+    final $$BooksTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.bookId,
+      referencedTable: $db.books,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$BooksTableOrderingComposer(
+            $db: $db,
+            $table: $db.books,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$GlossaryTermsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $GlossaryTermsTable> {
+  $$GlossaryTermsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get source =>
+      $composableBuilder(column: $table.source, builder: (column) => column);
+
+  GeneratedColumn<String> get target =>
+      $composableBuilder(column: $table.target, builder: (column) => column);
+
+  GeneratedColumn<String> get type =>
+      $composableBuilder(column: $table.type, builder: (column) => column);
+
+  GeneratedColumn<String> get note =>
+      $composableBuilder(column: $table.note, builder: (column) => column);
+
+  GeneratedColumn<int> get priority =>
+      $composableBuilder(column: $table.priority, builder: (column) => column);
+
+  GeneratedColumn<bool> get active =>
+      $composableBuilder(column: $table.active, builder: (column) => column);
+
+  GeneratedColumn<bool> get caseSensitive => $composableBuilder(
+    column: $table.caseSensitive,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get gender =>
+      $composableBuilder(column: $table.gender, builder: (column) => column);
+
+  GeneratedColumn<String> get species =>
+      $composableBuilder(column: $table.species, builder: (column) => column);
+
+  GeneratedColumn<bool> get isNonhuman => $composableBuilder(
+    column: $table.isNonhuman,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get region =>
+      $composableBuilder(column: $table.region, builder: (column) => column);
+
+  GeneratedColumn<String> get orgKind =>
+      $composableBuilder(column: $table.orgKind, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  $$BooksTableAnnotationComposer get bookId {
+    final $$BooksTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.bookId,
+      referencedTable: $db.books,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$BooksTableAnnotationComposer(
+            $db: $db,
+            $table: $db.books,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+
+  Expression<T> termVariantsRefs<T extends Object>(
+    Expression<T> Function($$TermVariantsTableAnnotationComposer a) f,
+  ) {
+    final $$TermVariantsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.termVariants,
+      getReferencedColumn: (t) => t.termId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$TermVariantsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.termVariants,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+}
+
+class $$GlossaryTermsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $GlossaryTermsTable,
+          GlossaryTermRow,
+          $$GlossaryTermsTableFilterComposer,
+          $$GlossaryTermsTableOrderingComposer,
+          $$GlossaryTermsTableAnnotationComposer,
+          $$GlossaryTermsTableCreateCompanionBuilder,
+          $$GlossaryTermsTableUpdateCompanionBuilder,
+          (GlossaryTermRow, $$GlossaryTermsTableReferences),
+          GlossaryTermRow,
+          PrefetchHooks Function({bool bookId, bool termVariantsRefs})
+        > {
+  $$GlossaryTermsTableTableManager(_$AppDatabase db, $GlossaryTermsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$GlossaryTermsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$GlossaryTermsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$GlossaryTermsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String?> bookId = const Value.absent(),
+                Value<String> source = const Value.absent(),
+                Value<String> target = const Value.absent(),
+                Value<String> type = const Value.absent(),
+                Value<String> note = const Value.absent(),
+                Value<int> priority = const Value.absent(),
+                Value<bool> active = const Value.absent(),
+                Value<bool> caseSensitive = const Value.absent(),
+                Value<String?> gender = const Value.absent(),
+                Value<String?> species = const Value.absent(),
+                Value<bool> isNonhuman = const Value.absent(),
+                Value<String?> region = const Value.absent(),
+                Value<String?> orgKind = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => GlossaryTermsCompanion(
+                id: id,
+                bookId: bookId,
+                source: source,
+                target: target,
+                type: type,
+                note: note,
+                priority: priority,
+                active: active,
+                caseSensitive: caseSensitive,
+                gender: gender,
+                species: species,
+                isNonhuman: isNonhuman,
+                region: region,
+                orgKind: orgKind,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                Value<String?> bookId = const Value.absent(),
+                required String source,
+                required String target,
+                required String type,
+                Value<String> note = const Value.absent(),
+                Value<int> priority = const Value.absent(),
+                Value<bool> active = const Value.absent(),
+                Value<bool> caseSensitive = const Value.absent(),
+                Value<String?> gender = const Value.absent(),
+                Value<String?> species = const Value.absent(),
+                Value<bool> isNonhuman = const Value.absent(),
+                Value<String?> region = const Value.absent(),
+                Value<String?> orgKind = const Value.absent(),
+                required DateTime createdAt,
+                required DateTime updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => GlossaryTermsCompanion.insert(
+                id: id,
+                bookId: bookId,
+                source: source,
+                target: target,
+                type: type,
+                note: note,
+                priority: priority,
+                active: active,
+                caseSensitive: caseSensitive,
+                gender: gender,
+                species: species,
+                isNonhuman: isNonhuman,
+                region: region,
+                orgKind: orgKind,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$GlossaryTermsTable, GlossaryTermRow>(table),
+                  $$GlossaryTermsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({bookId = false, termVariantsRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [if (termVariantsRefs) db.termVariants],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (bookId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.bookId,
+                        referencedTable: $$GlossaryTermsTableReferences
+                            ._bookIdTable(db),
+                        referencedColumn: $$GlossaryTermsTableReferences
+                            ._bookIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (termVariantsRefs)
+                    await $_getPrefetchedDataByColumns<
+                      GlossaryTermRow,
+                      $GlossaryTermsTable,
+                      TermVariantRow,
+                      $TermVariantsTable
+                    >(
+                      currentTable: table,
+                      referencedTable: $$GlossaryTermsTableReferences
+                          ._termVariantsRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$GlossaryTermsTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).termVariantsRefs,
+                      currentColumn: 'id',
+                      referencedColumn: 'term_id',
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$GlossaryTermsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $GlossaryTermsTable,
+      GlossaryTermRow,
+      $$GlossaryTermsTableFilterComposer,
+      $$GlossaryTermsTableOrderingComposer,
+      $$GlossaryTermsTableAnnotationComposer,
+      $$GlossaryTermsTableCreateCompanionBuilder,
+      $$GlossaryTermsTableUpdateCompanionBuilder,
+      (GlossaryTermRow, $$GlossaryTermsTableReferences),
+      GlossaryTermRow,
+      PrefetchHooks Function({bool bookId, bool termVariantsRefs})
+    >;
+typedef $$TermVariantsTableCreateCompanionBuilder =
+    TermVariantsCompanion Function({
+      required String id,
+      required String termId,
+      required String wrongText,
+      Value<int> hitCount,
+      Value<DateTime?> lastHitAt,
+      required DateTime createdAt,
+      Value<int> rowid,
+    });
+typedef $$TermVariantsTableUpdateCompanionBuilder =
+    TermVariantsCompanion Function({
+      Value<String> id,
+      Value<String> termId,
+      Value<String> wrongText,
+      Value<int> hitCount,
+      Value<DateTime?> lastHitAt,
+      Value<DateTime> createdAt,
+      Value<int> rowid,
+    });
+
+final class $$TermVariantsTableReferences
+    extends BaseReferences<_$AppDatabase, $TermVariantsTable, TermVariantRow> {
+  $$TermVariantsTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static $GlossaryTermsTable _termIdTable(_$AppDatabase db) => db.glossaryTerms
+      .createAlias('term_variants__term_id__glossary_terms__id');
+
+  $$GlossaryTermsTableProcessedTableManager get termId {
+    final $_column = $_itemColumn<String>('term_id')!;
+
+    final manager = $$GlossaryTermsTableTableManager(
+      $_db,
+      $_db.glossaryTerms,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_termIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$TermVariantsTableFilterComposer
+    extends Composer<_$AppDatabase, $TermVariantsTable> {
+  $$TermVariantsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get wrongText => $composableBuilder(
+    column: $table.wrongText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get hitCount => $composableBuilder(
+    column: $table.hitCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get lastHitAt => $composableBuilder(
+    column: $table.lastHitAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$GlossaryTermsTableFilterComposer get termId {
+    final $$GlossaryTermsTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.termId,
+      referencedTable: $db.glossaryTerms,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$GlossaryTermsTableFilterComposer(
+            $db: $db,
+            $table: $db.glossaryTerms,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$TermVariantsTableOrderingComposer
+    extends Composer<_$AppDatabase, $TermVariantsTable> {
+  $$TermVariantsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get wrongText => $composableBuilder(
+    column: $table.wrongText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get hitCount => $composableBuilder(
+    column: $table.hitCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get lastHitAt => $composableBuilder(
+    column: $table.lastHitAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$GlossaryTermsTableOrderingComposer get termId {
+    final $$GlossaryTermsTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.termId,
+      referencedTable: $db.glossaryTerms,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$GlossaryTermsTableOrderingComposer(
+            $db: $db,
+            $table: $db.glossaryTerms,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$TermVariantsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $TermVariantsTable> {
+  $$TermVariantsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get wrongText =>
+      $composableBuilder(column: $table.wrongText, builder: (column) => column);
+
+  GeneratedColumn<int> get hitCount =>
+      $composableBuilder(column: $table.hitCount, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get lastHitAt =>
+      $composableBuilder(column: $table.lastHitAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  $$GlossaryTermsTableAnnotationComposer get termId {
+    final $$GlossaryTermsTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.termId,
+      referencedTable: $db.glossaryTerms,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$GlossaryTermsTableAnnotationComposer(
+            $db: $db,
+            $table: $db.glossaryTerms,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$TermVariantsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $TermVariantsTable,
+          TermVariantRow,
+          $$TermVariantsTableFilterComposer,
+          $$TermVariantsTableOrderingComposer,
+          $$TermVariantsTableAnnotationComposer,
+          $$TermVariantsTableCreateCompanionBuilder,
+          $$TermVariantsTableUpdateCompanionBuilder,
+          (TermVariantRow, $$TermVariantsTableReferences),
+          TermVariantRow,
+          PrefetchHooks Function({bool termId})
+        > {
+  $$TermVariantsTableTableManager(_$AppDatabase db, $TermVariantsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$TermVariantsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$TermVariantsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$TermVariantsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> termId = const Value.absent(),
+                Value<String> wrongText = const Value.absent(),
+                Value<int> hitCount = const Value.absent(),
+                Value<DateTime?> lastHitAt = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => TermVariantsCompanion(
+                id: id,
+                termId: termId,
+                wrongText: wrongText,
+                hitCount: hitCount,
+                lastHitAt: lastHitAt,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String termId,
+                required String wrongText,
+                Value<int> hitCount = const Value.absent(),
+                Value<DateTime?> lastHitAt = const Value.absent(),
+                required DateTime createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => TermVariantsCompanion.insert(
+                id: id,
+                termId: termId,
+                wrongText: wrongText,
+                hitCount: hitCount,
+                lastHitAt: lastHitAt,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$TermVariantsTable, TermVariantRow>(table),
+                  $$TermVariantsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({termId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (termId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.termId,
+                        referencedTable: $$TermVariantsTableReferences
+                            ._termIdTable(db),
+                        referencedColumn: $$TermVariantsTableReferences
+                            ._termIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$TermVariantsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $TermVariantsTable,
+      TermVariantRow,
+      $$TermVariantsTableFilterComposer,
+      $$TermVariantsTableOrderingComposer,
+      $$TermVariantsTableAnnotationComposer,
+      $$TermVariantsTableCreateCompanionBuilder,
+      $$TermVariantsTableUpdateCompanionBuilder,
+      (TermVariantRow, $$TermVariantsTableReferences),
+      TermVariantRow,
+      PrefetchHooks Function({bool termId})
+    >;
+typedef $$TranslationsTableCreateCompanionBuilder =
+    TranslationsCompanion Function({
+      required String id,
+      required String bookId,
+      required String sourceHash,
+      required String sourceText,
+      required String targetText,
+      Value<String?> cfiStart,
+      Value<String?> cfiEnd,
+      Value<int> paragraphIndex,
+      required String glossaryFingerprint,
+      required String promptVersion,
+      required String modelId,
+      Value<String> status,
+      Value<bool> userEdited,
+      required DateTime createdAt,
+      required DateTime updatedAt,
+      Value<int> rowid,
+    });
+typedef $$TranslationsTableUpdateCompanionBuilder =
+    TranslationsCompanion Function({
+      Value<String> id,
+      Value<String> bookId,
+      Value<String> sourceHash,
+      Value<String> sourceText,
+      Value<String> targetText,
+      Value<String?> cfiStart,
+      Value<String?> cfiEnd,
+      Value<int> paragraphIndex,
+      Value<String> glossaryFingerprint,
+      Value<String> promptVersion,
+      Value<String> modelId,
+      Value<String> status,
+      Value<bool> userEdited,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+final class $$TranslationsTableReferences
+    extends BaseReferences<_$AppDatabase, $TranslationsTable, TranslationRow> {
+  $$TranslationsTableReferences(super.$_db, super.$_table, super.$_typedResult);
+
+  static $BooksTable _bookIdTable(_$AppDatabase db) =>
+      db.books.createAlias('translations__book_id__books__id');
+
+  $$BooksTableProcessedTableManager get bookId {
+    final $_column = $_itemColumn<String>('book_id')!;
+
+    final manager = $$BooksTableTableManager(
+      $_db,
+      $_db.books,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_bookIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$TranslationsTableFilterComposer
+    extends Composer<_$AppDatabase, $TranslationsTable> {
+  $$TranslationsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceHash => $composableBuilder(
+    column: $table.sourceHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceText => $composableBuilder(
+    column: $table.sourceText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get targetText => $composableBuilder(
+    column: $table.targetText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get cfiStart => $composableBuilder(
+    column: $table.cfiStart,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get cfiEnd => $composableBuilder(
+    column: $table.cfiEnd,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get paragraphIndex => $composableBuilder(
+    column: $table.paragraphIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get glossaryFingerprint => $composableBuilder(
+    column: $table.glossaryFingerprint,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get promptVersion => $composableBuilder(
+    column: $table.promptVersion,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get modelId => $composableBuilder(
+    column: $table.modelId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get userEdited => $composableBuilder(
+    column: $table.userEdited,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$BooksTableFilterComposer get bookId {
+    final $$BooksTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.bookId,
+      referencedTable: $db.books,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$BooksTableFilterComposer(
+            $db: $db,
+            $table: $db.books,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$TranslationsTableOrderingComposer
+    extends Composer<_$AppDatabase, $TranslationsTable> {
+  $$TranslationsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceHash => $composableBuilder(
+    column: $table.sourceHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get sourceText => $composableBuilder(
+    column: $table.sourceText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get targetText => $composableBuilder(
+    column: $table.targetText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get cfiStart => $composableBuilder(
+    column: $table.cfiStart,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get cfiEnd => $composableBuilder(
+    column: $table.cfiEnd,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get paragraphIndex => $composableBuilder(
+    column: $table.paragraphIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get glossaryFingerprint => $composableBuilder(
+    column: $table.glossaryFingerprint,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get promptVersion => $composableBuilder(
+    column: $table.promptVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get modelId => $composableBuilder(
+    column: $table.modelId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get userEdited => $composableBuilder(
+    column: $table.userEdited,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$BooksTableOrderingComposer get bookId {
+    final $$BooksTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.bookId,
+      referencedTable: $db.books,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$BooksTableOrderingComposer(
+            $db: $db,
+            $table: $db.books,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$TranslationsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $TranslationsTable> {
+  $$TranslationsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get sourceHash => $composableBuilder(
+    column: $table.sourceHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get sourceText => $composableBuilder(
+    column: $table.sourceText,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get targetText => $composableBuilder(
+    column: $table.targetText,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get cfiStart =>
+      $composableBuilder(column: $table.cfiStart, builder: (column) => column);
+
+  GeneratedColumn<String> get cfiEnd =>
+      $composableBuilder(column: $table.cfiEnd, builder: (column) => column);
+
+  GeneratedColumn<int> get paragraphIndex => $composableBuilder(
+    column: $table.paragraphIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get glossaryFingerprint => $composableBuilder(
+    column: $table.glossaryFingerprint,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get promptVersion => $composableBuilder(
+    column: $table.promptVersion,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get modelId =>
+      $composableBuilder(column: $table.modelId, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<bool> get userEdited => $composableBuilder(
+    column: $table.userEdited,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  $$BooksTableAnnotationComposer get bookId {
+    final $$BooksTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.bookId,
+      referencedTable: $db.books,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$BooksTableAnnotationComposer(
+            $db: $db,
+            $table: $db.books,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$TranslationsTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $TranslationsTable,
+          TranslationRow,
+          $$TranslationsTableFilterComposer,
+          $$TranslationsTableOrderingComposer,
+          $$TranslationsTableAnnotationComposer,
+          $$TranslationsTableCreateCompanionBuilder,
+          $$TranslationsTableUpdateCompanionBuilder,
+          (TranslationRow, $$TranslationsTableReferences),
+          TranslationRow,
+          PrefetchHooks Function({bool bookId})
+        > {
+  $$TranslationsTableTableManager(_$AppDatabase db, $TranslationsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$TranslationsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$TranslationsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$TranslationsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> bookId = const Value.absent(),
+                Value<String> sourceHash = const Value.absent(),
+                Value<String> sourceText = const Value.absent(),
+                Value<String> targetText = const Value.absent(),
+                Value<String?> cfiStart = const Value.absent(),
+                Value<String?> cfiEnd = const Value.absent(),
+                Value<int> paragraphIndex = const Value.absent(),
+                Value<String> glossaryFingerprint = const Value.absent(),
+                Value<String> promptVersion = const Value.absent(),
+                Value<String> modelId = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<bool> userEdited = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => TranslationsCompanion(
+                id: id,
+                bookId: bookId,
+                sourceHash: sourceHash,
+                sourceText: sourceText,
+                targetText: targetText,
+                cfiStart: cfiStart,
+                cfiEnd: cfiEnd,
+                paragraphIndex: paragraphIndex,
+                glossaryFingerprint: glossaryFingerprint,
+                promptVersion: promptVersion,
+                modelId: modelId,
+                status: status,
+                userEdited: userEdited,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String bookId,
+                required String sourceHash,
+                required String sourceText,
+                required String targetText,
+                Value<String?> cfiStart = const Value.absent(),
+                Value<String?> cfiEnd = const Value.absent(),
+                Value<int> paragraphIndex = const Value.absent(),
+                required String glossaryFingerprint,
+                required String promptVersion,
+                required String modelId,
+                Value<String> status = const Value.absent(),
+                Value<bool> userEdited = const Value.absent(),
+                required DateTime createdAt,
+                required DateTime updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => TranslationsCompanion.insert(
+                id: id,
+                bookId: bookId,
+                sourceHash: sourceHash,
+                sourceText: sourceText,
+                targetText: targetText,
+                cfiStart: cfiStart,
+                cfiEnd: cfiEnd,
+                paragraphIndex: paragraphIndex,
+                glossaryFingerprint: glossaryFingerprint,
+                promptVersion: promptVersion,
+                modelId: modelId,
+                status: status,
+                userEdited: userEdited,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$TranslationsTable, TranslationRow>(table),
+                  $$TranslationsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({bookId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (bookId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.bookId,
+                        referencedTable: $$TranslationsTableReferences
+                            ._bookIdTable(db),
+                        referencedColumn: $$TranslationsTableReferences
+                            ._bookIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$TranslationsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $TranslationsTable,
+      TranslationRow,
+      $$TranslationsTableFilterComposer,
+      $$TranslationsTableOrderingComposer,
+      $$TranslationsTableAnnotationComposer,
+      $$TranslationsTableCreateCompanionBuilder,
+      $$TranslationsTableUpdateCompanionBuilder,
+      (TranslationRow, $$TranslationsTableReferences),
+      TranslationRow,
+      PrefetchHooks Function({bool bookId})
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -2107,4 +5975,10 @@ class $AppDatabaseManager {
       $$ReadingProgressTableTableManager(_db, _db.readingProgress);
   $$AppSettingsTableTableManager get appSettings =>
       $$AppSettingsTableTableManager(_db, _db.appSettings);
+  $$GlossaryTermsTableTableManager get glossaryTerms =>
+      $$GlossaryTermsTableTableManager(_db, _db.glossaryTerms);
+  $$TermVariantsTableTableManager get termVariants =>
+      $$TermVariantsTableTableManager(_db, _db.termVariants);
+  $$TranslationsTableTableManager get translations =>
+      $$TranslationsTableTableManager(_db, _db.translations);
 }

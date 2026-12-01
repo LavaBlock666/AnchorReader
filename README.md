@@ -2,14 +2,14 @@
 
 离线优先的英文小说阅读器。目标是把英文小说中的专有名词、种族名和世界设定稳定地带进中文译文，而不是把整本书交给一个会反复改名的通用机翻。
 
-**当前状态：P0.1 通过（Drift 持久化书架、EPUB 导入、CFI 进度、字号恢复）。P0.2（本地翻译）尚未开始。**
+**当前状态：P0.2 通过（本地 GGUF 模型加载、类型化术语库、当前页双语对照、选择性术语注入、译文缓存）。**
 
 ## 技术栈
 
 - Flutter 3.50.1 / Dart 3.14.0
 - 阅读器：`flutter_epub_viewer` 2.2.1（epub.js + WebView，原生 CFI）
-- 本地推理：`llamadart` 0.23.1（llama.cpp，P0.2 接入）
-- 数据库：Drift + SQLite
+- 本地推理：`llamadart` 0.23.1（llama.cpp CPU）
+- 数据库：Drift + SQLite，schemaVersion = 2
 - 状态：Riverpod
 - 本地模型：`models/Hy-MT3-1.8B-Q8_0.gguf`
   - SHA-256：`03E246991A57D31FE01AC203331E032EABD327FFD0098E570411B811F6119AF8`
@@ -39,51 +39,84 @@ $env:JAVA_TOOL_OPTIONS = "-Djavax.net.ssl.trustStoreType=WINDOWS-ROOT"
 
 Gradle 下载完成后必须移除该变量，否则 Android CLI 会报 “problem accessing trust store”。详见 `docs/p0.0-report.md`。
 
+## 模型安装
+
+应用按以下顺序查找 `Hy-MT3-1.8B-Q8_0.gguf`：
+
+1. 设置页导入后保存的模型路径；
+2. 应用外部私有目录 `Android/data/com.anchorreader.app/files/models/`；
+3. 应用内部目录 `/data/user/0/com.anchorreader.app/files/models/`；
+4. 开发期旁路：`/data/local/tmp/Hy-MT3-1.8B-Q8_0.gguf`。
+
+当前 Redmi K70 的模型位于内部目录（1.78 GiB）。开发期最可靠的旁路是：
+
+```powershell
+adb push models\Hy-MT3-1.8B-Q8_0.gguf /data/local/tmp/
+```
+
+设置页也提供“导入 GGUF 模型”；部分 HyperOS/MIUI 文件选择器会隐藏未知扩展名，此时使用上面的 adb 旁路。模型不打包进 APK。
+
 ## APK
 
 | 产物 | 大小 | 用途 |
 |---|---:|---|
-| `build/app/outputs/flutter-apk/app-release.apk` | 70.2 MiB | Redmi K70 / arm64 真机 |
-| `build/app/outputs/flutter-apk/app-debug.apk` | 约 261 MiB | 模拟器/调试 |
+| `build/app/outputs/flutter-apk/app-release.apk` | 72.9 MiB (76,453,911 B) | Redmi K70 / arm64 真机 |
+| `build/app/outputs/flutter-apk/app-debug.apk` | 约 261 MiB | 调试 |
 
 当前 release SHA-256：
 
 ```text
-A9828FA896D3B0F0FEEA7CF754B3D5B9A757FAFE0C2E9DBC01DD84A983404913
+149F1426A2202E8E8B30C88FCD59A9E8CF4CA39661D69F2C575924B8F1B984E4
 ```
 
-Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；应用代码不发起外部网络请求。详见 P0.1 报告。
+Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；应用代码不发起外部网络请求。
 
-## P0.1 已完成
+## P0.2 已完成
 
-- Drift schema v1：`books` / `reading_progress` / `app_settings`
-- 内置样书首次启动自动入库
-- EPUB 导入：复制到应用私有目录、SHA-256 去重、原文件不改
-- 书架按最近阅读排序，显示作者/大小/进度
-- CFI 进度防抖保存，force-stop 后重启恢复
-- 字号持久化；18pt → 24pt 后保持同一 CFI 锚点
-- `flutter analyze` 通过，6 个测试通过
+- Drift schema v2：`glossary_terms` / `term_variants` / `translations`，从 v1 迁移保留书架、CFI 与字号。
+- 模型管理：GGUF 路径解析、应用内复制、内部/外部/tmp 回退，设置页显示状态。
+- 本地翻译：`llamadart` CPU、4 线程、mmap、4096 上下文、单条用户消息。
+- 术语库：人名/地名/组织/专名，本书或全局作用域，性别/种族/地区/组织类型、错误变体、启停。
+- 匹配：字符 Trie 最长匹配、非重叠、词边界，避免 `Will` 命中 `William`。
+- Prompt：按 Hy-MT3 官方术语模板，中文指令、无 system prompt、无 few-shot 示例；术语 ≤10 条、单条 ≤150 字符、Prompt 硬上限 12000 字符。
+- 后处理：清除模型回显的词汇表/来源标签/前言；错误变体替换；漏译专名警告。
+- UI：当前页按段落/句组切块，双语面板逐块显示；缓存命中标记；修改术语后相关块自动失效。
+- 测试：22 个单元/数据库测试通过，`flutter analyze` 无问题。
 
 ### 截图
 
-![书架持久化](docs/screenshots/12-p01-final-shelf.webp)
+![P0.2 书架](docs/screenshots/13-p02-shelf.webp)
 
-![字号 24 恢复](docs/screenshots/10-p01-font24-restored.webp)
+![模型状态](docs/screenshots/14-p02-model-found.webp)
 
-![导入的英文 EPUB](docs/screenshots/11-p01-imported-reader.webp)
+![术语库](docs/screenshots/15-p02-glossary.webp)
+
+![双语对照](docs/screenshots/16-p02-bilingual.webp)
+
+![译文缓存](docs/screenshots/17-p02-cache.webp)
+
+## P0.1 保留能力
+
+- EPUB 导入复制到私有目录、SHA-256 去重、原文件不改；
+- 书架按最近阅读排序；
+- CFI 防抖保存与重启恢复；
+- 字号持久化，字号变化保持同一 CFI 锚点。
 
 ## 已知问题
 
-- 导入时还没有解析 OPF 元数据，作者显示“未知作者”，标题来自文件名。
-- 一个第三方 EPUB（《特殊旅馆》）导入后阅读器空白；我们自造的英文 EPUB 正常。P0.2 会在导入时校验 ZIP/container/OPF，并对不支持的 EPUB 明确报错。
-- 分组/标签/排序、查词、笔记、世界书尚未实现。
+- HyperOS 文件选择器可能只显示文档类文件，导致“导入 GGUF 模型”看不到 `.gguf`；使用 `adb push /data/local/tmp/`。
+- 当前只翻译“当前页”，按句组切块；尚未实现整章/20 段批量任务。
+- 译文只能整块重译，尚未做局部编辑、修复日志和世界书（P0.3/P1）。
+- 第三方 EPUB 的 ZIP/container/OPF 预校验尚未加入；《特殊旅馆》在当前 debug 构建可打开，但仍需导入期校验。
+- 16GB Redmi K70 上 release 加载模型后 PSS 约 4.27 GB（RSS 4.49 GB）；长时间稳定性测试在 P3。
 
 ## 文档
 
 - [P0.0 环境与冒烟](docs/p0.0-report.md)
 - [P0.1 持久化报告](docs/p0.1-report.md)
+- [P0.2 本地翻译报告](docs/p0.2-report.md)
 - [阅读器选型 ADR](docs/0001-reader-engine.md)
 
-## 下一步（P0.2）
+## 下一步（P0.3）
 
-模型导入/加载、翻译队列、术语表、选择性注入、Prompt 预算、双语面板。
+局部译文编辑、错误变体修复统计、整章批量翻译与断点续译、模型导入 UX。

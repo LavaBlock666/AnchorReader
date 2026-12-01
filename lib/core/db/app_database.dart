@@ -5,17 +5,36 @@ import 'tables.dart';
 
 part 'app_database.g.dart';
 
-@DriftDatabase(tables: [Books, ReadingProgress, AppSettings])
+@DriftDatabase(
+  tables: [
+    Books,
+    ReadingProgress,
+    AppSettings,
+    GlossaryTerms,
+    TermVariants,
+    Translations,
+  ],
+)
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(driftDatabase(name: 'anchor_reader'));
 
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
+    onCreate: (m) async {
+      await m.createAll();
+    },
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        await m.createTable(glossaryTerms);
+        await m.createTable(termVariants);
+        await m.createTable(translations);
+      }
+    },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
     },
