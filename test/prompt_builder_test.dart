@@ -3,6 +3,7 @@ import 'package:anchor_reader/domain/glossary/term_matcher.dart';
 import 'package:anchor_reader/domain/glossary/term_type.dart';
 import 'package:anchor_reader/domain/translation/prompt_budget.dart';
 import 'package:anchor_reader/domain/translation/prompt_builder.dart';
+import 'package:anchor_reader/domain/translation/translation_style.dart';
 import 'package:characters/characters.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -74,6 +75,15 @@ void main() {
     expect(result.user, contains('不要额外解释'));
     expect(result.user, isNot(contains('<GLOSSARY>')));
     expect(result.user, isNot(contains('gender=')));
+  });
+
+  test('style instruction is appended to the official prompt', () {
+    final result = PromptBuilder().build(
+      sourceText: 'Arya left.',
+      matches: const [],
+      style: TranslationStyle.literal,
+    );
+    expect(result.user, contains('尽量贴近原文句式'));
   });
 
   test('hard-caps term lines at 150 characters', () {

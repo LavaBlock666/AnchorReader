@@ -24,6 +24,7 @@ class BookRepository {
   static const maxFontSize = 30.0;
   static const _sampleSeededKey = 'sample_seeded';
   static const _fontSizeKey = 'reader.font_size';
+  static const _flowKey = 'reader.flow';
 
   Stream<List<ShelfBook>> watchShelf() {
     final query = _db.select(_db.books).join([
@@ -262,6 +263,14 @@ class BookRepository {
   Future<void> setFontSize(double value) {
     final clamped = value.clamp(minFontSize, maxFontSize).toDouble();
     return _db.setSetting(_fontSizeKey, clamped.toStringAsFixed(1));
+  }
+
+  Future<bool> getVerticalScroll() async {
+    return await _db.setting(_flowKey) == 'scrolled';
+  }
+
+  Future<void> setVerticalScroll(bool value) {
+    return _db.setSetting(_flowKey, value ? 'scrolled' : 'paginated');
   }
 
   Future<Directory> _booksDirectory() async {

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter_epub_viewer/flutter_epub_viewer.dart';
 import 'package:material_ui/material_ui.dart';
@@ -6,9 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_repository.dart';
 import '../../data/services/translation_service.dart';
-import '../../domain/translation/page_text_splitter.dart';
 import '../glossary/glossary_page.dart';
-import '../translation/translation_sheet.dart';
 
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
@@ -28,16 +28,22 @@ class ReaderPage extends StatefulWidget {
 
 class _ReaderPageState extends State<ReaderPage> {
   final EpubController _controller = EpubController();
+  final ValueNotifier<double> _progressNotifier = ValueNotifier<double>(0);
 
   String? _currentCfi;
   String? _currentChapterTitle;
   double _progress = 0;
   double _fontSize = BookRepository.defaultFontSize;
+  bool _verticalScroll = false;
   bool _loaded = false;
   bool _showControls = true;
   String _title = '';
   String _author = '';
   Timer? _saveTimer;
+  DateTime? _lastTapAt;
+  double? _lastTapX;
+  double? _lastTapY;
+  _InlineTranslation? _inline;
 
   @override
   void initState() {
@@ -45,27 +51,42 @@ class _ReaderPageState extends State<ReaderPage> {
     _currentCfi = widget.book.cfi;
     _currentChapterTitle = widget.book.chapterTitle;
     _progress = widget.book.progress;
+    _progressNotifier.value = widget.book.progress;
     _title = widget.book.title;
     _author = widget.book.author;
-    unawaited(_loadFontSize());
+    unawaited(_loadPreferences());
   }
 
-  Future<void> _loadFontSize() async {
+  Future<void> _loadPreferences() async {
     try {
-      final size = await widget.repository.getFontSize();
+      final values = await Future.wait<Object>([
+        widget.repository.getFontSize(),
+        widget.repository.getVerticalScroll(),
+      ]);
+      final size = values[0] as double;
+      final scroll = values[1] as bool;
       if (!mounted) return;
-      setState(() => _fontSize = size);
+      setState(() {
+        _fontSize = size;
+        _verticalScroll = scroll;
+      });
       if (_loaded) {
         await _controller.setFontSize(fontSize: size);
+        await _controller.setFlow(
+          flow: scroll ? EpubFlow.scrolled : EpubFlow.paginated,
+        );
+        final anchor = _currentCfi;
+        if (anchor != null) _controller.display(cfi: anchor);
       }
     } catch (_) {
-      // Keep the default font size if the setting cannot be read.
+      // Keep defaults if preferences cannot be read.
     }
   }
 
   @override
   void dispose() {
     _saveTimer?.cancel();
+    _progressNotifier.dispose();
     unawaited(_saveProgress());
     super.dispose();
   }
@@ -100,8 +121,6 @@ class _ReaderPageState extends State<ReaderPage> {
     ).toDouble();
     if (next == _fontSize) return;
 
-    // Capture before reflow: setFontSize can emit a relocated event with the
-    // reflowed page start, which would move the anchor backwards.
     final anchorCfi = _currentCfi;
     setState(() => _fontSize = next);
     await _controller.setFontSize(fontSize: next);
@@ -117,6 +136,23 @@ class _ReaderPageState extends State<ReaderPage> {
       );
     }
     await widget.repository.setFontSize(next);
+  }
+
+  Future<void> _applyFlow(bool vertical) async {
+    if (vertical == _verticalScroll) return;
+    final anchorCfi = _currentCfi;
+    setState(() {
+      _verticalScroll = vertical;
+      _inline = null;
+    });
+    await _controller.setFlow(
+      flow: vertical ? EpubFlow.scrolled : EpubFlow.paginated,
+    );
+    if (anchorCfi != null && anchorCfi.isNotEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (mounted) _controller.display(cfi: anchorCfi);
+    }
+    await widget.repository.setVerticalScroll(vertical);
   }
 
   void _showFontDialog() {
@@ -153,40 +189,6 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
-  Future<void> _openTranslation() async {
-    if (!_loaded) return;
-    try {
-      final page = await _controller.extractCurrentPageText();
-      final raw = page.text?.trim() ?? '';
-      final blocks = const PageTextSplitter().split(raw);
-      if (blocks.isEmpty) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('当前页没有可翻译的正文块。')),
-        );
-        return;
-      }
-      if (!mounted) return;
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        useSafeArea: true,
-        builder: (_) => TranslationSheet(
-          book: widget.book,
-          service: widget.translationService,
-          blocks: blocks,
-          cfiStart: page.cfiRange,
-          cfiEnd: null,
-        ),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('提取当前页失败：$error')),
-      );
-    }
-  }
-
   void _openGlossary() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -219,6 +221,204 @@ class _ReaderPageState extends State<ReaderPage> {
     );
   }
 
+  void _onTouchUp(double x, double y) {
+    final now = DateTime.now();
+    final last = _lastTapAt;
+    final samePlace =
+        _lastTapX != null &&
+        _lastTapY != null &&
+        (x - _lastTapX!).abs() < 0.06 &&
+        (y - _lastTapY!).abs() < 0.06;
+    if (last != null &&
+        now.difference(last) < const Duration(milliseconds: 380) &&
+        samePlace) {
+      _lastTapAt = null;
+      _lastTapX = null;
+      _lastTapY = null;
+      unawaited(_translateAt(x, y));
+      return;
+    }
+    _lastTapAt = now;
+    _lastTapX = x;
+    _lastTapY = y;
+  }
+
+  Future<dynamic> _evalJs(String script) async {
+    final web = _controller.webViewController;
+    if (web == null) throw StateError('阅读器尚未就绪');
+    try {
+      return await web
+          .callAsync('eval', <dynamic>[script])
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {
+      return await web
+          .callMethod('eval', <dynamic>[script])
+          .timeout(const Duration(seconds: 6));
+    }
+  }
+
+  Future<Map<String, dynamic>?> _paragraphAt(double x, double y) async {
+    final script =
+        '''
+(function() {
+  try {
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+    var px = ${jsonEncode(x)} * vw;
+    var py = ${jsonEncode(y)} * vh;
+    var all = rendition.getContents();
+    for (var i = 0; i < all.length; i++) {
+      var contents = all[i];
+      var iframe = contents.document.defaultView.frameElement;
+      if (!iframe) continue;
+      var frame = iframe.getBoundingClientRect();
+      if (px < frame.left || px > frame.right ||
+          py < frame.top || py > frame.bottom) continue;
+      var doc = contents.document;
+      var lx = px - frame.left;
+      var ly = py - frame.top;
+      var block = null;
+      try {
+        var caret = doc.caretRangeFromPoint
+            ? doc.caretRangeFromPoint(lx, ly)
+            : null;
+        var node = caret ? caret.startContainer : null;
+        while (node && node !== doc.body) {
+          if (node.nodeType === 1 &&
+              /^(P|LI|H1|H2|H3|H4|H5|H6|BLOCKQUOTE)\$/.test(node.tagName)) {
+            block = node;
+            break;
+          }
+          node = node.parentNode;
+        }
+      } catch (e) {}
+      if (!block) {
+        var el = doc.elementFromPoint(lx, ly);
+        if (el && el.closest) {
+          block = el.closest('p,li,h1,h2,h3,h4,h5,h6,blockquote');
+        }
+      }
+      if (!block || block === doc.body) continue;
+      var text = (block.innerText || block.textContent || '')
+          .replace(/\\s+/g, ' ').trim();
+      if (!text) continue;
+      var cfi = null;
+      if (typeof contents.cfiFromRange === 'function') {
+        try {
+          var range = contents.document.createRange();
+          range.selectNodeContents(block);
+          cfi = contents.cfiFromRange(range);
+        } catch (e) {}
+      }
+      if (!cfi && typeof contents.cfiFromNode === 'function') {
+        try {
+          cfi = contents.cfiFromNode(block);
+        } catch (e) {}
+      }
+      if (!cfi) continue;
+      var box = block.getBoundingClientRect();
+      return {
+        ok: true,
+        text: text,
+        cfi: String(cfi),
+        left: frame.left + box.left,
+        top: frame.top + box.top,
+        width: box.width,
+        height: box.height
+      };
+    }
+  } catch (e) {
+    return {ok: false, error: String(e)};
+  }
+  return {ok: false, error: 'no-paragraph'};
+})()
+''';
+    final raw = await _evalJs(script);
+    debugPrint('inline paragraph raw: $raw');
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    if (raw is String) {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    }
+    return null;
+  }
+
+  Rect _rectFromInfo(Map<String, dynamic> info) {
+    final left = (info['left'] as num?)?.toDouble() ?? 12;
+    final top = (info['top'] as num?)?.toDouble() ?? 12;
+    final width = (info['width'] as num?)?.toDouble() ?? 300;
+    final height = (info['height'] as num?)?.toDouble() ?? 24;
+    return Rect.fromLTWH(left, top, width, height);
+  }
+
+  Future<void> _translateAt(double x, double y) async {
+    if (!_loaded) return;
+    try {
+      _controller.clearSelection();
+      final info = await _paragraphAt(x, y);
+      if (info == null || info['ok'] != true) {
+        if (!mounted) return;
+        final reason = info?['error']?.toString();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              reason == null ? '请双击正文段落。' : '未找到段落：$reason',
+            ),
+          ),
+        );
+        return;
+      }
+      final text = (info['text'] as String? ?? '').trim();
+      final cfi = info['cfi'] as String? ?? '';
+      if (text.isEmpty || cfi.isEmpty) return;
+
+      // The JS rect is already relative to the WebView and reliably includes
+      // the paragraph height. getRectFromCfi can return an empty rect for a
+      // collapsed range, which would put the card at the top of the page.
+      final rect = _rectFromInfo(info);
+      if (!mounted) return;
+      setState(() {
+        _inline = _InlineTranslation(
+          cfi: cfi,
+          source: text,
+          rect: rect,
+          loading: true,
+        );
+      });
+
+      final results = await widget.translationService.translateBlocks(
+        bookId: widget.book.id,
+        blocks: <String>[text],
+        cfiStart: cfi,
+      );
+      final target = results.isEmpty ? '' : results.first.targetText;
+      if (!mounted) return;
+      setState(() {
+        _inline = _InlineTranslation(
+          cfi: cfi,
+          source: text,
+          target: target,
+          rect: rect,
+          loading: false,
+        );
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        final current = _inline;
+        if (current != null) {
+          _inline = _InlineTranslation(
+            cfi: current.cfi,
+            source: current.source,
+            rect: current.rect,
+            loading: false,
+            error: '$error',
+          );
+        }
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -242,41 +442,56 @@ class _ReaderPageState extends State<ReaderPage> {
         ),
         actions: [
           IconButton(
-            tooltip: '翻译当前页',
-            onPressed: _loaded ? _openTranslation : null,
-            icon: const Icon(Icons.translate_rounded),
-          ),
-          IconButton(
             tooltip: '术语库',
             onPressed: _openGlossary,
             icon: const Icon(Icons.account_tree_rounded),
           ),
-          IconButton(
-            tooltip: '字号',
-            onPressed: _loaded ? _showFontDialog : null,
-            icon: const Icon(Icons.format_size_rounded),
-          ),
-          IconButton(
-            tooltip: 'CFI 调试信息',
-            onPressed: _showCfiDialog,
-            icon: const Icon(Icons.link_rounded),
+          PopupMenuButton<String>(
+            tooltip: '阅读设置',
+            onSelected: (value) {
+              if (value == 'flow') {
+                unawaited(_applyFlow(!_verticalScroll));
+              } else if (value == 'font') {
+                _showFontDialog();
+              } else if (value == 'cfi') {
+                _showCfiDialog();
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'flow',
+                child: Text(
+                  _verticalScroll ? '切换为左右翻页' : '切换为上下滚动',
+                ),
+              ),
+              const PopupMenuItem(value: 'font', child: Text('字号')),
+              const PopupMenuItem(value: 'cfi', child: Text('CFI 调试信息')),
+            ],
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Expanded(
-            child: Stack(
-              children: [
-                EpubViewer(
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final inline = _inline;
+          final maxTop = math.max(8.0, constraints.maxHeight - 280);
+          final cardTop = inline == null
+              ? 0.0
+              : (inline.rect.bottom + 6).clamp(8.0, maxTop);
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: EpubViewer(
                   epubController: _controller,
                   epubSource: widget.book.source,
                   initialCfi: widget.book.cfi,
                   useLocalServer: false,
+                  suppressNativeContextMenu: true,
                   displaySettings: EpubDisplaySettings(
                     fontSize: _fontSize.round(),
-                    flow: EpubFlow.paginated,
-                    snap: true,
+                    flow: _verticalScroll
+                        ? EpubFlow.scrolled
+                        : EpubFlow.paginated,
+                    snap: !_verticalScroll,
                     allowScriptedContent: false,
                     theme: EpubTheme.light(),
                   ),
@@ -288,10 +503,15 @@ class _ReaderPageState extends State<ReaderPage> {
                     _currentCfi = location.startCfi;
                     _currentChapterTitle = location.printedPage;
                     _progress = location.progress;
+                    _progressNotifier.value = location.progress;
                     _queueSave();
-                    if (!mounted) return;
-                    setState(() {});
+                    if (_inline != null &&
+                        location.startCfi != _inline!.cfi &&
+                        mounted) {
+                      setState(() => _inline = null);
+                    }
                   },
+                  onTouchUp: _onTouchUp,
                   onLoadError: (error) {
                     if (!mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -299,38 +519,163 @@ class _ReaderPageState extends State<ReaderPage> {
                     );
                   },
                 ),
-                if (!_loaded)
-                  const ColoredBox(
+              ),
+              if (!_loaded)
+                const Positioned.fill(
+                  child: ColoredBox(
                     color: Color(0xFFF6F0E4),
                     child: Center(child: CircularProgressIndicator()),
                   ),
-              ],
-            ),
-          ),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 180),
-            child: _showControls
-                ? _ReaderControls(
-                    progress: _progress,
-                    onPrev: _controller.prev,
-                    onNext: _controller.next,
-                    onToggle: () => setState(() => _showControls = false),
-                  )
-                : Align(
-                    alignment: Alignment.centerRight,
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 16, bottom: 8),
-                      child: IconButton.filledTonal(
-                        tooltip: '显示控制栏',
-                        onPressed: () => setState(() => _showControls = true),
-                        icon: const Icon(Icons.keyboard_arrow_up_rounded),
+                ),
+              if (inline != null)
+                Positioned(
+                  left: 12,
+                  right: 12,
+                  top: cardTop,
+                  child: _InlineTranslationCard(
+                    translation: inline,
+                    onClose: () => setState(() => _inline = null),
+                  ),
+                ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: IgnorePointer(
+                  ignoring: !_showControls,
+                  child: AnimatedSlide(
+                    offset: _showControls ? Offset.zero : const Offset(0, 1.1),
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    child: AnimatedOpacity(
+                      opacity: _showControls ? 1 : 0,
+                      duration: const Duration(milliseconds: 140),
+                      child: ValueListenableBuilder<double>(
+                        valueListenable: _progressNotifier,
+                        builder: (context, progress, _) => _ReaderControls(
+                          progress: progress,
+                          isScrolled: _verticalScroll,
+                          onPrev: _controller.prev,
+                          onNext: _controller.next,
+                          onToggle: () => setState(() => _showControls = false),
+                        ),
                       ),
                     ),
                   ),
-          ),
-        ],
+                ),
+              ),
+              if (!_showControls)
+                Positioned(
+                  right: 16,
+                  bottom: 12,
+                  child: IconButton.filledTonal(
+                    tooltip: '显示控制栏',
+                    onPressed: () => setState(() => _showControls = true),
+                    icon: const Icon(Icons.keyboard_arrow_up_rounded),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
       backgroundColor: theme.scaffoldBackgroundColor,
+    );
+  }
+}
+
+class _InlineTranslation {
+  const _InlineTranslation({
+    required this.cfi,
+    required this.source,
+    required this.rect,
+    this.target = '',
+    this.loading = false,
+    this.error,
+  });
+
+  final String cfi;
+  final String source;
+  final Rect rect;
+  final String target;
+  final bool loading;
+  final String? error;
+}
+
+class _InlineTranslationCard extends StatelessWidget {
+  const _InlineTranslationCard({
+    required this.translation,
+    required this.onClose,
+  });
+
+  final _InlineTranslation translation;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      elevation: 6,
+      color: const Color(0xFFFFF8EC),
+      borderRadius: BorderRadius.circular(14),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 220),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '内嵌翻译',
+                      style: theme.textTheme.labelMedium,
+                    ),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    onPressed: onClose,
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                  ),
+                ],
+              ),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: translation.loading
+                      ? const Padding(
+                          padding: EdgeInsets.all(10),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                              SizedBox(width: 10),
+                              Text('本地模型翻译中…'),
+                            ],
+                          ),
+                        )
+                      : SelectableText(
+                          translation.error == null
+                              ? translation.target
+                              : '翻译失败：${translation.error}',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            height: 1.55,
+                            color: translation.error == null
+                                ? const Color(0xFF3A2A1D)
+                                : theme.colorScheme.error,
+                          ),
+                        ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -338,12 +683,14 @@ class _ReaderPageState extends State<ReaderPage> {
 class _ReaderControls extends StatelessWidget {
   const _ReaderControls({
     required this.progress,
+    required this.isScrolled,
     required this.onPrev,
     required this.onNext,
     required this.onToggle,
   });
 
   final double progress;
+  final bool isScrolled;
   final VoidCallback onPrev;
   final VoidCallback onNext;
   final VoidCallback onToggle;
@@ -372,11 +719,12 @@ class _ReaderControls extends StatelessWidget {
             const SizedBox(height: 8),
             Row(
               children: [
-                IconButton(
-                  onPressed: onPrev,
-                  tooltip: '上一页',
-                  icon: const Icon(Icons.chevron_left_rounded),
-                ),
+                if (!isScrolled)
+                  IconButton(
+                    onPressed: onPrev,
+                    tooltip: '上一页',
+                    icon: const Icon(Icons.chevron_left_rounded),
+                  ),
                 Expanded(
                   child: Column(
                     children: [
@@ -385,17 +733,20 @@ class _ReaderControls extends StatelessWidget {
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       Text(
-                        '位置已保存为 CFI',
+                        isScrolled
+                            ? '上下滚动 · 双击段落翻译'
+                            : '位置已保存为 CFI · 双击段落翻译',
                         style: Theme.of(context).textTheme.labelSmall,
                       ),
                     ],
                   ),
                 ),
-                IconButton(
-                  onPressed: onNext,
-                  tooltip: '下一页',
-                  icon: const Icon(Icons.chevron_right_rounded),
-                ),
+                if (!isScrolled)
+                  IconButton(
+                    onPressed: onNext,
+                    tooltip: '下一页',
+                    icon: const Icon(Icons.chevron_right_rounded),
+                  ),
                 IconButton(
                   onPressed: onToggle,
                   tooltip: '隐藏控制栏',

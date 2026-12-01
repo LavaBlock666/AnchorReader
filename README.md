@@ -2,7 +2,7 @@
 
 离线优先的英文小说阅读器。目标是把英文小说中的专有名词、种族名和世界设定稳定地带进中文译文，而不是把整本书交给一个会反复改名的通用机翻。
 
-**当前状态：P0.2 通过，并加入书架合集/删除、本书/本合集术语作用域与自定义术语选项。**
+**当前状态：P0.2 通过，并加入书架合集/删除、本书/本合集术语作用域、内嵌段落翻译、左右/上下阅读模式。**
 
 ## 技术栈
 
@@ -60,31 +60,35 @@ adb push models\Hy-MT3-1.8B-Q8_0.gguf /data/local/tmp/
 
 | 产物 | 大小 | 用途 |
 |---|---:|---|
-| `build/app/outputs/flutter-apk/app-release.apk` | 73.0 MiB (76,519,747 B) | Redmi K70 / arm64 真机 |
+| `build/app/outputs/flutter-apk/app-release.apk` | 73.0 MiB (76,454,047 B) | Redmi K70 / arm64 真机 |
 | `build/app/outputs/flutter-apk/app-debug.apk` | 约 261 MiB | 调试 |
 
 当前 release SHA-256：
 
 ```text
-DB8B6EC5C748F927AFCE1A0E492063B387E96CD334C5508E0A62B0EC359188CD
+3542B05D3368A820E9A3E539435E32C129A2F44A772CC1CDEE630CCAEA865C64
 ```
 
 Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；应用代码不发起外部网络请求。
 
 ## P0.2 已完成
 
-- Drift schema v2：`glossary_terms` / `term_variants` / `translations`，从 v1 迁移保留书架、CFI 与字号。
+- Drift schema v3：`glossary_terms` / `term_variants` / `translations` / 合集与自定义术语选项，从旧 schema 迁移保留书架、CFI 与字号。
 - 模型管理：GGUF 路径解析、应用内复制、内部/外部/tmp 回退，设置页显示状态。
 - 本地翻译：`llamadart` CPU、4 线程、mmap、4096 上下文、单条用户消息。
 - 术语库：人名/地名/组织/专名，本书或全局作用域，性别/种族/地区/组织类型、错误变体、启停。
 - 匹配：字符 Trie 最长匹配、非重叠、词边界，避免 `Will` 命中 `William`。
 - Prompt：按 Hy-MT3 官方术语模板，中文指令、无 system prompt、无 few-shot 示例；术语 ≤10 条、单条 ≤150 字符、Prompt 硬上限 12000 字符。
 - 后处理：清除模型回显的词汇表/来源标签/前言；错误变体替换；漏译专名警告。
-- UI：当前页按段落/句组切块，双语面板逐块显示；缓存命中标记；修改术语后相关块自动失效。
+- 内嵌翻译：双击正文段落，在段落下方显示该段译文；译文缓存与术语修改失效沿用原逻辑；缓存命中直接显示。
+- 阅读模式：菜单可切换左右翻页 / 上下滚动；设置持久化，切换时用 CFI 重新定位。
+- 性能：控制栏改为覆盖层，不再改变 WebView 尺寸；滚动时只更新进度 ValueNotifier，不重建阅读器，减少频闪。
+- 返回动画：Android 关闭预测性返回回调，避免 HyperOS 预测性返回与 Flutter 路由冲突。
+- 翻译风格接口：`TranslationStyle` 已接入 Prompt 与缓存键，当前默认文学风格，后续可加风格选择。
 - 书架合集：新建/重命名/删除合集，书籍移动，合集内书籍分组；删除书籍只删应用内副本、进度和术语。
 - 术语作用域：本书 / 本合集；合集术语对该合集内所有书生效，本书术语优先。
 - 术语选项：角色名默认只显示“性别”；种族、阵营等通过“附加选项”添加，并按本书/本合集 + 类型记忆；支持自定义新类型。
-- 测试：27 个单元/数据库/Widget 测试通过，`flutter analyze` 无问题。
+- 测试：28 个单元/数据库/Widget 测试通过，`flutter analyze` 无问题。
 
 ### 截图
 
@@ -108,8 +112,8 @@ Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；
 ## 已知问题
 
 - HyperOS 文件选择器可能只显示文档类文件，导致“导入 GGUF 模型”看不到 `.gguf`；使用 `adb push /data/local/tmp/`。
-- 当前只翻译“当前页”，按句组切块；尚未实现整章/20 段批量任务。
-- 译文只能整块重译，尚未做局部编辑、修复日志和世界书（P0.3/P1）。
+- 内嵌译文以浮层卡片显示在段落下方，不重排正文以保护 CFI；后续可做真正的 DOM 内联并处理 CFI 稳定性。
+- 尚未实现整章/20 段批量任务、局部译文编辑和世界书（P0.3/P1）。
 - 第三方 EPUB 的 ZIP/container/OPF 预校验尚未加入；《特殊旅馆》在当前 debug 构建可打开，但仍需导入期校验。
 - 16GB Redmi K70 上 release 加载模型后 PSS 约 4.27 GB（RSS 4.49 GB）；长时间稳定性测试在 P3。
 - 旧版“全局”术语仍作为兼容数据保留，卡片显示“全局（旧）”；新建术语只能选本书或本合集。
@@ -120,6 +124,7 @@ Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；
 - [P0.1 持久化报告](docs/p0.1-report.md)
 - [P0.2 本地翻译报告](docs/p0.2-report.md)
 - [P0.2.1 合集与术语变更](docs/p0.2.1-report.md)
+- [P0.2.2 阅读与内嵌翻译](docs/p0.2.2-report.md)
 - [阅读器选型 ADR](docs/0001-reader-engine.md)
 
 ## 下一步（P0.3）

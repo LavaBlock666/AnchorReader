@@ -9,6 +9,7 @@ import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/term_matcher.dart';
 import '../../domain/translation/prompt_budget.dart';
 import '../../domain/translation/prompt_builder.dart';
+import '../../domain/translation/translation_style.dart';
 import '../../domain/translation/translation_postprocessor.dart';
 import '../../domain/translation/translation_result.dart';
 import '../repositories/glossary_repository.dart';
@@ -87,6 +88,7 @@ class TranslationService {
     String? cfiStart,
     String? cfiEnd,
     bool force = false,
+    TranslationStyle style = TranslationStyle.literary,
     void Function(int completed, int total, String status)? onProgress,
   }) {
     return _queue.run(
@@ -96,6 +98,7 @@ class TranslationService {
         cfiStart: cfiStart,
         cfiEnd: cfiEnd,
         force: force,
+        style: style,
         onProgress: onProgress,
       ),
     );
@@ -107,6 +110,7 @@ class TranslationService {
     String? cfiStart,
     String? cfiEnd,
     bool force = false,
+    TranslationStyle style = TranslationStyle.literary,
     void Function(int completed, int total, String status)? onProgress,
   }) async {
     final model = await ensureModel(
@@ -145,6 +149,7 @@ class TranslationService {
       final prompt = _promptBuilder.build(
         sourceText: source,
         matches: matches,
+        style: style,
       );
       final matchedTerms = prompt.matches.map((m) => m.term).toList();
       final variants = await _glossary.variantsForTerms(
@@ -159,7 +164,7 @@ class TranslationService {
           .convert(
             utf8.encode(
               '$bookId|$sourceHash|$glossaryFingerprint|'
-              '${PromptBuilder.promptVersion}|$modelId',
+              '${PromptBuilder.promptVersion}|$modelId|${style.id}',
             ),
           )
           .toString();

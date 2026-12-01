@@ -4,6 +4,7 @@ import 'package:characters/characters.dart';
 
 import '../glossary/term_matcher.dart';
 import 'prompt_budget.dart';
+import 'translation_style.dart';
 
 class PromptBuildResult {
   const PromptBuildResult({
@@ -33,6 +34,7 @@ class PromptBuilder {
   PromptBuildResult build({
     required String sourceText,
     required List<TermMatch> matches,
+    TranslationStyle style = TranslationStyle.literary,
   }) {
     var truncated = false;
     final source = PromptBudget.truncate(
@@ -58,8 +60,12 @@ class PromptBuilder {
       glossaryLines.add(line);
     }
 
+    final styleSuffix = style.instruction.trim().isEmpty
+        ? ''
+        : ' ${style.instruction.trim()}';
     final instruction =
-        '将以下文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释：';
+        '将以下文本翻译为中文，注意只需要输出翻译后的结果，不要额外解释：'
+        '$styleSuffix';
     final user = selected.isEmpty
         ? '$instruction\n\n$source'
         : '参考下面的翻译：\n'
