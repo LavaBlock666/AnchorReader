@@ -25,6 +25,7 @@ class BookRepository {
   static const _sampleSeededKey = 'sample_seeded';
   static const _fontSizeKey = 'reader.font_size';
   static const _flowKey = 'reader.flow';
+  static const _styleKey = 'translation.style';
 
   Stream<List<ShelfBook>> watchShelf() {
     final query = _db.select(_db.books).join([
@@ -271,6 +272,14 @@ class BookRepository {
 
   Future<void> setVerticalScroll(bool value) {
     return _db.setSetting(_flowKey, value ? 'scrolled' : 'paginated');
+  }
+
+  Future<String?> getTranslationStyleId() {
+    return _db.setting(_styleKey);
+  }
+
+  Future<void> setTranslationStyleId(String id) {
+    return _db.setSetting(_styleKey, id);
   }
 
   Future<Directory> _booksDirectory() async {

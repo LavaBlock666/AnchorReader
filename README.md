@@ -2,7 +2,7 @@
 
 离线优先的英文小说阅读器。目标是把英文小说中的专有名词、种族名和世界设定稳定地带进中文译文，而不是把整本书交给一个会反复改名的通用机翻。
 
-**当前状态：P0.2 通过，并加入书架合集/删除、本书/本合集术语作用域、内嵌段落翻译、左右/上下阅读模式。**
+**当前状态：P0.3 通过本地构建与测试（译文编辑、修复统计、连续翻译、翻译风格）；P0.2 及之前的真机验收仍有效。**
 
 ## 技术栈
 
@@ -60,13 +60,13 @@ adb push models\Hy-MT3-1.8B-Q8_0.gguf /data/local/tmp/
 
 | 产物 | 大小 | 用途 |
 |---|---:|---|
-| `build/app/outputs/flutter-apk/app-release.apk` | 73.0 MiB (76,519,631 B) | Redmi K70 / arm64 真机 |
+| `build/app/outputs/flutter-apk/app-release.apk` | 73.0 MiB (76,585,307 B) | Redmi K70 / arm64 真机 |
 | `build/app/outputs/flutter-apk/app-debug.apk` | 约 261 MiB | 调试 |
 
 当前 release SHA-256：
 
 ```text
-4755A6E6348283DBA4A9E0268F12DE7B53BE5136EDF5A8571F2FF264D321A7FA
+1B17FC32FB2E9ED7D305B2C7EEF5CEBFF4047D4F658EEF157A5FDCCF835C7A4A
 ```
 
 Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；应用代码不发起外部网络请求。
@@ -91,7 +91,7 @@ Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；
 - 选项值复用：填过的值（如 male / female）会记住，下次同类型术语可直接下拉选择，也可输入新值。
 - 附加选项可移除：只影响新建术语的字段列表，已保存术语的值不受影响。
 - 支持自定义新类型。
-- 测试：30 个单元/数据库/Widget 测试通过，`flutter analyze` 无问题。
+- 测试：34 个单元/数据库/Widget 测试通过，`flutter analyze` 无问题。
 
 ### 截图
 
@@ -104,6 +104,13 @@ Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；
 ![双语对照](docs/screenshots/16-p02-bilingual.webp)
 
 ![译文缓存](docs/screenshots/17-p02-cache.webp)
+
+## P0.3 新增
+
+- 内嵌译文编辑：保存为用户译文，后续缓存命中优先返回编辑版本。
+- 错误变体修复统计：术语卡片显示每个变体被自动修复的次数。
+- 连续翻译：向后翻译 5 页，带进度/停止；已完成段落走缓存，支持断点续译。
+- 翻译风格：文学 / 直译，持久化并参与缓存键。
 
 ## P0.1 保留能力
 
@@ -129,8 +136,11 @@ Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；
 - [P0.2.1 合集与术语变更](docs/p0.2.1-report.md)
 - [P0.2.2 阅读与内嵌翻译](docs/p0.2.2-report.md)
 - [P0.2.3 术语选项与已填值复用](docs/p0.2.3-report.md)
+- [P0.3 译文编辑与连续翻译](docs/p0.3-report.md)
 - [阅读器选型 ADR](docs/0001-reader-engine.md)
 
-## 下一步（P0.3）
+## 下一步
 
-局部译文编辑、错误变体修复统计、整章批量翻译与断点续译、模型导入 UX。
+P1：世界书、硬规则校验、非人类实体净化与种族行为检查。
+
+P0.3 后续可补：可配置连续翻译页数、“重译本段”、候选值单独删除。

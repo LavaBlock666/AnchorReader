@@ -231,7 +231,10 @@ class _TermCard extends StatelessWidget {
                   if (term.variants.isNotEmpty) ...[
                     const SizedBox(height: 3),
                     Text(
-                      '错误变体：${term.variants.join(' / ')}',
+                      '错误变体：${term.variants.map((variant) {
+                        final hits = term.variantHits[variant] ?? 0;
+                        return hits > 0 ? '$variant（已修复 $hits 次）' : variant;
+                      }).join(' / ')}',
                       style: theme.textTheme.labelSmall?.copyWith(
                         color: theme.colorScheme.error,
                       ),

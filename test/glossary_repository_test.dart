@@ -3,6 +3,7 @@ import 'package:anchor_reader/data/repositories/book_repository.dart';
 import 'package:anchor_reader/data/repositories/glossary_repository.dart';
 import 'package:anchor_reader/data/repositories/translation_repository.dart';
 import 'package:anchor_reader/domain/glossary/glossary_term.dart';
+import 'package:anchor_reader/domain/translation/translation_result.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -253,6 +254,60 @@ void main() {
       optionKey: '性别',
     );
     expect(otherBook, isEmpty);
+  });
+
+  test('recordRepairs increments variant hit counts', () async {
+    final term = await glossary.upsert(
+      bookId: 'book-1',
+      collectionId: collectionId,
+      draft: const GlossaryTermDraft(
+        source: 'Arya Stark',
+        target: '艾莉亚·史塔克',
+        typeKey: 'character',
+        typeLabel: '角色名',
+        scope: GlossaryScope.book,
+        variants: <String>['艾莉娅·史塔克'],
+      ),
+    );
+    await glossary.recordRepairs(<TermRepair>[
+      TermRepair(
+        termId: term.id,
+        wrongText: '艾莉娅·史塔克',
+        correctText: '艾莉亚·史塔克',
+      ),
+      TermRepair(
+        termId: term.id,
+        wrongText: '不存在的变体',
+        correctText: '艾莉亚·史塔克',
+      ),
+    ]);
+
+    final terms = await glossary.termsForBook('book-1');
+    final updated = terms.firstWhere((row) => row.id == term.id);
+    expect(updated.variantHits['艾莉娅·史塔克'], 1);
+    expect(updated.variantHits['不存在的变体'], isNull);
+  });
+
+  test('user edited translation is returned by id', () async {
+    await translations.save(
+      id: 'cache-edit',
+      bookId: 'book-1',
+      sourceHash: 'hash',
+      sourceText: 'Arya',
+      targetText: '机器译文',
+      cfiStart: null,
+      cfiEnd: null,
+      paragraphIndex: 0,
+      glossaryFingerprint: 'fp',
+      promptVersion: 'p0.2-v3',
+      modelId: 'model',
+      fromCache: false,
+    );
+    await translations.saveUserEdit('cache-edit', '用户改过的译文');
+    final row = await translations.byId('cache-edit');
+    expect(row?.targetText, '用户改过的译文');
+    expect(row?.userEdited, isTrue);
+    expect(row?.status, 'edited');
   });
 
   test('attribute options are scoped and custom types persist', () async {

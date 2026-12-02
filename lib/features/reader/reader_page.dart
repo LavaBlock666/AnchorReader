@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_repository.dart';
 import '../../data/services/translation_service.dart';
+import '../../domain/translation/page_text_splitter.dart';
+import '../../domain/translation/translation_style.dart';
 import '../glossary/glossary_page.dart';
 
 class ReaderPage extends StatefulWidget {
@@ -35,6 +37,9 @@ class _ReaderPageState extends State<ReaderPage> {
   double _progress = 0;
   double _fontSize = BookRepository.defaultFontSize;
   bool _verticalScroll = false;
+  TranslationStyle _style = TranslationStyle.literary;
+  final ValueNotifier<String?> _batchStatus = ValueNotifier<String?>(null);
+  bool _batchCancel = false;
   bool _loaded = false;
   bool _showControls = true;
   String _title = '';
@@ -59,16 +64,19 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Future<void> _loadPreferences() async {
     try {
-      final values = await Future.wait<Object>([
+      final values = await Future.wait<Object?>([
         widget.repository.getFontSize(),
         widget.repository.getVerticalScroll(),
+        widget.repository.getTranslationStyleId(),
       ]);
       final size = values[0] as double;
       final scroll = values[1] as bool;
+      final style = TranslationStyle.byId(values[2] as String?);
       if (!mounted) return;
       setState(() {
         _fontSize = size;
         _verticalScroll = scroll;
+        _style = style;
       });
       if (_loaded) {
         await _controller.setFontSize(fontSize: size);
@@ -87,6 +95,7 @@ class _ReaderPageState extends State<ReaderPage> {
   void dispose() {
     _saveTimer?.cancel();
     _progressNotifier.dispose();
+    _batchStatus.dispose();
     unawaited(_saveProgress());
     super.dispose();
   }
@@ -390,16 +399,19 @@ class _ReaderPageState extends State<ReaderPage> {
         bookId: widget.book.id,
         blocks: <String>[text],
         cfiStart: cfi,
+        style: _style,
       );
-      final target = results.isEmpty ? '' : results.first.targetText;
+      final first = results.isEmpty ? null : results.first;
       if (!mounted) return;
       setState(() {
         _inline = _InlineTranslation(
+          id: first?.id ?? '',
           cfi: cfi,
           source: text,
-          target: target,
+          target: first?.targetText ?? '',
           rect: rect,
           loading: false,
+          userEdited: first?.userEdited ?? false,
         );
       });
     } catch (error) {
@@ -407,15 +419,123 @@ class _ReaderPageState extends State<ReaderPage> {
       setState(() {
         final current = _inline;
         if (current != null) {
-          _inline = _InlineTranslation(
-            cfi: current.cfi,
-            source: current.source,
-            rect: current.rect,
-            loading: false,
-            error: '$error',
-          );
+          _inline = current.copyWith(loading: false, error: '$error');
         }
       });
+    }
+  }
+
+  Future<void> _saveInlineEdit(String text) async {
+    final current = _inline;
+    if (current == null || current.id.isEmpty) return;
+    await widget.translationService.saveUserEdit(
+      translationId: current.id,
+      targetText: text,
+    );
+    if (!mounted) return;
+    final latest = _inline;
+    if (latest == null || latest.id != current.id) return;
+    setState(() {
+      _inline = latest.copyWith(target: text.trim(), userEdited: true);
+    });
+  }
+
+  Future<void> _showStyleDialog() async {
+    final picked = await showDialog<TranslationStyle>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('翻译风格'),
+        children: [
+          for (final style in TranslationStyle.all)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop(style),
+              child: ListTile(
+                leading: Icon(
+                  style.id == _style.id
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.radio_button_unchecked_rounded,
+                ),
+                title: Text(style.label),
+                subtitle: style.instruction.trim().isEmpty
+                    ? const Text('官方默认指令')
+                    : Text(style.instruction),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || picked.id == _style.id) return;
+    setState(() => _style = picked);
+    await widget.repository.setTranslationStyleId(picked.id);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('翻译风格：${picked.label}（后续翻译使用新风格）')),
+    );
+  }
+
+  Future<void> _batchTranslate() async {
+    if (!_loaded || _batchStatus.value != null) return;
+    if (_verticalScroll) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('连续翻译请先切换到左右翻页模式。')),
+      );
+      return;
+    }
+    final startCfi = _currentCfi;
+    _batchCancel = false;
+    var pages = 0;
+    var blocks = 0;
+    var cached = 0;
+    const totalPages = 5;
+    _batchStatus.value = '准备连续翻译…';
+    try {
+      for (var page = 0; page < totalPages && !_batchCancel; page++) {
+        if (!mounted) return;
+        final pageText = await _controller.extractCurrentPageText();
+        final pageBlocks = const PageTextSplitter().split(
+          pageText.text ?? '',
+        );
+        if (pageBlocks.isNotEmpty) {
+          final results = await widget.translationService.translateBlocks(
+            bookId: widget.book.id,
+            blocks: pageBlocks,
+            cfiStart: pageText.cfiRange,
+            style: _style,
+            onProgress: (done, total, status) {
+              if (!mounted) return;
+              _batchStatus.value =
+                  '第 ${page + 1}/$totalPages 页 · $done/$total · $status';
+            },
+          );
+          blocks += results.length;
+          cached += results.where((result) => result.fromCache).length;
+        }
+        pages++;
+        if (page < totalPages - 1 && !_batchCancel) {
+          _controller.next();
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+        }
+      }
+      if (startCfi != null && startCfi.isNotEmpty) {
+        _controller.display(cfi: startCfi);
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _batchCancel
+                ? '已停止：处理 $pages 页、$blocks 段（其中 $cached 段来自缓存）'
+                : '连续翻译完成：$pages 页、$blocks 段（其中 $cached 段来自缓存）',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('连续翻译中断：$error')),
+      );
+    } finally {
+      if (mounted) _batchStatus.value = null;
     }
   }
 
@@ -451,6 +571,10 @@ class _ReaderPageState extends State<ReaderPage> {
             onSelected: (value) {
               if (value == 'flow') {
                 unawaited(_applyFlow(!_verticalScroll));
+              } else if (value == 'style') {
+                unawaited(_showStyleDialog());
+              } else if (value == 'batch') {
+                unawaited(_batchTranslate());
               } else if (value == 'font') {
                 _showFontDialog();
               } else if (value == 'cfi') {
@@ -464,6 +588,11 @@ class _ReaderPageState extends State<ReaderPage> {
                   _verticalScroll ? '切换为左右翻页' : '切换为上下滚动',
                 ),
               ),
+              PopupMenuItem(
+                value: 'style',
+                child: Text('翻译风格：${_style.label}'),
+              ),
+              const PopupMenuItem(value: 'batch', child: Text('连续翻译 5 页')),
               const PopupMenuItem(value: 'font', child: Text('字号')),
               const PopupMenuItem(value: 'cfi', child: Text('CFI 调试信息')),
             ],
@@ -535,6 +664,7 @@ class _ReaderPageState extends State<ReaderPage> {
                   child: _InlineTranslationCard(
                     translation: inline,
                     onClose: () => setState(() => _inline = null),
+                    onSave: _saveInlineEdit,
                   ),
                 ),
               Positioned(
@@ -564,6 +694,56 @@ class _ReaderPageState extends State<ReaderPage> {
                   ),
                 ),
               ),
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: _showControls ? 132 : 64,
+                child: ValueListenableBuilder<String?>(
+                  valueListenable: _batchStatus,
+                  builder: (context, status, _) {
+                    if (status == null) return const SizedBox.shrink();
+                    return Material(
+                      elevation: 4,
+                      borderRadius: BorderRadius.circular(12),
+                      color: const Color(0xFF2B2118),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+                        child: Row(
+                          children: [
+                            const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Color(0xFFF6F0E4),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                status,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xFFF6F0E4),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => _batchCancel = true,
+                              child: const Text(
+                                '停止',
+                                style: TextStyle(color: Color(0xFFF6F0E4)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
               if (!_showControls)
                 Positioned(
                   right: 16,
@@ -585,40 +765,97 @@ class _ReaderPageState extends State<ReaderPage> {
 
 class _InlineTranslation {
   const _InlineTranslation({
+    this.id = '',
     required this.cfi,
     required this.source,
     required this.rect,
     this.target = '',
     this.loading = false,
     this.error,
+    this.userEdited = false,
   });
 
+  final String id;
   final String cfi;
   final String source;
   final Rect rect;
   final String target;
   final bool loading;
   final String? error;
+  final bool userEdited;
+
+  _InlineTranslation copyWith({
+    String? target,
+    bool? loading,
+    String? error,
+    bool? userEdited,
+  }) {
+    return _InlineTranslation(
+      id: id,
+      cfi: cfi,
+      source: source,
+      rect: rect,
+      target: target ?? this.target,
+      loading: loading ?? this.loading,
+      error: error ?? this.error,
+      userEdited: userEdited ?? this.userEdited,
+    );
+  }
 }
 
-class _InlineTranslationCard extends StatelessWidget {
+class _InlineTranslationCard extends StatefulWidget {
   const _InlineTranslationCard({
     required this.translation,
     required this.onClose,
+    required this.onSave,
   });
 
   final _InlineTranslation translation;
   final VoidCallback onClose;
+  final ValueChanged<String> onSave;
+
+  @override
+  State<_InlineTranslationCard> createState() => _InlineTranslationCardState();
+}
+
+class _InlineTranslationCardState extends State<_InlineTranslationCard> {
+  late final TextEditingController _controller;
+  bool _editing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.translation.target);
+  }
+
+  @override
+  void didUpdateWidget(covariant _InlineTranslationCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_editing && oldWidget.translation.target != widget.translation.target) {
+      _controller.text = widget.translation.target;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final translation = widget.translation;
+    final canEdit =
+        !translation.loading &&
+        translation.error == null &&
+        translation.target.trim().isNotEmpty;
     return Material(
       elevation: 6,
       color: const Color(0xFFFFF8EC),
       borderRadius: BorderRadius.circular(14),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 220),
+        constraints: const BoxConstraints(maxHeight: 260),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 10, 6, 10),
           child: Column(
@@ -629,13 +866,21 @@ class _InlineTranslationCard extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      '内嵌翻译',
+                      translation.userEdited ? '内嵌翻译 · 已编辑' : '内嵌翻译',
                       style: theme.textTheme.labelMedium,
                     ),
                   ),
+                  if (canEdit && !_editing)
+                    IconButton(
+                      tooltip: '编辑译文',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => setState(() => _editing = true),
+                      icon: const Icon(Icons.edit_rounded, size: 18),
+                    ),
                   IconButton(
+                    tooltip: '关闭',
                     visualDensity: VisualDensity.compact,
-                    onPressed: onClose,
+                    onPressed: widget.onClose,
                     icon: const Icon(Icons.close_rounded, size: 18),
                   ),
                 ],
@@ -656,6 +901,48 @@ class _InlineTranslationCard extends StatelessWidget {
                               ),
                               SizedBox(width: 10),
                               Text('本地模型翻译中…'),
+                            ],
+                          ),
+                        )
+                      : _editing
+                      ? Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              TextField(
+                                controller: _controller,
+                                minLines: 2,
+                                maxLines: 6,
+                                autofocus: true,
+                                decoration: const InputDecoration(
+                                  isDense: true,
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  TextButton(
+                                    onPressed: () => setState(() {
+                                      _editing = false;
+                                      _controller.text = translation.target;
+                                    }),
+                                    child: const Text('取消'),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  FilledButton(
+                                    onPressed: () {
+                                      final text = _controller.text.trim();
+                                      if (text.isEmpty) return;
+                                      widget.onSave(text);
+                                      setState(() => _editing = false);
+                                    },
+                                    child: const Text('保存'),
+                                  ),
+                                ],
+                              ),
                             ],
                           ),
                         )

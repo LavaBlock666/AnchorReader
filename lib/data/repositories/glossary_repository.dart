@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/db/app_database.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/term_type.dart';
+import '../../domain/translation/translation_result.dart';
 
 class GlossaryRepository {
   GlossaryRepository(this._db);
@@ -110,8 +111,8 @@ class GlossaryRepository {
     final row = await (_db.select(_db.glossaryTerms)
           ..where((term) => term.id.equals(termId)))
         .getSingle();
-    final variants = await _variantsForTerm(termId);
-    return _map(row, variants, await _typeLabels());
+    final variantRows = await _variantRowsForTerm(termId);
+    return _map(row, variantRows, await _typeLabels());
   }
 
   Future<void> delete(String id) async {
@@ -409,12 +410,11 @@ class GlossaryRepository {
 
   Future<List<GlossaryTerm>> _hydrate(List<GlossaryTermRow> rows) async {
     final ids = rows.map((row) => row.id).toList();
-    final variants = await variantsForTerms(ids);
+    final variantRows = await _variantRowsByIds(ids);
     final labels = await _typeLabels();
     final mapped = rows
         .map(
-          (row) =>
-              _map(row, variants[row.id] ?? const <String>[], labels),
+          (row) => _map(row, variantRows[row.id] ?? const [], labels),
         )
         .toList()
       ..sort((a, b) {
@@ -441,11 +441,48 @@ class GlossaryRepository {
     GlossaryScope.global => 2,
   };
 
-  Future<List<String>> _variantsForTerm(String termId) async {
-    final rows = await (_db.select(_db.termVariants)
+  Future<List<TermVariantRow>> _variantRowsForTerm(String termId) async {
+    return (_db.select(_db.termVariants)
           ..where((variant) => variant.termId.equals(termId)))
         .get();
-    return rows.map((row) => row.wrongText).toList(growable: false);
+  }
+
+  Future<Map<String, List<TermVariantRow>>> _variantRowsByIds(
+    List<String> termIds,
+  ) async {
+    if (termIds.isEmpty) return const <String, List<TermVariantRow>>{};
+    final rows = await (_db.select(_db.termVariants)
+          ..where((variant) => variant.termId.isIn(termIds)))
+        .get();
+    final result = <String, List<TermVariantRow>>{};
+    for (final row in rows) {
+      result.putIfAbsent(row.termId, () => <TermVariantRow>[]).add(row);
+    }
+    return result;
+  }
+
+  /// Records that the postprocessor replaced a wrong variant, so the glossary
+  /// can show which variants still trip the model up.
+  Future<void> recordRepairs(List<TermRepair> repairs) async {
+    if (repairs.isEmpty) return;
+    final now = DateTime.now();
+    for (final repair in repairs) {
+      final row = await (_db.select(_db.termVariants)..where(
+            (variant) =>
+                variant.termId.equals(repair.termId) &
+                variant.wrongText.equals(repair.wrongText),
+          ))
+          .getSingleOrNull();
+      if (row == null) continue;
+      await (_db.update(_db.termVariants)
+            ..where((variant) => variant.id.equals(row.id)))
+          .write(
+            TermVariantsCompanion(
+              hitCount: Value(row.hitCount + 1),
+              lastHitAt: Value(now),
+            ),
+          );
+    }
   }
 
   Future<Map<String, String>> _typeLabels() async {
@@ -458,7 +495,7 @@ class GlossaryRepository {
 
   GlossaryTerm _map(
     GlossaryTermRow row,
-    List<String> variants,
+    List<TermVariantRow> variantRows,
     Map<String, String> typeLabels,
   ) {
     return GlossaryTerm(
@@ -476,7 +513,10 @@ class GlossaryRepository {
       attributes: _decodeAttributes(row),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
-      variants: variants,
+      variants: variantRows.map((variant) => variant.wrongText).toList(),
+      variantHits: <String, int>{
+        for (final variant in variantRows) variant.wrongText: variant.hitCount,
+      },
     );
   }
 

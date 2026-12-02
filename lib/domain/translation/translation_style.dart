@@ -1,6 +1,6 @@
-/// Optional translation-style hook. The default literary style intentionally
-/// leaves the official Hy-MT3 instruction unchanged. Future styles can add a
-/// short instruction without touching the reader or cache layers.
+/// Optional translation-style hook. The default literary style leaves the
+/// official Hy-MT3 instruction unchanged; other styles append one short
+/// instruction sentence.
 class TranslationStyle {
   const TranslationStyle({
     required this.id,
@@ -18,4 +18,13 @@ class TranslationStyle {
     label: '直译',
     instruction: '尽量贴近原文句式，少做润色。',
   );
+
+  static const all = <TranslationStyle>[literary, literal];
+
+  static TranslationStyle byId(String? id) {
+    for (final style in all) {
+      if (style.id == id) return style;
+    }
+    return literary;
+  }
 }

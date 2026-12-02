@@ -15,6 +15,7 @@ class TermRepair {
 
 class TranslationBlockResult {
   const TranslationBlockResult({
+    required this.id,
     required this.sourceText,
     required this.targetText,
     required this.matches,
@@ -22,8 +23,11 @@ class TranslationBlockResult {
     required this.warnings,
     required this.report,
     required this.fromCache,
+    this.userEdited = false,
   });
 
+  /// Cache row id; empty for blocks that were skipped.
+  final String id;
   final String sourceText;
   final String targetText;
   final List<GlossaryTerm> matches;
@@ -31,4 +35,5 @@ class TranslationBlockResult {
   final List<String> warnings;
   final PromptBudgetReport report;
   final bool fromCache;
+  final bool userEdited;
 }

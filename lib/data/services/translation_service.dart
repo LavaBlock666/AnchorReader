@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/term_matcher.dart';
 import '../../domain/translation/prompt_budget.dart';
+import '../../domain/translation/translation_cache_key.dart';
 import '../../domain/translation/prompt_builder.dart';
 import '../../domain/translation/translation_style.dart';
 import '../../domain/translation/translation_postprocessor.dart';
@@ -125,6 +126,7 @@ class TranslationService {
       if (source.isEmpty) {
         results.add(
           TranslationBlockResult(
+            id: '',
             sourceText: source,
             targetText: '',
             matches: const <GlossaryTerm>[],
@@ -160,20 +162,21 @@ class TranslationService {
       final glossaryFingerprint = sha256
           .convert(utf8.encode(prompt.fingerprint))
           .toString();
-      final cacheId = sha256
-          .convert(
-            utf8.encode(
-              '$bookId|$sourceHash|$glossaryFingerprint|'
-              '${PromptBuilder.promptVersion}|$modelId|${style.id}',
-            ),
-          )
-          .toString();
+      final cacheId = TranslationCacheKey.build(
+        bookId: bookId,
+        sourceHash: sourceHash,
+        glossaryFingerprint: glossaryFingerprint,
+        promptVersion: PromptBuilder.promptVersion,
+        modelId: modelId,
+        styleId: style.id,
+      );
 
       if (!force) {
         final cached = await _translations.byId(cacheId);
         if (cached != null && cached.targetText.trim().isNotEmpty) {
           results.add(
             TranslationBlockResult(
+              id: cacheId,
               sourceText: source,
               targetText: cached.targetText,
               matches: matchedTerms,
@@ -181,6 +184,7 @@ class TranslationService {
               warnings: const <String>[],
               report: prompt.report,
               fromCache: true,
+              userEdited: cached.userEdited,
             ),
           );
           onProgress?.call(index + 1, blocks.length, '缓存命中');
@@ -212,8 +216,12 @@ class TranslationService {
         modelId: modelId,
         fromCache: false,
       );
+      if (processed.repairs.isNotEmpty) {
+        await _glossary.recordRepairs(processed.repairs);
+      }
       results.add(
         TranslationBlockResult(
+          id: cacheId,
           sourceText: source,
           targetText: processed.text,
           matches: matchedTerms,
@@ -227,6 +235,17 @@ class TranslationService {
     }
 
     return results;
+  }
+
+  /// Saves a user-edited translation. The cache id is stable for the same
+  /// source, glossary, model and style, so the edit is returned on next lookup.
+  Future<void> saveUserEdit({
+    required String translationId,
+    required String targetText,
+  }) async {
+    final clean = targetText.trim();
+    if (translationId.isEmpty || clean.isEmpty) return;
+    await _translations.saveUserEdit(translationId, clean);
   }
 
   Future<void> dispose() => _engine.dispose();

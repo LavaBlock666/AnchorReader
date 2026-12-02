@@ -21,6 +21,7 @@ class GlossaryTerm {
     required this.createdAt,
     required this.updatedAt,
     this.variants = const <String>[],
+    this.variantHits = const <String, int>{},
   });
 
   final String id;
@@ -38,6 +39,9 @@ class GlossaryTerm {
   final DateTime createdAt;
   final DateTime updatedAt;
   final List<String> variants;
+
+  /// Repair count per wrong variant, shown in the glossary UI.
+  final Map<String, int> variantHits;
 
   GlossaryScope get scope {
     if (bookId != null) return GlossaryScope.book;
@@ -102,6 +106,7 @@ class GlossaryTerm {
     bool? caseSensitive,
     Map<String, String>? attributes,
     List<String>? variants,
+    Map<String, int>? variantHits,
     DateTime? updatedAt,
   }) {
     return GlossaryTerm(
@@ -120,6 +125,7 @@ class GlossaryTerm {
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       variants: variants ?? this.variants,
+      variantHits: variantHits ?? this.variantHits,
     );
   }
 }
