@@ -49,6 +49,9 @@ class _ReaderPageState extends State<ReaderPage> {
   late bool _verticalScroll;
   late TranslationStyle _style;
   String? _pendingAnchorCfi;
+  DateTime? _flowSwitchStartedAt;
+  int _restoreToken = 0;
+  double? _pendingScrollFraction;
   bool _diagnosticsBusy = false;
   final ValueNotifier<String?> _batchStatus = ValueNotifier<String?>(null);
   bool _batchCancel = false;
@@ -137,7 +140,18 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Future<void> _applyFlow(bool vertical) async {
     if (vertical == _verticalScroll) return;
-    final anchorCfi = _currentCfi ?? widget.book.cfi;
+    var anchorCfi = _currentCfi ?? widget.book.cfi;
+    if (_verticalScroll) {
+      final visible = await _topVisibleCfi();
+      if (visible != null) anchorCfi = visible;
+      _pendingScrollFraction = await _scrollFraction();
+    } else {
+      // Paginated progress is page-accurate; reuse it as the visual anchor.
+      _pendingScrollFraction = _progress;
+    }
+    _currentCfi = anchorCfi;
+    await _saveProgress();
+    _flowSwitchStartedAt = DateTime.now();
     setState(() {
       _verticalScroll = vertical;
       _inline = null;
@@ -470,6 +484,33 @@ class _ReaderPageState extends State<ReaderPage> {
       scrollHeight: c ? c.scrollHeight : null,
       clientHeight: c ? c.clientHeight : null,
       views: viewCount,
+      bridge: !!(window.__arScrollBridge),
+      topCfi: (function(){
+        try {
+          var contents = rendition.getContents();
+          for (var i = 0; i < contents.length; i++) {
+            var ct = contents[i];
+            var doc = ct.document;
+            if (!doc || !doc.body) continue;
+            var frame = doc.defaultView.frameElement;
+            if (!frame) continue;
+            var fTop = frame.getBoundingClientRect().top;
+            var blocks = doc.body.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6,blockquote');
+            for (var j = 0; j < blocks.length; j++) {
+              var r = blocks[j].getBoundingClientRect();
+              if (r.height <= 0) continue;
+              var absBottom = fTop + r.bottom;
+              if (absBottom < 2) continue;
+              var range = doc.createRange();
+              range.selectNodeContents(blocks[j]);
+              range.collapse(true);
+              var cfi = ct.cfiFromRange ? ct.cfiFromRange(range) : null;
+              return cfi ? String(cfi) : null;
+            }
+          }
+        } catch (e) {}
+        return null;
+      })(),
       atStart: c ? c.scrollTop <= 1 : null,
       winScrollY: Math.round(window.scrollY || 0),
       docScrollTop: se ? Math.round(se.scrollTop) : null,
@@ -495,32 +536,124 @@ class _ReaderPageState extends State<ReaderPage> {
   /// In scrolled flow the EPUB content lives in an expanded iframe, so touch
   /// drags scroll the iframe's own small overflow instead of the stage
   /// scroller. Forward the drag to the stage container and add simple inertia.
+  Future<double?> _scrollFraction() async {
+    const script = '''
+(function(){
+  try {
+    var c = rendition.manager.container;
+    if (!c) return null;
+    var max = c.scrollHeight - c.clientHeight;
+    if (max <= 0) return 0;
+    return c.scrollTop / max;
+  } catch (e) { return null; }
+})()
+''';
+    try {
+      final raw = await _evalJs(script);
+      if (raw is num) return raw.toDouble().clamp(0, 1).toDouble();
+      if (raw is String) {
+        final parsed = double.tryParse(raw);
+        if (parsed != null) return parsed.clamp(0, 1).toDouble();
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _applyScrollFraction(double fraction) async {
+    final token = ++_restoreToken;
+    final value = fraction.clamp(0, 1).toDouble();
+    final script =
+        '''
+(function(){
+  try {
+    var c = rendition.manager.container;
+    if (!c) return false;
+    var max = c.scrollHeight - c.clientHeight;
+    c.scrollTop = Math.max(0, max * $value);
+    return true;
+  } catch (e) { return false; }
+})()
+''';
+    for (var attempt = 0; attempt < 10; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      if (!mounted || !_verticalScroll || token != _restoreToken) return;
+      try {
+        await _evalJs(script);
+      } catch (_) {}
+      final visible = await _topVisibleCfi();
+      if (visible != null && attempt >= 2) {
+        _currentCfi = visible;
+        return;
+      }
+    }
+  }
+
   Future<bool> _installScrollBridge() async {
     const script = '''
 (function(){
   try {
     if (window.__arScrollBridge) { window.__arScrollBridge.refresh(); return true; }
-    var state = { lastY: 0, lastT: 0, vy: 0, dragging: false, raf: 0 };
+    var SENSITIVITY = 0.9; // slightly under 1:1: 1:1 felt too fast
+    var SLOP = 6;           // px before a drag starts scrolling
+    var FRAME = 16.7;
+    var state = {
+      active: false, dead: true, startY: 0, lastY: 0, target: 0,
+      maxTop: 0, raf: 0, samples: [], c: null
+    };
     function container() {
+      if (state.c && state.c.isConnected) return state.c;
       var m = rendition && rendition.manager;
-      return m && m.container ? m.container : null;
+      state.c = m && m.container ? m.container : null;
+      return state.c;
     }
-    function maxTop(c) { return Math.max(0, c.scrollHeight - c.clientHeight); }
+    function measure() {
+      var c = container();
+      state.maxTop = c ? Math.max(0, c.scrollHeight - c.clientHeight) : 0;
+      state.target = c ? c.scrollTop : 0;
+    }
+    function flush() {
+      state.raf = 0;
+      var c = container();
+      if (!c) return;
+      if (state.target < 0) state.target = 0;
+      if (state.target > state.maxTop) state.target = state.maxTop;
+      c.scrollTop = state.target;
+    }
+    function schedule() {
+      if (!state.raf) state.raf = requestAnimationFrame(flush);
+    }
     function stopInertia() {
       if (state.raf) { cancelAnimationFrame(state.raf); state.raf = 0; }
     }
-    function startInertia() {
-      var c = container();
-      if (!c) return;
-      var v = state.vy;
-      if (Math.abs(v) < 0.06) return;
+    function velocity() {
+      var s = state.samples;
+      if (s.length < 2) return 0;
+      var last = s[s.length - 1];
+      var first = s[0];
+      for (var i = s.length - 2; i >= 0; i--) {
+        if (last.t - s[i].t >= 90) { first = s[i]; break; }
+        first = s[i];
+      }
+      var dt = last.t - first.t;
+      if (dt < 12) return 0;
+      var v = (first.y - last.y) / dt;
+      if (v > 5) v = 5;
+      if (v < -5) v = -5;
+      return v;
+    }
+    function fling(v) {
+      if (Math.abs(v) < 0.08) return;
       var last = performance.now();
       function step(now) {
         var dt = Math.min(40, Math.max(1, now - last));
         last = now;
-        c.scrollTop = Math.max(0, Math.min(maxTop(c), c.scrollTop + v * dt));
-        v *= Math.pow(0.9, dt / 16.7);
-        if (Math.abs(v) < 0.03) { state.raf = 0; return; }
+        state.target += v * dt;
+        if (state.target < 0) { state.target = 0; v = 0; }
+        if (state.target > state.maxTop) { state.target = state.maxTop; v = 0; }
+        var c = container();
+        if (c) c.scrollTop = state.target;
+        v *= Math.pow(0.99, dt / FRAME);
+        if (Math.abs(v) < 0.02) { state.raf = 0; return; }
         state.raf = requestAnimationFrame(step);
       }
       state.raf = requestAnimationFrame(step);
@@ -528,30 +661,35 @@ class _ReaderPageState extends State<ReaderPage> {
     function onStart(e) {
       if (typeof hasActiveSelection === 'function' && hasActiveSelection()) return;
       stopInertia();
-      state.dragging = true;
-      state.lastY = e.touches[0].clientY;
-      state.lastT = performance.now();
-      state.vy = 0;
+      measure();
+      state.active = true;
+      state.dead = true;
+      state.startY = e.touches[0].clientY;
+      state.lastY = state.startY;
+      state.samples = [{ y: state.startY, t: performance.now() }];
     }
     function onMove(e) {
-      if (!state.dragging) return;
+      if (!state.active) return;
       if (typeof hasActiveSelection === 'function' && hasActiveSelection()) return;
-      var c = container();
-      if (!c) return;
       var y = e.touches[0].clientY;
-      var dy = state.lastY - y;
-      var now = performance.now();
-      var dt = Math.max(1, now - state.lastT);
-      state.vy = dy / dt;
+      if (state.dead) {
+        if (Math.abs(y - state.startY) < SLOP) return;
+        state.dead = false;
+      }
+      var dy = (state.lastY - y) * SENSITIVITY;
       state.lastY = y;
-      state.lastT = now;
-      c.scrollTop = Math.max(0, Math.min(maxTop(c), c.scrollTop + dy));
+      state.target += dy;
+      state.samples.push({ y: y, t: performance.now() });
+      if (state.samples.length > 12) state.samples.shift();
+      schedule();
       if (e.cancelable) e.preventDefault();
     }
     function onEnd() {
-      if (!state.dragging) return;
-      state.dragging = false;
-      startInertia();
+      if (!state.active) return;
+      state.active = false;
+      var v = velocity() * SENSITIVITY;
+      state.samples = [];
+      fling(v);
     }
     function attach(contents) {
       var doc = contents && contents.document;
@@ -564,6 +702,7 @@ class _ReaderPageState extends State<ReaderPage> {
     }
     window.__arScrollBridge = {
       refresh: function() {
+        measure();
         try { rendition.getContents().forEach(attach); } catch (e) {}
       }
     };
@@ -571,7 +710,10 @@ class _ReaderPageState extends State<ReaderPage> {
     try {
       rendition.on('relocated', function(){
         setTimeout(function(){
-          if (window.__arScrollBridge) window.__arScrollBridge.refresh();
+          if (window.__arScrollBridge) {
+            measure();
+            window.__arScrollBridge.refresh();
+          }
         }, 80);
       });
     } catch (e) {}
@@ -587,27 +729,25 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  /// In scrolled flow epub.js positions the section, not the exact CFI. Scroll
-  /// the stage container to the range's real offset so reopening a book stays
-  /// on the saved reading position.
+  /// Scrolls the stage container so the block containing [cfi] sits at the
+  /// top. Uses scrollIntoView so Chromium walks the real scrollable ancestor
+  /// chain instead of us re-deriving offsets from iframe rectangles.
   Future<bool> _scrollToCfi(String cfi) async {
     final script =
         '''
 (function(){
   try {
-    var range = rendition.getRange('${cfi.replaceAll("'", "\\'")}');
+    var range = rendition.getRange('$cfi');
     if (!range) return false;
     var node = range.startContainer;
-    var doc = node.ownerDocument || node;
-    var frame = doc.defaultView && doc.defaultView.frameElement;
-    if (!frame) return false;
-    var rect = range.getBoundingClientRect();
+    var el = node.nodeType === 1 ? node : node.parentElement;
+    while (el && !/^(P|LI|H[1-6]|BLOCKQUOTE)\$/.test(el.tagName || '')) {
+      el = el.parentElement;
+    }
+    if (!el) return false;
+    el.scrollIntoView({ block: 'start', inline: 'nearest' });
     var c = rendition.manager.container;
-    if (!c) return false;
-    var fRect = frame.getBoundingClientRect();
-    var cRect = c.getBoundingClientRect();
-    var top = c.scrollTop + (fRect.top - cRect.top) + rect.top;
-    c.scrollTop = Math.max(0, top - 12);
+    if (c) c.scrollTop = Math.max(0, c.scrollTop - 8);
     return true;
   } catch (e) { return false; }
 })()
@@ -620,20 +760,75 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  void _restoreScrolledAnchor(String? cfi) {
-    if (!_verticalScroll || cfi == null || cfi.isEmpty) return;
-    var attempt = 0;
-    Future<void> tryScroll() async {
-      if (!mounted || !_verticalScroll) return;
-      final ok = await _scrollToCfi(cfi);
-      attempt++;
-      if (!ok && attempt < 5) {
-        await Future<void>.delayed(const Duration(milliseconds: 180));
-        await tryScroll();
+  /// Returns the CFI of the first block that is actually visible at the top of
+  /// the scrolled viewport. Relocated events can lag behind programmatic
+  /// scrolling, which made mode switches resume at the wrong paragraph.
+  Future<String?> _topVisibleCfi() async {
+    const script = '''
+(function(){
+  try {
+    var contents = rendition.getContents();
+    for (var i = 0; i < contents.length; i++) {
+      var ct = contents[i];
+      var doc = ct.document;
+      if (!doc || !doc.body) continue;
+      var frame = doc.defaultView.frameElement;
+      if (!frame) continue;
+      var fTop = frame.getBoundingClientRect().top;
+      var blocks = doc.body.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6,blockquote');
+      for (var j = 0; j < blocks.length; j++) {
+        var r = blocks[j].getBoundingClientRect();
+        if (r.height <= 0) continue;
+        var absBottom = fTop + r.bottom;
+        if (absBottom < 2) continue;
+        if (typeof ct.cfiFromRange === 'function') {
+          var range = doc.createRange();
+          range.selectNodeContents(blocks[j]);
+          range.collapse(true);
+          var cfi = ct.cfiFromRange(range);
+          if (cfi) return String(cfi);
+        }
       }
     }
+  } catch (e) {}
+  return null;
+})()
+''';
+    try {
+      final raw = await _evalJs(script);
+      if (raw is String && raw.startsWith('epubcfi')) return raw;
+    } catch (_) {}
+    return null;
+  }
 
-    unawaited(tryScroll());
+  void _restoreScrolledAnchor(String? cfi) {
+    if (!_verticalScroll || cfi == null || cfi.isEmpty) return;
+    final token = ++_restoreToken;
+    unawaited(() async {
+      // Retry until the visible block matches the anchor: the section iframe
+      // can take a few hundred ms to lay out after a flow rebuild.
+      for (var attempt = 0; attempt < 14; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        if (!mounted || !_verticalScroll || token != _restoreToken) return;
+        await _scrollToCfi(cfi);
+        final visible = await _topVisibleCfi();
+        if (visible != null && _sameBlock(visible, cfi)) {
+          _currentCfi = cfi;
+          return;
+        }
+      }
+      // Keep the anchor rather than letting a partial layout overwrite it.
+      if (mounted && token == _restoreToken) _currentCfi = cfi;
+    }());
+  }
+
+  bool _sameBlock(String a, String b) {
+    String block(String cfi) {
+      final colon = cfi.lastIndexOf(':');
+      return colon > 0 ? cfi.substring(0, colon) : cfi;
+    }
+
+    return block(a) == block(b);
   }
 
   Future<void> _showScrollDiagnostics() async {
@@ -831,7 +1026,10 @@ class _ReaderPageState extends State<ReaderPage> {
                   epubController: _controller,
                   epubSource: widget.book.source,
                   initialCfi: _pendingAnchorCfi ?? widget.book.cfi,
-                  useLocalServer: false,
+                  // Serve the book from the local HTTP server: epub.js then
+                  // fetches chapters lazily instead of parsing megabytes passed
+                  // through the JS bridge on every flow rebuild.
+                  useLocalServer: true,
                   suppressNativeContextMenu: true,
                   displaySettings: EpubDisplaySettings(
                     fontSize: _fontSize.round(),
@@ -844,12 +1042,25 @@ class _ReaderPageState extends State<ReaderPage> {
                   ),
                   onEpubLoaded: () {
                     if (!mounted) return;
+                    final startedAt = _flowSwitchStartedAt;
+                    if (startedAt != null) {
+                      _flowSwitchStartedAt = null;
+                      debugPrint(
+                        'flow switch load: '
+                        '${DateTime.now().difference(startedAt).inMilliseconds} ms',
+                      );
+                    }
                     setState(() => _loaded = true);
                     if (_verticalScroll) {
                       unawaited(_installScrollBridge());
                     }
                     final anchor = _pendingAnchorCfi;
-                    if (anchor != null && anchor.isNotEmpty) {
+                    final fraction = _pendingScrollFraction;
+                    if (fraction != null && _verticalScroll) {
+                      _pendingScrollFraction = null;
+                      _pendingAnchorCfi = null;
+                      unawaited(_applyScrollFraction(fraction));
+                    } else if (anchor != null && anchor.isNotEmpty) {
                       _currentCfi = anchor;
                       _pendingAnchorCfi = null;
                       unawaited(
@@ -878,6 +1089,7 @@ class _ReaderPageState extends State<ReaderPage> {
                       setState(() => _inline = null);
                     }
                   },
+                  onTouchDown: (x, y) => _restoreToken++,
                   onTouchUp: _onTouchUp,
                   onLoadError: (error) {
                     if (!mounted) return;
