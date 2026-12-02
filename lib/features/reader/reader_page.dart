@@ -697,7 +697,7 @@ class _ReaderPageState extends State<ReaderPage> {
 (function(){
   try {
     if (window.__arScrollBridge) { window.__arScrollBridge.refresh(); return true; }
-    var SENSITIVITY = 0.9; // slightly under 1:1: 1:1 felt too fast
+    var SENSITIVITY = 1.0; // content follows the finger
     var SLOP = 6;           // px before a drag starts scrolling
     var FRAME = 16.7;
     var state = {
@@ -743,12 +743,12 @@ class _ReaderPageState extends State<ReaderPage> {
       var dy = first.y - last.y;
       if (Math.abs(dy) > 160) return 0;
       var v = dy / dt;
-      if (v > 4) v = 4;
-      if (v < -4) v = -4;
+      if (v > 6) v = 6;
+      if (v < -6) v = -6;
       return v;
     }
     function fling(v) {
-      if (Math.abs(v) < 0.08) return;
+      if (Math.abs(v) < 0.12) return;
       var travelled = 0;
       var limit = Math.min(3200, Math.abs(state.lastDrag) * 5 + 240);
       var last = performance.now();
@@ -763,8 +763,9 @@ class _ReaderPageState extends State<ReaderPage> {
         if (state.target > state.maxTop) { state.target = state.maxTop; v = 0; }
         var c = container();
         if (c) c.scrollTop = state.target;
-        v *= Math.pow(0.99, dt / FRAME);
-        if (Math.abs(v) < 0.02) { state.raf = 0; return; }
+        // Stronger launch, quicker settle: no long floaty tail.
+        v *= Math.pow(0.965, dt / FRAME);
+        if (Math.abs(v) < 0.09) { state.raf = 0; return; }
         state.raf = requestAnimationFrame(step);
       }
       state.raf = requestAnimationFrame(step);
