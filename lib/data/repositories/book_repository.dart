@@ -292,7 +292,7 @@ class BookRepository {
       await _db.setting(_scrollInertiaKey) ?? '',
     );
     return (
-      sensitivity: (sensitivity ?? 1.0).clamp(0.6, 1.5).toDouble(),
+      sensitivity: (sensitivity ?? 0.85).clamp(0.5, 1.0).toDouble(),
       inertia: (inertia ?? 0.5).clamp(0.0, 1.0).toDouble(),
     );
   }
@@ -303,7 +303,7 @@ class BookRepository {
   }) async {
     await _db.setSetting(
       _scrollSensitivityKey,
-      sensitivity.clamp(0.6, 1.5).toStringAsFixed(2),
+      sensitivity.clamp(0.5, 1.0).toStringAsFixed(2),
     );
     await _db.setSetting(
       _scrollInertiaKey,

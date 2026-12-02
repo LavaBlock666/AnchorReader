@@ -52,7 +52,7 @@ class _ReaderPageState extends State<ReaderPage> {
   DateTime? _flowSwitchStartedAt;
   int _restoreToken = 0;
   double? _pendingScrollFraction;
-  double _scrollSensitivity = 1.0;
+  double _scrollSensitivity = 0.85;
   double _scrollInertia = 0.5;
   bool _diagnosticsBusy = false;
   final ValueNotifier<String?> _batchStatus = ValueNotifier<String?>(null);
@@ -157,6 +157,7 @@ class _ReaderPageState extends State<ReaderPage> {
       'if (rendition.manager && rendition.manager.settings) '
       'rendition.manager.settings.snap = $vertical; return true;}catch(e){return false;}})()',
     );
+    await _applyScrollConfig(vertical);
     await _controller.setFlow(
       flow: vertical ? EpubFlow.scrolled : EpubFlow.paginated,
     );
@@ -189,7 +190,9 @@ class _ReaderPageState extends State<ReaderPage> {
     final script =
         '(function(){window.__arScrollTuning = {sensitivity: '
         '${_scrollSensitivity.toStringAsFixed(2)}, friction: '
-        '${_friction.toStringAsFixed(3)}}; return true;})()';
+        '${_friction.toStringAsFixed(3)}}; '
+        'try{window.__arApplyScrollConfig && window.__arApplyScrollConfig();}catch(e){} '
+        'return true;})()';
     try {
       await _evalJs(script);
     } catch (_) {}
@@ -224,9 +227,9 @@ class _ReaderPageState extends State<ReaderPage> {
               Text('灵敏度 ${sensitivity.toStringAsFixed(2)}'),
               Slider(
                 value: sensitivity,
-                min: 0.6,
-                max: 1.5,
-                divisions: 18,
+                min: 0.5,
+                max: 1.0,
+                divisions: 10,
                 onChanged: (value) =>
                     setDialogState(() => sensitivity = value),
               ),
@@ -721,6 +724,32 @@ class _ReaderPageState extends State<ReaderPage> {
           _controller.display(cfi: target);
         }
       }
+    } catch (_) {}
+  }
+
+  /// Locks page turning and preloads neighbouring sections in scrolled mode.
+  Future<void> _applyScrollConfig(bool scrolled) async {
+    final script =
+        '(function(){try{'
+        'window.__arScrollLock = $scrolled; '
+        'window.__arApplyScrollConfig = window.__arApplyScrollConfig || function(){'
+        'try{ if (window.__arScrollLock && rendition.manager && rendition.manager.snapper) {'
+        'rendition.manager.snapper.destroy(); rendition.manager.snapper = null; } }catch(e){}'
+        'try{ if (rendition.manager && rendition.manager.settings) {'
+        'rendition.manager.settings.offset = 1500; '
+        'rendition.manager.settings.offsetDelta = 800; } }catch(e){}'
+        '};'
+        'if (!rendition.__arPatched) {'
+        'rendition.__arPatched = true;'
+        'var n = rendition.next.bind(rendition);'
+        'var p = rendition.prev.bind(rendition);'
+        'rendition.next = function(){ if (window.__arScrollLock) return; return n(); };'
+        'rendition.prev = function(){ if (window.__arScrollLock) return; return p(); };'
+        '}'
+        'window.__arApplyScrollConfig();'
+        'return true;}catch(e){return false;}})()';
+    try {
+      await _evalJs(script);
     } catch (_) {}
   }
 
@@ -1310,6 +1339,7 @@ class _ReaderPageState extends State<ReaderPage> {
                       unawaited(_installScrollBridge());
                     }
                     _bindDoubleTap();
+                    unawaited(_applyScrollConfig(_verticalScroll));
                     final anchor = _pendingAnchorCfi;
                     unawaited(_ensureRendered(anchor));
                     final fraction = _pendingScrollFraction;
