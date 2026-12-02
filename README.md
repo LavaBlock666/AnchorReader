@@ -28,7 +28,8 @@ D:\dev\flutter\bin\flutter.bat pub get
 D:\dev\flutter\bin\dart.bat run build_runner build
 D:\dev\flutter\bin\flutter.bat analyze
 D:\dev\flutter\bin\flutter.bat test
-D:\dev\flutter\bin\flutter.bat build apk --release --target-platform android-arm64
+# 增量构建：跳过 pub get；Gradle 缓存/并行已在 android/gradle.properties 开启
+D:\dev\flutter\bin\flutter.bat build apk --release --target-platform android-arm64 --no-pub
 ```
 
 首次下载 Gradle 时若出现 PKIX 错误，可临时设置：
@@ -153,3 +154,11 @@ Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；
 P0.5：阅读交互层（工具栏自动收起、手势映射、侧边/音量翻页、亮度、主题）。
 
 之后依次 P0.6–P0.8。
+
+
+## 构建速度
+
+- `android/gradle.properties` 已开启 `org.gradle.caching`、`parallel`、`configureondemand`，worker 上限 16。
+- 日常增量构建加 `--no-pub`（依赖没变时跳过 pub get）。
+- 一键「构建→安装→启动」：`tool/fast_cycle.sh debug f2d59636`。
+- 实测（28 核主机）：debug 增量约 12–14s，release 增量约 10s（此前 30–110s）。
