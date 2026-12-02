@@ -343,7 +343,6 @@ class _ReaderPageState extends State<ReaderPage> {
 })()
 ''';
     final raw = await _evalJs(script);
-    debugPrint('inline paragraph raw: $raw');
     if (raw is Map) return Map<String, dynamic>.from(raw);
     if (raw is String) {
       final decoded = jsonDecode(raw);
