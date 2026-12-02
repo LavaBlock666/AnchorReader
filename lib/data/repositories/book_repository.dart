@@ -257,6 +257,11 @@ class BookRepository {
     );
   }
 
+  Future<String?> getProgressCfi(String bookId) async {
+    final progress = await _db.progressFor(bookId);
+    return progress?.cfi;
+  }
+
   Future<double> getFontSize() async {
     final raw = await _db.setting(_fontSizeKey);
     final parsed = double.tryParse(raw ?? '');

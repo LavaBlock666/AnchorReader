@@ -5,7 +5,7 @@ import '../../app/providers.dart';
 import '../../core/db/app_database.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/services/book_import_service.dart';
-import '../reader/reader_page.dart';
+import '../reader/canvas_reader_page.dart';
 import '../settings/settings_page.dart';
 
 class LibraryPage extends ConsumerStatefulWidget {
@@ -96,13 +96,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => ReaderPage(
+        builder: (_) => CanvasReaderPage(
           book: book,
           repository: repository,
           translationService: ref.read(translationServiceProvider),
           initialFontSize: settings[0] as double,
-          initialVerticalScroll: settings[1] as bool,
-          initialStyleId: settings[2] as String?,
         ),
       ),
     );
