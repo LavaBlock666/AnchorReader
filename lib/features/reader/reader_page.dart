@@ -60,9 +60,6 @@ class _ReaderPageState extends State<ReaderPage> {
   String _title = '';
   String _author = '';
   Timer? _saveTimer;
-  DateTime? _lastTapAt;
-  double? _lastTapX;
-  double? _lastTapY;
   _InlineTranslation? _inline;
 
   @override
@@ -141,13 +138,13 @@ class _ReaderPageState extends State<ReaderPage> {
   Future<void> _applyFlow(bool vertical) async {
     if (vertical == _verticalScroll) return;
     var anchorCfi = _currentCfi ?? widget.book.cfi;
+    double? fraction;
     if (_verticalScroll) {
       final visible = await _topVisibleCfi();
       if (visible != null) anchorCfi = visible;
-      _pendingScrollFraction = await _scrollFraction();
+      fraction = await _scrollFraction();
     } else {
-      // Paginated progress is page-accurate; reuse it as the visual anchor.
-      _pendingScrollFraction = _progress;
+      fraction = _progress;
     }
     _currentCfi = anchorCfi;
     await _saveProgress();
@@ -157,6 +154,7 @@ class _ReaderPageState extends State<ReaderPage> {
       _inline = null;
       _loaded = false;
       _pendingAnchorCfi = anchorCfi;
+      _pendingScrollFraction = fraction;
     });
     await widget.repository.setVerticalScroll(vertical);
   }
@@ -225,28 +223,6 @@ class _ReaderPageState extends State<ReaderPage> {
         ],
       ),
     );
-  }
-
-  void _onTouchUp(double x, double y) {
-    final now = DateTime.now();
-    final last = _lastTapAt;
-    final samePlace =
-        _lastTapX != null &&
-        _lastTapY != null &&
-        (x - _lastTapX!).abs() < 0.06 &&
-        (y - _lastTapY!).abs() < 0.06;
-    if (last != null &&
-        now.difference(last) < const Duration(milliseconds: 380) &&
-        samePlace) {
-      _lastTapAt = null;
-      _lastTapX = null;
-      _lastTapY = null;
-      unawaited(_translateAt(x, y));
-      return;
-    }
-    _lastTapAt = now;
-    _lastTapX = x;
-    _lastTapY = y;
   }
 
   Future<dynamic> _evalJs(String script) async {
@@ -559,8 +535,11 @@ class _ReaderPageState extends State<ReaderPage> {
     return null;
   }
 
-  Future<void> _applyScrollFraction(double fraction) async {
-    final token = ++_restoreToken;
+  /// Restores the viewport once after a flow switch. A single pass keeps the
+  /// switch fast; repeated correction loops made the page visibly jump.
+  Future<void> _applyScrollFraction(double fraction, String? cfi) async {
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    if (!mounted || !_verticalScroll) return;
     final value = fraction.clamp(0, 1).toDouble();
     final script =
         '''
@@ -574,18 +553,143 @@ class _ReaderPageState extends State<ReaderPage> {
   } catch (e) { return false; }
 })()
 ''';
-    for (var attempt = 0; attempt < 10; attempt++) {
-      await Future<void>.delayed(const Duration(milliseconds: 150));
-      if (!mounted || !_verticalScroll || token != _restoreToken) return;
-      try {
-        await _evalJs(script);
-      } catch (_) {}
-      final visible = await _topVisibleCfi();
-      if (visible != null && attempt >= 2) {
-        _currentCfi = visible;
-        return;
-      }
+    try {
+      await _evalJs(script);
+    } catch (_) {}
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    if (!mounted || !_verticalScroll) return;
+    final visible = await _topVisibleCfi();
+    if (visible != null && cfi != null && !_sameBlock(visible, cfi)) {
+      await _scrollToCfi(cfi);
     }
+    if (cfi != null) {
+      _currentCfi = cfi;
+    } else if (visible != null) {
+      _currentCfi = visible;
+    }
+  }
+
+  /// Startup restore for scrolled mode: one scroll pass is enough once layout
+  /// is ready; the old multi-retry loop caused visible jumps.
+  void _restoreScrolledAnchor(String? cfi) {
+    if (!_verticalScroll || cfi == null || cfi.isEmpty) return;
+    unawaited(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 260));
+      if (!mounted || !_verticalScroll) return;
+      await _scrollToCfi(cfi);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      if (!mounted) return;
+      final visible = await _topVisibleCfi();
+      if (visible != null && _sameBlock(visible, cfi)) {
+        _currentCfi = cfi;
+      }
+    }());
+  }
+
+  /// Recovers the rare blank rendition (epub.js can finish loading with zero
+  /// views if display() raced the initial layout).
+  Future<void> _ensureRendered(String? cfi) async {
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    if (!mounted) return;
+    try {
+      final count = await _evalJs(
+        "(function(){try{return rendition.getContents().length;}catch(e){return -1;}})()",
+      );
+      final empty = count is num && count == 0;
+      if (empty) {
+        final target = cfi ?? widget.book.cfi;
+        if (target != null && target.isNotEmpty) {
+          _controller.display(cfi: target);
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// Registers a JS double-tap detector. Detecting taps in the page lets us
+  /// ignore drags, so scrolling never fires the inline translation.
+  Future<bool> _installTapBridge() async {
+    const script = '''
+(function(){
+  try {
+    if (window.__arTapBridge) { window.__arTapBridge.refresh(); return true; }
+    var last = null;
+    var st = { x: 0, y: 0, t: 0, moved: false, active: false };
+    function attach(contents) {
+      var doc = contents && contents.document;
+      if (!doc || doc.__arTapBound) return;
+      doc.__arTapBound = true;
+      doc.addEventListener('touchstart', function(e){
+        if (!e.touches || e.touches.length !== 1) return;
+        st.x = e.touches[0].clientX;
+        st.y = e.touches[0].clientY;
+        st.t = performance.now();
+        st.moved = false;
+        st.active = true;
+      }, { passive: true, capture: true });
+      doc.addEventListener('touchmove', function(e){
+        if (!st.active || !e.touches || e.touches.length !== 1) return;
+        if (Math.abs(e.touches[0].clientX - st.x) > 8 ||
+            Math.abs(e.touches[0].clientY - st.y) > 8) {
+          st.moved = true;
+        }
+      }, { passive: true, capture: true });
+      doc.addEventListener('touchend', function(){
+        if (!st.active) return;
+        st.active = false;
+        var now = performance.now();
+        if (st.moved || now - st.t > 300) { last = null; return; }
+        var frame = doc.defaultView && doc.defaultView.frameElement;
+        if (!frame) return;
+        var r = frame.getBoundingClientRect();
+        var x = (r.left + st.x) / window.innerWidth;
+        var y = (r.top + st.y) / window.innerHeight;
+        if (last && now - last.t < 360 &&
+            Math.abs(x - last.x) < 0.06 && Math.abs(y - last.y) < 0.06) {
+          last = null;
+          try {
+            window.flutter_inappwebview.callHandler('arDoubleTap', x, y);
+          } catch (e) {}
+          return;
+        }
+        last = { x: x, y: y, t: now };
+      }, { passive: true, capture: true });
+    }
+    window.__arTapBridge = {
+      refresh: function() {
+        try { rendition.getContents().forEach(attach); } catch (e) {}
+      }
+    };
+    window.__arTapBridge.refresh();
+    try {
+      rendition.on('relocated', function(){
+        setTimeout(function(){
+          if (window.__arTapBridge) window.__arTapBridge.refresh();
+        }, 80);
+      });
+    } catch (e) {}
+    return true;
+  } catch (e) { return false; }
+})()
+''';
+    try {
+      final raw = await _evalJs(script);
+      return raw == true || raw == 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _bindDoubleTap() {
+    final web = _controller.webViewController;
+    if (web == null) return;
+    web.addHandler('arDoubleTap', (args) {
+      if (args.length < 2) return null;
+      final x = (args[0] as num).toDouble();
+      final y = (args[1] as num).toDouble();
+      if (!mounted) return null;
+      unawaited(_translateAt(x, y));
+      return null;
+    });
   }
 
   Future<bool> _installScrollBridge() async {
@@ -598,7 +702,7 @@ class _ReaderPageState extends State<ReaderPage> {
     var FRAME = 16.7;
     var state = {
       active: false, dead: true, startY: 0, lastY: 0, target: 0,
-      maxTop: 0, raf: 0, samples: [], c: null
+      maxTop: 0, raf: 0, samples: [], c: null, lastDrag: 0
     };
     function container() {
       if (state.c && state.c.isConnected) return state.c;
@@ -635,19 +739,26 @@ class _ReaderPageState extends State<ReaderPage> {
         first = s[i];
       }
       var dt = last.t - first.t;
-      if (dt < 12) return 0;
-      var v = (first.y - last.y) / dt;
-      if (v > 5) v = 5;
-      if (v < -5) v = -5;
+      if (dt < 16) return 0;
+      var dy = first.y - last.y;
+      if (Math.abs(dy) > 160) return 0;
+      var v = dy / dt;
+      if (v > 4) v = 4;
+      if (v < -4) v = -4;
       return v;
     }
     function fling(v) {
       if (Math.abs(v) < 0.08) return;
+      var travelled = 0;
+      var limit = Math.min(3200, Math.abs(state.lastDrag) * 5 + 240);
       var last = performance.now();
       function step(now) {
         var dt = Math.min(40, Math.max(1, now - last));
         last = now;
-        state.target += v * dt;
+        var stepDist = v * dt;
+        if (travelled + Math.abs(stepDist) > limit) stepDist = 0;
+        travelled += Math.abs(stepDist);
+        state.target += stepDist;
         if (state.target < 0) { state.target = 0; v = 0; }
         if (state.target > state.maxTop) { state.target = state.maxTop; v = 0; }
         var c = container();
@@ -666,6 +777,7 @@ class _ReaderPageState extends State<ReaderPage> {
       state.dead = true;
       state.startY = e.touches[0].clientY;
       state.lastY = state.startY;
+      state.lastDrag = 0;
       state.samples = [{ y: state.startY, t: performance.now() }];
     }
     function onMove(e) {
@@ -679,6 +791,7 @@ class _ReaderPageState extends State<ReaderPage> {
       var dy = (state.lastY - y) * SENSITIVITY;
       state.lastY = y;
       state.target += dy;
+      state.lastDrag = dy;
       state.samples.push({ y: y, t: performance.now() });
       if (state.samples.length > 12) state.samples.shift();
       schedule();
@@ -799,27 +912,6 @@ class _ReaderPageState extends State<ReaderPage> {
       if (raw is String && raw.startsWith('epubcfi')) return raw;
     } catch (_) {}
     return null;
-  }
-
-  void _restoreScrolledAnchor(String? cfi) {
-    if (!_verticalScroll || cfi == null || cfi.isEmpty) return;
-    final token = ++_restoreToken;
-    unawaited(() async {
-      // Retry until the visible block matches the anchor: the section iframe
-      // can take a few hundred ms to lay out after a flow rebuild.
-      for (var attempt = 0; attempt < 14; attempt++) {
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-        if (!mounted || !_verticalScroll || token != _restoreToken) return;
-        await _scrollToCfi(cfi);
-        final visible = await _topVisibleCfi();
-        if (visible != null && _sameBlock(visible, cfi)) {
-          _currentCfi = cfi;
-          return;
-        }
-      }
-      // Keep the anchor rather than letting a partial layout overwrite it.
-      if (mounted && token == _restoreToken) _currentCfi = cfi;
-    }());
   }
 
   bool _sameBlock(String a, String b) {
@@ -1051,30 +1143,59 @@ class _ReaderPageState extends State<ReaderPage> {
                       );
                     }
                     setState(() => _loaded = true);
+                    unawaited(_installTapBridge());
                     if (_verticalScroll) {
                       unawaited(_installScrollBridge());
                     }
+                    _bindDoubleTap();
                     final anchor = _pendingAnchorCfi;
+                    unawaited(_ensureRendered(anchor));
                     final fraction = _pendingScrollFraction;
-                    if (fraction != null && _verticalScroll) {
-                      _pendingScrollFraction = null;
-                      _pendingAnchorCfi = null;
-                      unawaited(_applyScrollFraction(fraction));
+                    _pendingAnchorCfi = null;
+                    _pendingScrollFraction = null;
+                    if (_verticalScroll) {
+                      if (fraction != null) {
+                        unawaited(_applyScrollFraction(fraction, anchor));
+                      } else if (anchor != null && anchor.isNotEmpty) {
+                        unawaited(
+                          Future<void>.delayed(
+                            const Duration(milliseconds: 120),
+                            () {
+                              if (!mounted) return;
+                              _controller.display(cfi: anchor);
+                              _restoreScrolledAnchor(anchor);
+                            },
+                          ),
+                        );
+                      } else {
+                        _restoreScrolledAnchor(widget.book.cfi);
+                      }
+                    } else if (fraction != null) {
+                      // Cross-flow continuity uses the reading percentage:
+                      // the two flows use different margins/line heights, so a
+                      // block CFI lands on a different visual line.
+                      unawaited(
+                        Future<void>.delayed(
+                          const Duration(milliseconds: 180),
+                          () {
+                            if (!mounted) return;
+                            _controller.toProgressPercentage(
+                              fraction.clamp(0, 1).toDouble(),
+                            );
+                          },
+                        ),
+                      );
                     } else if (anchor != null && anchor.isNotEmpty) {
                       _currentCfi = anchor;
-                      _pendingAnchorCfi = null;
                       unawaited(
                         Future<void>.delayed(
                           const Duration(milliseconds: 120),
                           () {
                             if (!mounted) return;
                             _controller.display(cfi: anchor);
-                            _restoreScrolledAnchor(anchor);
                           },
                         ),
                       );
-                    } else if (_verticalScroll) {
-                      _restoreScrolledAnchor(widget.book.cfi);
                     }
                   },
                   onRelocated: (location) {
@@ -1090,7 +1211,6 @@ class _ReaderPageState extends State<ReaderPage> {
                     }
                   },
                   onTouchDown: (x, y) => _restoreToken++,
-                  onTouchUp: _onTouchUp,
                   onLoadError: (error) {
                     if (!mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -1135,8 +1255,8 @@ class _ReaderPageState extends State<ReaderPage> {
                         builder: (context, progress, _) => _ReaderControls(
                           progress: progress,
                           isScrolled: _verticalScroll,
-                          onPrev: _controller.prev,
-                          onNext: _controller.next,
+                          onPrev: _verticalScroll ? () {} : _controller.prev,
+                          onNext: _verticalScroll ? () {} : _controller.next,
                           onToggle: () => setState(() => _showControls = false),
                         ),
                       ),
