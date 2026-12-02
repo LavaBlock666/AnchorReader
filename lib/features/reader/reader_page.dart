@@ -150,7 +150,13 @@ class _ReaderPageState extends State<ReaderPage> {
     });
     await widget.repository.setVerticalScroll(vertical);
     // Runtime flow switch: epub.js clears and re-displays at the same CFI, so
-    // there is no reload and no book re-parse.
+    // there is no reload and no book re-parse. Snap is read by the manager when
+    // updateFlow runs, so set it before switching.
+    await _evalJs(
+      '(function(){try{rendition.settings.snap = $vertical; '
+      'if (rendition.manager && rendition.manager.settings) '
+      'rendition.manager.settings.snap = $vertical; return true;}catch(e){return false;}})()',
+    );
     await _controller.setFlow(
       flow: vertical ? EpubFlow.scrolled : EpubFlow.paginated,
     );
@@ -670,9 +676,10 @@ class _ReaderPageState extends State<ReaderPage> {
   /// is ready; the old multi-retry loop caused visible jumps.
   void _restoreScrolledAnchor(String? cfi) {
     if (!_verticalScroll || cfi == null || cfi.isEmpty) return;
+    final token = ++_restoreToken;
     unawaited(() async {
       await Future<void>.delayed(const Duration(milliseconds: 260));
-      if (!mounted || !_verticalScroll) return;
+      if (!mounted || !_verticalScroll || token != _restoreToken) return;
       await _scrollToCfi(cfi);
       await Future<void>.delayed(const Duration(milliseconds: 120));
       if (!mounted) return;
@@ -757,6 +764,11 @@ class _ReaderPageState extends State<ReaderPage> {
       }
     };
     window.__arTapBridge.refresh();
+    [200, 600, 1200].forEach(function(ms){
+      setTimeout(function(){
+        if (window.__arTapBridge) window.__arTapBridge.refresh();
+      }, ms);
+    });
     try {
       rendition.on('relocated', function(){
         setTimeout(function(){
@@ -794,78 +806,78 @@ class _ReaderPageState extends State<ReaderPage> {
 (function(){
   try {
     if (window.__arScrollBridge) { window.__arScrollBridge.refresh(); return true; }
-    var T = window.__arScrollTuning || { sensitivity: 1.0, friction: 0.965 };
-    var SLOP = 6;           // px before a drag starts scrolling
+    var SLOP = 6;
     var FRAME = 16.7;
     var state = {
-      active: false, dead: true, startY: 0, lastY: 0, target: 0,
-      maxTop: 0, raf: 0, samples: [], c: null, lastDrag: 0
+      active: false, dead: true, startY: 0, lastY: 0,
+      delta: 0, raf: 0, samples: [], lastDrag: 0, c: null,
+      startT: 0, dragDistance: 0
     };
+    function tuning() {
+      return window.__arScrollTuning || { sensitivity: 1.0, friction: 0.965 };
+    }
     function container() {
       if (state.c && state.c.isConnected) return state.c;
       var m = rendition && rendition.manager;
       state.c = m && m.container ? m.container : null;
       return state.c;
     }
-    function measure() {
+    function applyDelta(dy) {
       var c = container();
-      state.maxTop = c ? Math.max(0, c.scrollHeight - c.clientHeight) : 0;
-      state.target = c ? c.scrollTop : 0;
+      if (!c || !dy) return { applied: 0, atEdge: false };
+      var max = Math.max(0, c.scrollHeight - c.clientHeight);
+      var real = c.scrollTop;
+      var next = real + dy;
+      if (next < 0) next = 0;
+      if (next > max) next = max;
+      var applied = next - real;
+      if (applied) c.scrollTop = next;
+      var atEdge = (next <= 0 && dy < 0) || (next >= max && dy > 0);
+      return { applied: applied, atEdge: atEdge };
     }
     function flush() {
       state.raf = 0;
-      var c = container();
-      if (!c) return;
-      if (state.target < 0) state.target = 0;
-      if (state.target > state.maxTop) {
-        state.maxTop = Math.max(0, c.scrollHeight - c.clientHeight);
-        if (state.target > state.maxTop) state.target = state.maxTop;
-      }
-      c.scrollTop = state.target;
+      if (!state.delta) return;
+      var dy = state.delta;
+      state.delta = 0;
+      applyDelta(dy);
     }
     function schedule() {
       if (!state.raf) state.raf = requestAnimationFrame(flush);
     }
     function stopInertia() {
       if (state.raf) { cancelAnimationFrame(state.raf); state.raf = 0; }
+      state.delta = 0;
     }
     function velocity() {
       var s = state.samples;
       if (s.length < 2) return 0;
-      var last = s[s.length - 1];
-      var first = s[0];
-      for (var i = s.length - 2; i >= 0; i--) {
-        if (last.t - s[i].t >= 90) { first = s[i]; break; }
-        first = s[i];
-      }
-      var dt = last.t - first.t;
-      if (dt < 16) return 0;
-      var dy = first.y - last.y;
-      if (Math.abs(dy) > 160) return 0;
-      var v = dy / dt;
-      if (v > 6) v = 6;
-      if (v < -6) v = -6;
+      var dt = state.samples[s.length - 1].t - state.startT;
+      if (dt < 40) return 0;
+      // Whole-gesture average: synthetic/sparse touch events cannot produce a
+      // huge spike, which used to send the page flying after release.
+      var v = (state.startY - state.lastY) / dt;
+      if (v > 2.5) v = 2.5;
+      if (v < -2.5) v = -2.5;
       return v;
     }
     function fling(v) {
       if (Math.abs(v) < 0.12) return;
       var travelled = 0;
-      var limit = Math.min(3200, Math.abs(state.lastDrag) * 5 + 240);
+      var limit = Math.min(900, state.dragDistance + 120);
+      var friction = tuning().friction || 0.965;
       var last = performance.now();
       function step(now) {
+        state.raf = 0;
         var dt = Math.min(40, Math.max(1, now - last));
         last = now;
-        var stepDist = v * dt;
-        if (travelled + Math.abs(stepDist) > limit) stepDist = 0;
-        travelled += Math.abs(stepDist);
-        state.target += stepDist;
-        if (state.target < 0) { state.target = 0; v = 0; }
-        if (state.target > state.maxTop) { state.target = state.maxTop; v = 0; }
-        var c = container();
-        if (c) c.scrollTop = state.target;
-        // Stronger launch, quicker settle: no long floaty tail.
-        v *= Math.pow(T.friction || 0.965, dt / FRAME);
-        if (Math.abs(v) < 0.09) { state.raf = 0; return; }
+        var dy = v * dt;
+        if (travelled + Math.abs(dy) > limit) dy = 0;
+        var result = applyDelta(dy);
+        travelled += Math.abs(result.applied);
+        if (result.atEdge) return;
+        v *= Math.pow(friction, dt / FRAME);
+        if (Math.abs(v) < 0.12) return;
         state.raf = requestAnimationFrame(step);
       }
       state.raf = requestAnimationFrame(step);
@@ -873,12 +885,13 @@ class _ReaderPageState extends State<ReaderPage> {
     function onStart(e) {
       if (typeof hasActiveSelection === 'function' && hasActiveSelection()) return;
       stopInertia();
-      measure();
       state.active = true;
       state.dead = true;
       state.startY = e.touches[0].clientY;
       state.lastY = state.startY;
       state.lastDrag = 0;
+      state.startT = performance.now();
+      state.dragDistance = 0;
       state.samples = [{ y: state.startY, t: performance.now() }];
     }
     function onMove(e) {
@@ -889,27 +902,32 @@ class _ReaderPageState extends State<ReaderPage> {
         if (Math.abs(y - state.startY) < SLOP) return;
         state.dead = false;
       }
-      var dy = (state.lastY - y) * (T.sensitivity || 1);
+      var sensitivity = tuning().sensitivity || 1;
+      var dy = (state.lastY - y) * sensitivity;
       state.lastY = y;
-      var c = container();
-      if (c) {
-        // epub.js may adjust the scroll position while views load; resync so
-        // our next write does not snap back (visible as jitter).
-        var real = c.scrollTop;
-        if (Math.abs(real - state.target) > 40) state.target = real;
-      }
-      state.target += dy;
       state.lastDrag = dy;
+      state.dragDistance += Math.abs(dy);
       state.samples.push({ y: y, t: performance.now() });
       if (state.samples.length > 12) state.samples.shift();
+      state.delta += dy;
       schedule();
       if (e.cancelable) e.preventDefault();
     }
     function onEnd() {
       if (!state.active) return;
       state.active = false;
-      var v = velocity() * SENSITIVITY;
+      if (state.dead) {
+        state.samples = [];
+        state.delta = 0;
+        return;
+      }
+      var v = velocity();
       state.samples = [];
+      if (state.delta) {
+        var dy = state.delta;
+        state.delta = 0;
+        applyDelta(dy);
+      }
       fling(v);
     }
     function attach(contents) {
@@ -923,18 +941,19 @@ class _ReaderPageState extends State<ReaderPage> {
     }
     window.__arScrollBridge = {
       refresh: function() {
-        measure();
         try { rendition.getContents().forEach(attach); } catch (e) {}
       }
     };
     window.__arScrollBridge.refresh();
+    [200, 600, 1200].forEach(function(ms){
+      setTimeout(function(){
+        if (window.__arScrollBridge) window.__arScrollBridge.refresh();
+      }, ms);
+    });
     try {
       rendition.on('relocated', function(){
         setTimeout(function(){
-          if (window.__arScrollBridge) {
-            measure();
-            window.__arScrollBridge.refresh();
-          }
+          if (window.__arScrollBridge) window.__arScrollBridge.refresh();
         }, 80);
       });
     } catch (e) {}
@@ -950,9 +969,6 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  /// Scrolls the stage container so the block containing [cfi] sits at the
-  /// top. Uses scrollIntoView so Chromium walks the real scrollable ancestor
-  /// chain instead of us re-deriving offsets from iframe rectangles.
   Future<bool> _scrollToCfi(String cfi) async {
     final script =
         '''
