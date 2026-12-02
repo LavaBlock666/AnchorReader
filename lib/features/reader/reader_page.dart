@@ -52,8 +52,6 @@ class _ReaderPageState extends State<ReaderPage> {
   DateTime? _flowSwitchStartedAt;
   int _restoreToken = 0;
   double? _pendingScrollFraction;
-  double _scrollSensitivity = 1.0;
-  double _scrollInertia = 0.5;
   bool _diagnosticsBusy = false;
   final ValueNotifier<String?> _batchStatus = ValueNotifier<String?>(null);
   bool _batchCancel = false;
@@ -73,7 +71,6 @@ class _ReaderPageState extends State<ReaderPage> {
     _progressNotifier.value = widget.book.progress;
     _title = widget.book.title;
     _author = widget.book.author;
-    _loadScrollTuning();
     _fontSize = widget.initialFontSize.clamp(
       BookRepository.minFontSize,
       BookRepository.maxFontSize,
@@ -172,102 +169,6 @@ class _ReaderPageState extends State<ReaderPage> {
         _controller.display(cfi: anchorCfi);
       }
     }
-  }
-
-  Future<void> _loadScrollTuning() async {
-    try {
-      final tuning = await widget.repository.getScrollTuning();
-      if (!mounted) return;
-      _scrollSensitivity = tuning.sensitivity;
-      _scrollInertia = tuning.inertia;
-      await _pushScrollTuning();
-    } catch (_) {}
-  }
-
-  double get _friction => 0.95 + _scrollInertia.clamp(0, 1) * 0.03;
-
-  Future<void> _pushScrollTuning() async {
-    final script =
-        '(function(){window.__arScrollTuning = {sensitivity: '
-        '${_scrollSensitivity.toStringAsFixed(2)}, friction: '
-        '${_friction.toStringAsFixed(3)}, inertia: '
-        '${_scrollInertia.toStringAsFixed(2)}}; '
-        'try{window.__arApplyScrollConfig && window.__arApplyScrollConfig();}catch(e){} '
-        'return true;})()';
-    try {
-      await _evalJs(script);
-    } catch (_) {}
-  }
-
-  Future<void> _toggleScrollEngine() async {
-    try {
-      final mode = await _evalJs(
-        "(function(){window.__arScrollMode = window.__arScrollMode === 'native' "
-        "? 'manual' : 'native'; "
-        "try{if(window.__arScrollBridge) window.__arScrollBridge.applyMode();}catch(e){}"
-        "return window.__arScrollMode;})()",
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('滚动引擎：$mode')),
-      );
-    } catch (_) {}
-  }
-
-  Future<void> _showScrollTuningDialog() async {
-    var sensitivity = _scrollSensitivity;
-    var inertia = _scrollInertia;
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('滚动手感'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('灵敏度 ${sensitivity.toStringAsFixed(2)}'),
-              Slider(
-                value: sensitivity,
-                min: 0.5,
-                max: 1.2,
-                divisions: 14,
-                onChanged: (value) =>
-                    setDialogState(() => sensitivity = value),
-              ),
-              const SizedBox(height: 8),
-              Text('惯性 ${(inertia * 100).round()}%'),
-              Slider(
-                value: inertia,
-                min: 0,
-                max: 1,
-                divisions: 10,
-                onChanged: (value) => setDialogState(() => inertia = value),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('保存'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (saved != true) return;
-    setState(() {
-      _scrollSensitivity = sensitivity;
-      _scrollInertia = inertia;
-    });
-    await widget.repository.setScrollTuning(
-      sensitivity: sensitivity,
-      inertia: inertia,
-    );
-    await _pushScrollTuning();
   }
 
   void _turnPage(bool forward) {
@@ -851,108 +752,81 @@ class _ReaderPageState extends State<ReaderPage> {
 (function(){
   try {
     if (window.__arScrollBridge) { window.__arScrollBridge.refresh(); return true; }
-    window.__arScrollMode = window.__arScrollMode || 'manual';
-    var SLOP = 4;
-    var FRAME = 16.7;
-    var state = {
-      active: false, dead: true, startY: 0, lastY: 0,
-      delta: 0, raf: 0, samples: [], lastDrag: 0, c: null,
-      startT: 0, dragDistance: 0, baseTop: 0, dragTotal: 0
-    };
-    function tuning() {
-      return window.__arScrollTuning || { sensitivity: 1.0, friction: 0.965 };
-    }
+    var SLOP = 3;
+    var state = { active: false, dead: true, startY: 0, lastY: 0, baseTop: 0,
+                  dragTotal: 0, samples: [], raf: 0, c: null };
     function container() {
       if (state.c && state.c.isConnected) return state.c;
       var m = rendition && rendition.manager;
       state.c = m && m.container ? m.container : null;
       return state.c;
     }
-    function applyDelta(dy) {
-      var c = container();
-      if (!c || !dy) return { applied: 0, atEdge: false };
-      var max = Math.max(0, c.scrollHeight - c.clientHeight);
-      var real = c.scrollTop;
-      var next = real + dy;
-      if (next < 0) next = 0;
-      if (next > max) next = max;
-      var applied = next - real;
-      if (applied) c.scrollTop = next;
-      var atEdge = (next <= 0 && dy < 0) || (next >= max && dy > 0);
-      return { applied: applied, atEdge: atEdge };
+    // Block every native pan on both documents: the container must only move
+    // through our writes, otherwise the WebView compositor adds a second drift
+    // (visible as double text).
+    function lockNative(doc) {
+      try {
+        var de = doc.documentElement, b = doc.body;
+        if (de) { de.style.touchAction = 'none'; }
+        if (b) { b.style.touchAction = 'none'; }
+        var frame = doc.defaultView && doc.defaultView.frameElement;
+        if (frame && frame.style) frame.style.touchAction = 'none';
+      } catch (e) {}
     }
-    function flush() {
-      state.raf = 0;
-      if (!state.delta) return;
-      var dy = state.delta;
-      state.delta = 0;
-      applyDelta(dy);
+    function lockTopDocument() {
+      try {
+        document.documentElement.style.overflow = 'hidden';
+        document.body.style.overflow = 'hidden';
+        document.documentElement.style.touchAction = 'none';
+        document.body.style.touchAction = 'none';
+      } catch (e) {}
     }
-    function schedule() {
-      if (!state.raf) state.raf = requestAnimationFrame(flush);
-    }
-    function stopInertia() {
-      if (state.raf) { cancelAnimationFrame(state.raf); state.raf = 0; }
-      state.delta = 0;
-    }
+    lockTopDocument();
+    function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+    function maxTop(c) { return Math.max(0, c.scrollHeight - c.clientHeight); }
     function velocity() {
       var s = state.samples;
       if (s.length < 2) return 0;
-      var dt = state.samples[s.length - 1].t - state.startT;
-      if (dt < 40) return 0;
-      // Whole-gesture average: synthetic/sparse touch events cannot produce a
-      // huge spike, which used to send the page flying after release.
+      var dt = s[s.length - 1].t - state.samples[0].t;
+      if (dt < 30) return 0;
+      // Whole-gesture average; clamp so synthetic/edge samples cannot fling.
       var v = (state.startY - state.lastY) / dt;
-      var cap = 2.0 + (tuning().inertia || 0.5) * 2.0;
-      if (v > cap) v = cap;
-      if (v < -cap) v = -cap;
-      return v;
+      return clamp(v, -3.5, 3.5);
     }
     function fling(v) {
-      if (Math.abs(v) < 0.12) return;
-      var travelled = 0;
-      var inertia = tuning().inertia;
-      if (typeof inertia !== 'number') inertia = 0.5;
-      var limit = Math.min(2600, state.dragDistance * (1.2 + inertia * 3.0) + 120);
-      var friction = tuning().friction || 0.965;
+      if (Math.abs(v) < 0.08) return;
       var last = performance.now();
+      var decel = 0.0024; // px/ms^2, mainstream e-reader feel
       function step(now) {
         state.raf = 0;
         var dt = Math.min(40, Math.max(1, now - last));
         last = now;
-        var dy = v * dt;
-        if (travelled + Math.abs(dy) > limit) dy = 0;
-        var result = applyDelta(dy);
-        travelled += Math.abs(result.applied);
-        if (result.atEdge) return;
-        v *= Math.pow(friction, dt / FRAME);
-        if (Math.abs(v) < 0.12) return;
+        var c = container();
+        if (!c) return;
+        var real = c.scrollTop;
+        var next = clamp(real + v * dt, 0, maxTop(c));
+        c.scrollTop = next;
+        v -= (v > 0 ? 1 : -1) * decel * dt;
+        if (Math.abs(v) < 0.06) return;
+        if (next <= 0 || next >= maxTop(c)) return;
         state.raf = requestAnimationFrame(step);
       }
       state.raf = requestAnimationFrame(step);
     }
     function onStart(e) {
-      if (window.__arScrollMode === 'native') return;
       if (typeof hasActiveSelection === 'function' && hasActiveSelection()) return;
-      stopInertia();
+      if (state.raf) { cancelAnimationFrame(state.raf); state.raf = 0; }
+      var c = container();
       state.active = true;
       state.dead = true;
       state.startY = e.touches[0].clientY;
       state.lastY = state.startY;
-      state.lastDrag = 0;
-      state.startT = performance.now();
-      state.dragDistance = 0;
       state.dragTotal = 0;
-      var c = container();
       state.baseTop = c ? c.scrollTop : 0;
-      if (c) {
-        c.style.transition = 'none';
-        c.style.willChange = 'transform';
-      }
       state.samples = [{ y: state.startY, t: performance.now() }];
+      if (c) { c.style.transition = 'none'; c.style.willChange = 'transform'; }
     }
     function onMove(e) {
-      if (window.__arScrollMode === 'native') return;
       if (!state.active) return;
       if (typeof hasActiveSelection === 'function' && hasActiveSelection()) return;
       var y = e.touches[0].clientY;
@@ -960,66 +834,37 @@ class _ReaderPageState extends State<ReaderPage> {
         if (Math.abs(y - state.startY) < SLOP) return;
         state.dead = false;
       }
-      var sensitivity = tuning().sensitivity || 1;
-      var dy = (state.lastY - y) * sensitivity;
+      var dy = state.lastY - y; // 1:1 with the finger
       state.lastY = y;
-      state.lastDrag = dy;
-      state.dragDistance += Math.abs(dy);
       state.samples.push({ y: y, t: performance.now() });
-      if (state.samples.length > 12) state.samples.shift();
+      if (state.samples.length > 10) state.samples.shift();
       var c = container();
       if (c) {
-        var max = Math.max(0, c.scrollHeight - c.clientHeight);
-        var next = state.baseTop + state.dragTotal + dy;
-        if (next < 0) next = 0;
-        if (next > max) next = max;
+        var next = clamp(state.baseTop + state.dragTotal + dy, 0, maxTop(c));
         state.dragTotal = next - state.baseTop;
-        // Move a compositor layer during the drag: no scrollTop writes, so the
-        // native compositor and our JS cannot fight over the same offset.
         c.style.transform = 'translateY(' + (-state.dragTotal) + 'px)';
       }
       if (e.cancelable) e.preventDefault();
     }
     function onEnd() {
-      if (window.__arScrollMode === 'native') return;
       if (!state.active) return;
       state.active = false;
       var c = container();
+      var v = state.dead ? 0 : velocity();
       if (c) {
         if (!state.dead) {
-          var max = Math.max(0, c.scrollHeight - c.clientHeight);
-          var target = state.baseTop + state.dragTotal;
-          if (target < 0) target = 0;
-          if (target > max) target = max;
-          c.scrollTop = target;
+          c.scrollTop = clamp(state.baseTop + state.dragTotal, 0, maxTop(c));
         }
         c.style.transform = '';
         c.style.willChange = '';
       }
-      if (state.dead) {
-        state.samples = [];
-        state.delta = 0;
-        return;
-      }
-      var v = velocity();
       state.samples = [];
-      state.delta = 0;
       fling(v);
-    }
-    function applyMode(doc) {
-      if (!doc) return;
-      var manual = window.__arScrollMode !== 'native';
-      try {
-        doc.documentElement.style.touchAction = manual ? 'none' : '';
-        if (doc.body) doc.body.style.touchAction = manual ? 'none' : '';
-        var frame = doc.defaultView && doc.defaultView.frameElement;
-        if (frame && frame.style) frame.style.touchAction = manual ? 'none' : '';
-      } catch (e) {}
     }
     function attach(contents) {
       var doc = contents && contents.document;
       if (!doc) return;
-      applyMode(doc);
+      lockNative(doc);
       if (doc.__arScrollBound) return;
       doc.__arScrollBound = true;
       doc.addEventListener('touchstart', onStart, { passive: true });
@@ -1029,10 +874,8 @@ class _ReaderPageState extends State<ReaderPage> {
     }
     window.__arScrollBridge = {
       refresh: function() {
+        lockTopDocument();
         try { rendition.getContents().forEach(attach); } catch (e) {}
-      },
-      applyMode: function() {
-        try { rendition.getContents().forEach(function(c){ applyMode(c.document); }); } catch (e) {}
       }
     };
     window.__arScrollBridge.refresh();
@@ -1290,10 +1133,6 @@ class _ReaderPageState extends State<ReaderPage> {
                 _showFontDialog();
               } else if (value == 'cfi') {
                 _showCfiDialog();
-              } else if (value == 'engine') {
-                unawaited(_toggleScrollEngine());
-              } else if (value == 'tuning') {
-                unawaited(_showScrollTuningDialog());
               } else if (value == 'diagnostics') {
                 unawaited(_showScrollDiagnostics());
               }
@@ -1311,8 +1150,6 @@ class _ReaderPageState extends State<ReaderPage> {
               ),
               const PopupMenuItem(value: 'batch', child: Text('连续翻译 5 页')),
               const PopupMenuItem(value: 'font', child: Text('字号')),
-              const PopupMenuItem(value: 'tuning', child: Text('滚动手感')),
-              const PopupMenuItem(value: 'engine', child: Text('滚动引擎')),
               const PopupMenuItem(value: 'diagnostics', child: Text('滚动诊断')),
               const PopupMenuItem(value: 'cfi', child: Text('CFI 调试信息')),
             ],
