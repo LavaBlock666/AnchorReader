@@ -52,7 +52,7 @@ class _ReaderPageState extends State<ReaderPage> {
   DateTime? _flowSwitchStartedAt;
   int _restoreToken = 0;
   double? _pendingScrollFraction;
-  double _scrollSensitivity = 0.85;
+  double _scrollSensitivity = 1.0;
   double _scrollInertia = 0.5;
   bool _diagnosticsBusy = false;
   final ValueNotifier<String?> _batchStatus = ValueNotifier<String?>(null);
@@ -190,7 +190,8 @@ class _ReaderPageState extends State<ReaderPage> {
     final script =
         '(function(){window.__arScrollTuning = {sensitivity: '
         '${_scrollSensitivity.toStringAsFixed(2)}, friction: '
-        '${_friction.toStringAsFixed(3)}}; '
+        '${_friction.toStringAsFixed(3)}, inertia: '
+        '${_scrollInertia.toStringAsFixed(2)}}; '
         'try{window.__arApplyScrollConfig && window.__arApplyScrollConfig();}catch(e){} '
         'return true;})()';
     try {
@@ -228,8 +229,8 @@ class _ReaderPageState extends State<ReaderPage> {
               Slider(
                 value: sensitivity,
                 min: 0.5,
-                max: 1.0,
-                divisions: 10,
+                max: 1.2,
+                divisions: 14,
                 onChanged: (value) =>
                     setDialogState(() => sensitivity = value),
               ),
@@ -851,12 +852,12 @@ class _ReaderPageState extends State<ReaderPage> {
   try {
     if (window.__arScrollBridge) { window.__arScrollBridge.refresh(); return true; }
     window.__arScrollMode = window.__arScrollMode || 'manual';
-    var SLOP = 6;
+    var SLOP = 4;
     var FRAME = 16.7;
     var state = {
       active: false, dead: true, startY: 0, lastY: 0,
       delta: 0, raf: 0, samples: [], lastDrag: 0, c: null,
-      startT: 0, dragDistance: 0
+      startT: 0, dragDistance: 0, baseTop: 0, dragTotal: 0
     };
     function tuning() {
       return window.__arScrollTuning || { sensitivity: 1.0, friction: 0.965 };
@@ -902,14 +903,17 @@ class _ReaderPageState extends State<ReaderPage> {
       // Whole-gesture average: synthetic/sparse touch events cannot produce a
       // huge spike, which used to send the page flying after release.
       var v = (state.startY - state.lastY) / dt;
-      if (v > 2.5) v = 2.5;
-      if (v < -2.5) v = -2.5;
+      var cap = 2.0 + (tuning().inertia || 0.5) * 2.0;
+      if (v > cap) v = cap;
+      if (v < -cap) v = -cap;
       return v;
     }
     function fling(v) {
       if (Math.abs(v) < 0.12) return;
       var travelled = 0;
-      var limit = Math.min(900, state.dragDistance + 120);
+      var inertia = tuning().inertia;
+      if (typeof inertia !== 'number') inertia = 0.5;
+      var limit = Math.min(2600, state.dragDistance * (1.2 + inertia * 3.0) + 120);
       var friction = tuning().friction || 0.965;
       var last = performance.now();
       function step(now) {
@@ -938,6 +942,13 @@ class _ReaderPageState extends State<ReaderPage> {
       state.lastDrag = 0;
       state.startT = performance.now();
       state.dragDistance = 0;
+      state.dragTotal = 0;
+      var c = container();
+      state.baseTop = c ? c.scrollTop : 0;
+      if (c) {
+        c.style.transition = 'none';
+        c.style.willChange = 'transform';
+      }
       state.samples = [{ y: state.startY, t: performance.now() }];
     }
     function onMove(e) {
@@ -956,14 +967,35 @@ class _ReaderPageState extends State<ReaderPage> {
       state.dragDistance += Math.abs(dy);
       state.samples.push({ y: y, t: performance.now() });
       if (state.samples.length > 12) state.samples.shift();
-      state.delta += dy;
-      schedule();
+      var c = container();
+      if (c) {
+        var max = Math.max(0, c.scrollHeight - c.clientHeight);
+        var next = state.baseTop + state.dragTotal + dy;
+        if (next < 0) next = 0;
+        if (next > max) next = max;
+        state.dragTotal = next - state.baseTop;
+        // Move a compositor layer during the drag: no scrollTop writes, so the
+        // native compositor and our JS cannot fight over the same offset.
+        c.style.transform = 'translateY(' + (-state.dragTotal) + 'px)';
+      }
       if (e.cancelable) e.preventDefault();
     }
     function onEnd() {
       if (window.__arScrollMode === 'native') return;
       if (!state.active) return;
       state.active = false;
+      var c = container();
+      if (c) {
+        if (!state.dead) {
+          var max = Math.max(0, c.scrollHeight - c.clientHeight);
+          var target = state.baseTop + state.dragTotal;
+          if (target < 0) target = 0;
+          if (target > max) target = max;
+          c.scrollTop = target;
+        }
+        c.style.transform = '';
+        c.style.willChange = '';
+      }
       if (state.dead) {
         state.samples = [];
         state.delta = 0;
@@ -971,11 +1003,7 @@ class _ReaderPageState extends State<ReaderPage> {
       }
       var v = velocity();
       state.samples = [];
-      if (state.delta) {
-        var dy = state.delta;
-        state.delta = 0;
-        applyDelta(dy);
-      }
+      state.delta = 0;
       fling(v);
     }
     function applyMode(doc) {
