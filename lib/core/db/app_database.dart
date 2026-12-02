@@ -16,6 +16,7 @@ part 'app_database.g.dart';
     Translations,
     CustomTermTypes,
     TermAttributeDefs,
+    TermOptionValues,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -24,7 +25,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -44,6 +45,9 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(glossaryTerms, glossaryTerms.attributes);
         await m.createTable(customTermTypes);
         await m.createTable(termAttributeDefs);
+      }
+      if (from < 4) {
+        await m.createTable(termOptionValues);
       }
     },
     beforeOpen: (details) async {

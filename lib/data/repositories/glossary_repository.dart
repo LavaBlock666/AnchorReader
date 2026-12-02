@@ -84,6 +84,13 @@ class GlossaryRepository {
       ),
     );
 
+    await _recordOptionValues(
+      bookId: effectiveBookId,
+      collectionId: effectiveCollectionId,
+      typeKey: draft.typeKey,
+      attributes: attributes,
+    );
+
     await (_db.delete(_db.termVariants)
           ..where((variant) => variant.termId.equals(termId)))
         .go();
@@ -226,6 +233,92 @@ class GlossaryRepository {
         .go();
   }
 
+
+  /// Previously entered values for one option, most-used first. Values saved on
+  /// a book term and on the book's collection both feed the suggestions.
+  Future<List<String>> optionValues({
+    required String? bookId,
+    required String? collectionId,
+    required String typeKey,
+    required String optionKey,
+  }) async {
+    final rows = await (_db.select(_db.termOptionValues)..where(
+          (row) =>
+              row.typeKey.equals(typeKey) & row.optionKey.equals(optionKey),
+        ))
+        .get();
+    final merged = <String, ({int count, DateTime last})>{};
+    for (final row in rows) {
+      final inBook = bookId != null && row.bookId == bookId;
+      final inCollection =
+          collectionId != null && row.collectionId == collectionId;
+      if (!inBook && !inCollection) continue;
+      final current = merged[row.value];
+      merged[row.value] = (
+        count: (current?.count ?? 0) + row.useCount,
+        last: current == null || row.lastUsedAt.isAfter(current.last)
+            ? row.lastUsedAt
+            : current.last,
+      );
+    }
+    final values = merged.entries.toList()
+      ..sort((a, b) {
+        final byCount = b.value.count.compareTo(a.value.count);
+        if (byCount != 0) return byCount;
+        return b.value.last.compareTo(a.value.last);
+      });
+    return values.map((entry) => entry.key).toList(growable: false);
+  }
+
+  Future<void> _recordOptionValues({
+    required String? bookId,
+    required String? collectionId,
+    required String typeKey,
+    required Map<String, String> attributes,
+  }) async {
+    if (attributes.isEmpty) return;
+    final now = DateTime.now();
+    for (final entry in attributes.entries) {
+      final existing = await (_db.select(_db.termOptionValues)..where(
+            (row) =>
+                (bookId == null
+                    ? row.bookId.isNull()
+                    : row.bookId.equals(bookId)) &
+                (collectionId == null
+                    ? row.collectionId.isNull()
+                    : row.collectionId.equals(collectionId)) &
+                row.typeKey.equals(typeKey) &
+                row.optionKey.equals(entry.key) &
+                row.value.equals(entry.value),
+          ))
+          .getSingleOrNull();
+      if (existing == null) {
+        await _db.into(_db.termOptionValues).insert(
+          TermOptionValuesCompanion.insert(
+            id: _uuid.v4(),
+            bookId: Value(bookId),
+            collectionId: Value(collectionId),
+            typeKey: typeKey,
+            optionKey: entry.key,
+            value: entry.value,
+            useCount: const Value(1),
+            lastUsedAt: now,
+          ),
+        );
+      } else {
+        await (_db.update(_db.termOptionValues)
+              ..where((row) => row.id.equals(existing.id)))
+            .write(
+              TermOptionValuesCompanion(
+                useCount: Value(existing.useCount + 1),
+                lastUsedAt: Value(now),
+              ),
+            );
+      }
+    }
+  }
+
+
   Future<void> ensureSampleTerms(String bookId) async {
     final existing = await termsForBook(bookId);
     final hasBookTerms = existing.any((term) => term.bookId == bookId);
@@ -239,7 +332,6 @@ class GlossaryRepository {
         typeLabel: '角色名',
         scope: GlossaryScope.book,
         note: '史塔克家族',
-        attributes: <String, String>{'gender': 'female', 'species': 'human'},
         variants: <String>['艾莉娅·史塔克', '阿莉亚·史塔克'],
       ),
       const GlossaryTermDraft(
@@ -248,7 +340,6 @@ class GlossaryRepository {
         typeKey: 'character',
         typeLabel: '角色名',
         scope: GlossaryScope.book,
-        attributes: <String, String>{'gender': 'female', 'species': 'human'},
       ),
       const GlossaryTermDraft(
         source: 'Winterfell',
@@ -256,7 +347,6 @@ class GlossaryRepository {
         typeKey: 'location',
         typeLabel: '地名',
         scope: GlossaryScope.book,
-        attributes: <String, String>{'region': '北境'},
       ),
       const GlossaryTermDraft(
         source: "Night's Watch",
@@ -264,7 +354,6 @@ class GlossaryRepository {
         typeKey: 'organization',
         typeLabel: '组织',
         scope: GlossaryScope.book,
-        attributes: <String, String>{'org_kind': '军事修会'},
       ),
       const GlossaryTermDraft(
         source: 'direwolf',

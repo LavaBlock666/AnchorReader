@@ -151,3 +151,21 @@ class TermAttributeDefs extends Table {
   @override
   Set<Column> get primaryKey => {id};
 }
+
+@DataClassName('TermOptionValueRow')
+class TermOptionValues extends Table {
+  TextColumn get id => text()();
+  TextColumn get bookId =>
+      text().nullable().references(Books, #id, onDelete: KeyAction.cascade)();
+  TextColumn get collectionId => text()
+      .nullable()
+      .references(Collections, #id, onDelete: KeyAction.cascade)();
+  TextColumn get typeKey => text()();
+  TextColumn get optionKey => text()();
+  TextColumn get value => text()();
+  IntColumn get useCount => integer().withDefault(const Constant(1))();
+  DateTimeColumn get lastUsedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}

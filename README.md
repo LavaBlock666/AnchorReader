@@ -9,7 +9,7 @@
 - Flutter 3.50.1 / Dart 3.14.0
 - 阅读器：`flutter_epub_viewer` 2.2.1（epub.js + WebView，原生 CFI）
 - 本地推理：`llamadart` 0.23.1（llama.cpp CPU）
-- 数据库：Drift + SQLite，schemaVersion = 3
+- 数据库：Drift + SQLite，schemaVersion = 4
 - 状态：Riverpod
 - 本地模型：`models/Hy-MT3-1.8B-Q8_0.gguf`
   - SHA-256：`03E246991A57D31FE01AC203331E032EABD327FFD0098E570411B811F6119AF8`
@@ -60,13 +60,13 @@ adb push models\Hy-MT3-1.8B-Q8_0.gguf /data/local/tmp/
 
 | 产物 | 大小 | 用途 |
 |---|---:|---|
-| `build/app/outputs/flutter-apk/app-release.apk` | 73.0 MiB (76,454,047 B) | Redmi K70 / arm64 真机 |
+| `build/app/outputs/flutter-apk/app-release.apk` | 73.0 MiB (76,519,631 B) | Redmi K70 / arm64 真机 |
 | `build/app/outputs/flutter-apk/app-debug.apk` | 约 261 MiB | 调试 |
 
 当前 release SHA-256：
 
 ```text
-3542B05D3368A820E9A3E539435E32C129A2F44A772CC1CDEE630CCAEA865C64
+0D00F60461E1CB24C601E7B954503D12354226E4863D09022C8DE3E338D3909C
 ```
 
 Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；应用代码不发起外部网络请求。
@@ -87,8 +87,10 @@ Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；
 - 翻译风格接口：`TranslationStyle` 已接入 Prompt 与缓存键，当前默认文学风格，后续可加风格选择。
 - 书架合集：新建/重命名/删除合集，书籍移动，合集内书籍分组；删除书籍只删应用内副本、进度和术语。
 - 术语作用域：本书 / 本合集；合集术语对该合集内所有书生效，本书术语优先。
-- 术语选项：角色名默认只显示“性别”；种族、阵营等通过“附加选项”添加，并按本书/本合集 + 类型记忆；支持自定义新类型。
-- 测试：28 个单元/数据库/Widget 测试通过，`flutter analyze` 无问题。
+- 术语选项：默认无附加选项（角色名也不再默认“性别”）；种族、阵营等通过“附加选项”添加，并按本书/本合集 + 类型记忆。
+- 选项值复用：填过的值（如 male / female）会记住，下次同类型术语可直接下拉选择，也可输入新值。
+- 支持自定义新类型。
+- 测试：29 个单元/数据库/Widget 测试通过，`flutter analyze` 无问题。
 
 ### 截图
 
@@ -125,6 +127,7 @@ Release 保留 `INTERNET` 权限：这是 WebView 初始化的运行时要求；
 - [P0.2 本地翻译报告](docs/p0.2-report.md)
 - [P0.2.1 合集与术语变更](docs/p0.2.1-report.md)
 - [P0.2.2 阅读与内嵌翻译](docs/p0.2.2-report.md)
+- [P0.2.3 术语选项与已填值复用](docs/p0.2.3-report.md)
 - [阅读器选型 ADR](docs/0001-reader-engine.md)
 
 ## 下一步（P0.3）

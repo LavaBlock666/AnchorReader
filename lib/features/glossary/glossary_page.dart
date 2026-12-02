@@ -257,6 +257,43 @@ class _TermCard extends StatelessWidget {
   }
 }
 
+
+class _OptionValueField extends StatelessWidget {
+  const _OptionValueField({
+    required this.label,
+    required this.controller,
+    required this.suggestions,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final List<String> suggestions;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: controller,
+      decoration: InputDecoration(
+        labelText: label,
+        helperText: suggestions.isEmpty
+            ? '可直接输入；保存后下次可快速选择'
+            : '可直接输入，或点右侧选择已填过的值',
+        suffixIcon: suggestions.isEmpty
+            ? null
+            : PopupMenuButton<String>(
+                tooltip: '选择已填过的值',
+                icon: const Icon(Icons.arrow_drop_down_rounded),
+                onSelected: (value) => controller.text = value,
+                itemBuilder: (_) => [
+                  for (final value in suggestions)
+                    PopupMenuItem<String>(value: value, child: Text(value)),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
 class _TermEditResult {
   const _TermEditResult({required this.draft});
 
@@ -296,8 +333,8 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
   late final TextEditingController _target;
   late final TextEditingController _note;
   late final TextEditingController _variants;
-  late final TextEditingController _gender;
   final Map<String, TextEditingController> _attributeControllers = {};
+  final Map<String, List<String>> _optionValues = {};
   late List<TermTypeDef> _types;
   late String _typeKey;
   late String _typeLabel;
@@ -313,7 +350,6 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     _target = TextEditingController(text: term?.target ?? '');
     _note = TextEditingController(text: term?.note ?? '');
     _variants = TextEditingController(text: term?.variants.join(', ') ?? '');
-    _gender = TextEditingController(text: term?.attributes['gender'] ?? '');
     _types = List<TermTypeDef>.from(widget.types);
     _typeKey = term?.typeKey ?? 'character';
     _typeLabel = term?.typeLabel ?? termTypeLabelFor(_typeKey);
@@ -330,7 +366,6 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     _target.dispose();
     _note.dispose();
     _variants.dispose();
-    _gender.dispose();
     for (final controller in _attributeControllers.values) {
       controller.dispose();
     }
@@ -347,16 +382,23 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     );
     final options = <_OptionDef>[
       for (final row in rows)
-        if (!(_typeKey == 'character' && row.optionKey == 'gender'))
-          _OptionDef(key: row.optionKey, label: row.label),
+        _OptionDef(key: row.optionKey, label: row.label),
     ];
     final known = options.map((option) => option.key).toSet();
     final attrs = widget.term?.attributes ?? const <String, String>{};
     for (final key in attrs.keys) {
-      if (key == 'gender' && _typeKey == 'character') continue;
       if (known.add(key)) {
         options.add(_OptionDef(key: key, label: attributeLabelFor(key)));
       }
+    }
+    final values = <String, List<String>>{};
+    for (final option in options) {
+      values[option.key] = await widget.repository.optionValues(
+        bookId: widget.bookId,
+        collectionId: widget.collectionId,
+        typeKey: _typeKey,
+        optionKey: option.key,
+      );
     }
     for (final option in options) {
       _attributeControllers.putIfAbsent(
@@ -367,6 +409,9 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     if (!mounted) return;
     setState(() {
       _options = options;
+      _optionValues
+        ..clear()
+        ..addAll(values);
       _loadingOptions = false;
     });
   }
@@ -382,7 +427,6 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     setState(() {
       _typeKey = type.key;
       _typeLabel = type.label;
-      _gender.clear();
     });
     await _loadOptions();
   }
@@ -396,7 +440,6 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
       _types.add(type);
       _typeKey = type.key;
       _typeLabel = type.label;
-      _gender.clear();
     });
     await _loadOptions();
   }
@@ -405,7 +448,6 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     final label = await _askText('添加附加选项', '例如：种族、阵营、年龄');
     if (label == null || label.trim().isEmpty) return;
     final clean = label.trim();
-    if (_typeKey == 'character' && clean == '性别') return;
     await widget.repository.addAttributeDef(
       bookId: widget.bookId,
       collectionId: widget.collectionId,
@@ -455,9 +497,6 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     final target = _target.text.trim();
     if (source.isEmpty || target.isEmpty) return;
     final attributes = <String, String>{};
-    if (_typeKey == 'character' && _gender.text.trim().isNotEmpty) {
-      attributes['gender'] = _gender.text.trim();
-    }
     for (final option in _options) {
       final value = _attributeControllers[option.key]?.text.trim() ?? '';
       if (value.isNotEmpty) attributes[option.key] = value;
@@ -552,11 +591,6 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
                 controller: _target,
                 decoration: const InputDecoration(labelText: '目标译名'),
               ),
-              if (_typeKey == 'character')
-                TextField(
-                  controller: _gender,
-                  decoration: const InputDecoration(labelText: '性别'),
-                ),
               if (_loadingOptions)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
@@ -564,9 +598,11 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
                 )
               else ...[
                 for (final option in _options)
-                  TextField(
-                    controller: _attributeControllers[option.key],
-                    decoration: InputDecoration(labelText: option.label),
+                  _OptionValueField(
+                    label: option.label,
+                    controller: _attributeControllers[option.key]!,
+                    suggestions:
+                        _optionValues[option.key] ?? const <String>[],
                   ),
                 Align(
                   alignment: Alignment.centerLeft,

@@ -147,6 +147,64 @@ void main() {
     expect(terms, hasLength(1));
   });
 
+
+  test('option values are remembered per scope and reusable', () async {
+    await glossary.upsert(
+      bookId: 'book-1',
+      collectionId: collectionId,
+      draft: const GlossaryTermDraft(
+        source: 'Arya Stark',
+        target: '艾莉亚·史塔克',
+        typeKey: 'character',
+        typeLabel: '角色名',
+        scope: GlossaryScope.book,
+        attributes: <String, String>{'性别': 'female'},
+      ),
+    );
+    await glossary.upsert(
+      bookId: 'book-1',
+      collectionId: collectionId,
+      draft: const GlossaryTermDraft(
+        source: 'Jon Snow',
+        target: '琼恩·雪诺',
+        typeKey: 'character',
+        typeLabel: '角色名',
+        scope: GlossaryScope.book,
+        attributes: <String, String>{'性别': 'male'},
+      ),
+    );
+    await glossary.upsert(
+      bookId: 'book-1',
+      collectionId: collectionId,
+      draft: const GlossaryTermDraft(
+        source: 'Sansa Stark',
+        target: '珊莎·史塔克',
+        typeKey: 'character',
+        typeLabel: '角色名',
+        scope: GlossaryScope.collection,
+        attributes: <String, String>{'性别': 'female'},
+      ),
+    );
+
+    final values = await glossary.optionValues(
+      bookId: 'book-1',
+      collectionId: collectionId,
+      typeKey: 'character',
+      optionKey: '性别',
+    );
+    expect(values, containsAll(<String>['female', 'male']));
+    // female was used twice (book + collection), so it ranks first.
+    expect(values.first, 'female');
+
+    final otherBook = await glossary.optionValues(
+      bookId: 'other-book',
+      collectionId: null,
+      typeKey: 'character',
+      optionKey: '性别',
+    );
+    expect(otherBook, isEmpty);
+  });
+
   test('attribute options are scoped and custom types persist', () async {
     final def = await glossary.addAttributeDef(
       bookId: 'book-1',
