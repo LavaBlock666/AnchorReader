@@ -26,6 +26,8 @@ class BookRepository {
   static const _fontSizeKey = 'reader.font_size';
   static const _flowKey = 'reader.flow';
   static const _styleKey = 'translation.style';
+  static const _scrollSensitivityKey = 'reader.scroll_sensitivity';
+  static const _scrollInertiaKey = 'reader.scroll_inertia';
 
   Stream<List<ShelfBook>> watchShelf() {
     final query = _db.select(_db.books).join([
@@ -280,6 +282,33 @@ class BookRepository {
 
   Future<void> setTranslationStyleId(String id) {
     return _db.setSetting(_styleKey, id);
+  }
+
+  Future<({double sensitivity, double inertia})> getScrollTuning() async {
+    final sensitivity = double.tryParse(
+      await _db.setting(_scrollSensitivityKey) ?? '',
+    );
+    final inertia = double.tryParse(
+      await _db.setting(_scrollInertiaKey) ?? '',
+    );
+    return (
+      sensitivity: (sensitivity ?? 1.0).clamp(0.6, 1.5).toDouble(),
+      inertia: (inertia ?? 0.5).clamp(0.0, 1.0).toDouble(),
+    );
+  }
+
+  Future<void> setScrollTuning({
+    required double sensitivity,
+    required double inertia,
+  }) async {
+    await _db.setSetting(
+      _scrollSensitivityKey,
+      sensitivity.clamp(0.6, 1.5).toStringAsFixed(2),
+    );
+    await _db.setSetting(
+      _scrollInertiaKey,
+      inertia.clamp(0.0, 1.0).toStringAsFixed(2),
+    );
   }
 
   Future<Directory> _booksDirectory() async {

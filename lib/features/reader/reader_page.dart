@@ -52,6 +52,8 @@ class _ReaderPageState extends State<ReaderPage> {
   DateTime? _flowSwitchStartedAt;
   int _restoreToken = 0;
   double? _pendingScrollFraction;
+  double _scrollSensitivity = 1.0;
+  double _scrollInertia = 0.5;
   bool _diagnosticsBusy = false;
   final ValueNotifier<String?> _batchStatus = ValueNotifier<String?>(null);
   bool _batchCancel = false;
@@ -71,6 +73,7 @@ class _ReaderPageState extends State<ReaderPage> {
     _progressNotifier.value = widget.book.progress;
     _title = widget.book.title;
     _author = widget.book.author;
+    _loadScrollTuning();
     _fontSize = widget.initialFontSize.clamp(
       BookRepository.minFontSize,
       BookRepository.maxFontSize,
@@ -137,26 +140,118 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Future<void> _applyFlow(bool vertical) async {
     if (vertical == _verticalScroll) return;
-    var anchorCfi = _currentCfi ?? widget.book.cfi;
-    double? fraction;
-    if (_verticalScroll) {
-      final visible = await _topVisibleCfi();
-      if (visible != null) anchorCfi = visible;
-      fraction = await _scrollFraction();
-    } else {
-      fraction = _progress;
-    }
-    _currentCfi = anchorCfi;
+    final anchorCfi = _currentCfi ?? widget.book.cfi;
+    final fraction = _verticalScroll ? await _scrollFraction() : _progress;
+    if (anchorCfi != null) _currentCfi = anchorCfi;
     await _saveProgress();
-    _flowSwitchStartedAt = DateTime.now();
     setState(() {
       _verticalScroll = vertical;
       _inline = null;
-      _loaded = false;
-      _pendingAnchorCfi = anchorCfi;
-      _pendingScrollFraction = fraction;
     });
     await widget.repository.setVerticalScroll(vertical);
+    // Runtime flow switch: epub.js clears and re-displays at the same CFI, so
+    // there is no reload and no book re-parse.
+    await _controller.setFlow(
+      flow: vertical ? EpubFlow.scrolled : EpubFlow.paginated,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    if (!mounted) return;
+    if (vertical) {
+      await _installScrollBridge();
+      await _installTapBridge();
+      if (fraction != null) await _applyScrollFraction(fraction, anchorCfi);
+    } else {
+      if (anchorCfi != null && anchorCfi.isNotEmpty) {
+        _controller.display(cfi: anchorCfi);
+      }
+    }
+  }
+
+  Future<void> _loadScrollTuning() async {
+    try {
+      final tuning = await widget.repository.getScrollTuning();
+      if (!mounted) return;
+      _scrollSensitivity = tuning.sensitivity;
+      _scrollInertia = tuning.inertia;
+      await _pushScrollTuning();
+    } catch (_) {}
+  }
+
+  double get _friction => 0.95 + _scrollInertia.clamp(0, 1) * 0.03;
+
+  Future<void> _pushScrollTuning() async {
+    final script =
+        '(function(){window.__arScrollTuning = {sensitivity: '
+        '${_scrollSensitivity.toStringAsFixed(2)}, friction: '
+        '${_friction.toStringAsFixed(3)}}; return true;})()';
+    try {
+      await _evalJs(script);
+    } catch (_) {}
+  }
+
+  Future<void> _showScrollTuningDialog() async {
+    var sensitivity = _scrollSensitivity;
+    var inertia = _scrollInertia;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('滚动手感'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('灵敏度 ${sensitivity.toStringAsFixed(2)}'),
+              Slider(
+                value: sensitivity,
+                min: 0.6,
+                max: 1.5,
+                divisions: 18,
+                onChanged: (value) =>
+                    setDialogState(() => sensitivity = value),
+              ),
+              const SizedBox(height: 8),
+              Text('惯性 ${(inertia * 100).round()}%'),
+              Slider(
+                value: inertia,
+                min: 0,
+                max: 1,
+                divisions: 10,
+                onChanged: (value) => setDialogState(() => inertia = value),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) return;
+    setState(() {
+      _scrollSensitivity = sensitivity;
+      _scrollInertia = inertia;
+    });
+    await widget.repository.setScrollTuning(
+      sensitivity: sensitivity,
+      inertia: inertia,
+    );
+    await _pushScrollTuning();
+  }
+
+  void _turnPage(bool forward) {
+    if (_verticalScroll) return;
+    if (forward) {
+      _controller.next();
+    } else {
+      _controller.prev();
+    }
   }
 
   void _showFontDialog() {
@@ -538,7 +633,9 @@ class _ReaderPageState extends State<ReaderPage> {
   /// Restores the viewport once after a flow switch. A single pass keeps the
   /// switch fast; repeated correction loops made the page visibly jump.
   Future<void> _applyScrollFraction(double fraction, String? cfi) async {
+    final token = ++_restoreToken;
     await Future<void>.delayed(const Duration(milliseconds: 220));
+    if (!mounted || !_verticalScroll || token != _restoreToken) return;
     if (!mounted || !_verticalScroll) return;
     final value = fraction.clamp(0, 1).toDouble();
     final script =
@@ -697,7 +794,7 @@ class _ReaderPageState extends State<ReaderPage> {
 (function(){
   try {
     if (window.__arScrollBridge) { window.__arScrollBridge.refresh(); return true; }
-    var SENSITIVITY = 1.0; // content follows the finger
+    var T = window.__arScrollTuning || { sensitivity: 1.0, friction: 0.965 };
     var SLOP = 6;           // px before a drag starts scrolling
     var FRAME = 16.7;
     var state = {
@@ -720,7 +817,10 @@ class _ReaderPageState extends State<ReaderPage> {
       var c = container();
       if (!c) return;
       if (state.target < 0) state.target = 0;
-      if (state.target > state.maxTop) state.target = state.maxTop;
+      if (state.target > state.maxTop) {
+        state.maxTop = Math.max(0, c.scrollHeight - c.clientHeight);
+        if (state.target > state.maxTop) state.target = state.maxTop;
+      }
       c.scrollTop = state.target;
     }
     function schedule() {
@@ -764,7 +864,7 @@ class _ReaderPageState extends State<ReaderPage> {
         var c = container();
         if (c) c.scrollTop = state.target;
         // Stronger launch, quicker settle: no long floaty tail.
-        v *= Math.pow(0.965, dt / FRAME);
+        v *= Math.pow(T.friction || 0.965, dt / FRAME);
         if (Math.abs(v) < 0.09) { state.raf = 0; return; }
         state.raf = requestAnimationFrame(step);
       }
@@ -789,8 +889,15 @@ class _ReaderPageState extends State<ReaderPage> {
         if (Math.abs(y - state.startY) < SLOP) return;
         state.dead = false;
       }
-      var dy = (state.lastY - y) * SENSITIVITY;
+      var dy = (state.lastY - y) * (T.sensitivity || 1);
       state.lastY = y;
+      var c = container();
+      if (c) {
+        // epub.js may adjust the scroll position while views load; resync so
+        // our next write does not snap back (visible as jitter).
+        var real = c.scrollTop;
+        if (Math.abs(real - state.target) > 40) state.target = real;
+      }
       state.target += dy;
       state.lastDrag = dy;
       state.samples.push({ y: y, t: performance.now() });
@@ -1076,6 +1183,8 @@ class _ReaderPageState extends State<ReaderPage> {
                 _showFontDialog();
               } else if (value == 'cfi') {
                 _showCfiDialog();
+              } else if (value == 'tuning') {
+                unawaited(_showScrollTuningDialog());
               } else if (value == 'diagnostics') {
                 unawaited(_showScrollDiagnostics());
               }
@@ -1093,6 +1202,7 @@ class _ReaderPageState extends State<ReaderPage> {
               ),
               const PopupMenuItem(value: 'batch', child: Text('连续翻译 5 页')),
               const PopupMenuItem(value: 'font', child: Text('字号')),
+              const PopupMenuItem(value: 'tuning', child: Text('滚动手感')),
               const PopupMenuItem(value: 'diagnostics', child: Text('滚动诊断')),
               const PopupMenuItem(value: 'cfi', child: Text('CFI 调试信息')),
             ],
@@ -1110,12 +1220,10 @@ class _ReaderPageState extends State<ReaderPage> {
             children: [
               Positioned.fill(
                 child: EpubViewer(
-                  // Flow and snap are read only when the book is loaded, so a
-                  // flow change gets a fresh platform view instead of a runtime
-                  // rendition.flow() call (which does not reliably re-layout).
-                  key: ValueKey(
-                    'epub-${_verticalScroll ? 'scrolled' : 'paginated'}',
-                  ),
+                  // Keep the same platform view: epub.js can switch flow at
+                  // runtime, which is instant and keeps the current location.
+                  // (A keyed rebuild reloads and re-parses the whole book.)
+
                   epubController: _controller,
                   epubSource: widget.book.source,
                   initialCfi: _pendingAnchorCfi ?? widget.book.cfi,
@@ -1256,8 +1364,8 @@ class _ReaderPageState extends State<ReaderPage> {
                         builder: (context, progress, _) => _ReaderControls(
                           progress: progress,
                           isScrolled: _verticalScroll,
-                          onPrev: _verticalScroll ? () {} : _controller.prev,
-                          onNext: _verticalScroll ? () {} : _controller.next,
+                          onPrev: () => _turnPage(false),
+                          onNext: () => _turnPage(true),
                           onToggle: () => setState(() => _showControls = false),
                         ),
                       ),
