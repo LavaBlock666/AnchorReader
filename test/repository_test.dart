@@ -37,6 +37,15 @@ void main() {
     expect(books.single.sha256, picked.sha256);
   });
 
+
+  test('flow setting persists and defaults to paginated', () async {
+    expect(await repository.getVerticalScroll(), isFalse);
+    await repository.setVerticalScroll(true);
+    expect(await repository.getVerticalScroll(), isTrue);
+    await repository.setVerticalScroll(false);
+    expect(await repository.getVerticalScroll(), isFalse);
+  });
+
   test('font size setting persists and clamps', () async {
     expect(await repository.getFontSize(), BookRepository.defaultFontSize);
 

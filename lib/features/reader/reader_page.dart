@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_epub_viewer/flutter_epub_viewer.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,11 +19,20 @@ class ReaderPage extends StatefulWidget {
     required this.book,
     required this.repository,
     required this.translationService,
+    this.initialFontSize = BookRepository.defaultFontSize,
+    this.initialVerticalScroll = false,
+    this.initialStyleId,
   });
 
   final ShelfBook book;
   final BookRepository repository;
   final TranslationService translationService;
+
+  /// Display preferences are resolved before the page is opened so the
+  /// rendition is created once with the final flow/size.
+  final double initialFontSize;
+  final bool initialVerticalScroll;
+  final String? initialStyleId;
 
   @override
   State<ReaderPage> createState() => _ReaderPageState();
@@ -35,9 +45,11 @@ class _ReaderPageState extends State<ReaderPage> {
   String? _currentCfi;
   String? _currentChapterTitle;
   double _progress = 0;
-  double _fontSize = BookRepository.defaultFontSize;
-  bool _verticalScroll = false;
-  TranslationStyle _style = TranslationStyle.literary;
+  late double _fontSize;
+  late bool _verticalScroll;
+  late TranslationStyle _style;
+  String? _pendingAnchorCfi;
+  bool _diagnosticsBusy = false;
   final ValueNotifier<String?> _batchStatus = ValueNotifier<String?>(null);
   bool _batchCancel = false;
   bool _loaded = false;
@@ -59,36 +71,12 @@ class _ReaderPageState extends State<ReaderPage> {
     _progressNotifier.value = widget.book.progress;
     _title = widget.book.title;
     _author = widget.book.author;
-    unawaited(_loadPreferences());
-  }
-
-  Future<void> _loadPreferences() async {
-    try {
-      final values = await Future.wait<Object?>([
-        widget.repository.getFontSize(),
-        widget.repository.getVerticalScroll(),
-        widget.repository.getTranslationStyleId(),
-      ]);
-      final size = values[0] as double;
-      final scroll = values[1] as bool;
-      final style = TranslationStyle.byId(values[2] as String?);
-      if (!mounted) return;
-      setState(() {
-        _fontSize = size;
-        _verticalScroll = scroll;
-        _style = style;
-      });
-      if (_loaded) {
-        await _controller.setFontSize(fontSize: size);
-        await _controller.setFlow(
-          flow: scroll ? EpubFlow.scrolled : EpubFlow.paginated,
-        );
-        final anchor = _currentCfi;
-        if (anchor != null) _controller.display(cfi: anchor);
-      }
-    } catch (_) {
-      // Keep defaults if preferences cannot be read.
-    }
+    _fontSize = widget.initialFontSize.clamp(
+      BookRepository.minFontSize,
+      BookRepository.maxFontSize,
+    );
+    _verticalScroll = widget.initialVerticalScroll;
+    _style = TranslationStyle.byId(widget.initialStyleId);
   }
 
   @override
@@ -149,18 +137,13 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Future<void> _applyFlow(bool vertical) async {
     if (vertical == _verticalScroll) return;
-    final anchorCfi = _currentCfi;
+    final anchorCfi = _currentCfi ?? widget.book.cfi;
     setState(() {
       _verticalScroll = vertical;
       _inline = null;
+      _loaded = false;
+      _pendingAnchorCfi = anchorCfi;
     });
-    await _controller.setFlow(
-      flow: vertical ? EpubFlow.scrolled : EpubFlow.paginated,
-    );
-    if (anchorCfi != null && anchorCfi.isNotEmpty) {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      if (mounted) _controller.display(cfi: anchorCfi);
-    }
     await widget.repository.setVerticalScroll(vertical);
   }
 
@@ -439,6 +422,233 @@ class _ReaderPageState extends State<ReaderPage> {
     });
   }
 
+  Future<Map<String, dynamic>?> _scrollDiagnostics() async {
+    const script = '''
+(function(){
+  try {
+    var m = rendition.manager;
+    var c = m && m.container;
+    var stage = m && m.stage;
+    var el = stage && (stage.element || stage.dom);
+    var overflowY = null;
+    try {
+      if (c) overflowY = getComputedStyle(c).overflowY;
+      else if (el) overflowY = getComputedStyle(el).overflowY;
+    } catch (e) {}
+    var viewCount = null;
+    try {
+      if (m && m.views) {
+        if (m.views.all) viewCount = m.views.all().length;
+        else if (m.views._views) viewCount = m.views._views.length;
+      }
+    } catch (e) {}
+    var se = document.scrollingElement || document.documentElement;
+    var frames = [];
+    try {
+      rendition.getContents().forEach(function(contents){
+        var f = contents.document.defaultView.frameElement;
+        if (!f) return;
+        var cs = getComputedStyle(f);
+        var de = contents.document.documentElement;
+        frames.push({
+          h: Math.round(f.getBoundingClientRect().height),
+          innerScroll: de.scrollHeight - de.clientHeight,
+          touchAction: cs.touchAction,
+          pointerEvents: cs.pointerEvents
+        });
+      });
+    } catch (e) {}
+    var viewer = document.getElementById('viewer');
+    return {
+      ok: true,
+      flow: rendition.settings ? rendition.settings.flow : null,
+      isPaginated: m ? !!m.isPaginated : null,
+      axis: m && m.settings ? m.settings.axis : null,
+      snap: m ? !!m.snapper : null,
+      overflowY: overflowY,
+      scrollTop: c ? Math.round(c.scrollTop) : null,
+      scrollHeight: c ? c.scrollHeight : null,
+      clientHeight: c ? c.clientHeight : null,
+      views: viewCount,
+      atStart: c ? c.scrollTop <= 1 : null,
+      winScrollY: Math.round(window.scrollY || 0),
+      docScrollTop: se ? Math.round(se.scrollTop) : null,
+      bodyOverflowY: getComputedStyle(document.body).overflowY,
+      viewerOverflowY: viewer ? getComputedStyle(viewer).overflowY : null,
+      viewerHeight: viewer ? Math.round(viewer.getBoundingClientRect().height) : null,
+      frames: frames
+    };
+  } catch (e) { return {ok:false, error:String(e)}; }
+})()
+''';
+    final raw = await _evalJs(script);
+    if (raw is Map) return Map<String, dynamic>.from(raw);
+    if (raw is String) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// In scrolled flow the EPUB content lives in an expanded iframe, so touch
+  /// drags scroll the iframe's own small overflow instead of the stage
+  /// scroller. Forward the drag to the stage container and add simple inertia.
+  Future<bool> _installScrollBridge() async {
+    const script = '''
+(function(){
+  try {
+    if (window.__arScrollBridge) { window.__arScrollBridge.refresh(); return true; }
+    var state = { lastY: 0, lastT: 0, vy: 0, dragging: false, raf: 0 };
+    function container() {
+      var m = rendition && rendition.manager;
+      return m && m.container ? m.container : null;
+    }
+    function maxTop(c) { return Math.max(0, c.scrollHeight - c.clientHeight); }
+    function stopInertia() {
+      if (state.raf) { cancelAnimationFrame(state.raf); state.raf = 0; }
+    }
+    function startInertia() {
+      var c = container();
+      if (!c) return;
+      var v = state.vy;
+      if (Math.abs(v) < 0.06) return;
+      var last = performance.now();
+      function step(now) {
+        var dt = Math.min(40, Math.max(1, now - last));
+        last = now;
+        c.scrollTop = Math.max(0, Math.min(maxTop(c), c.scrollTop + v * dt));
+        v *= Math.pow(0.9, dt / 16.7);
+        if (Math.abs(v) < 0.03) { state.raf = 0; return; }
+        state.raf = requestAnimationFrame(step);
+      }
+      state.raf = requestAnimationFrame(step);
+    }
+    function onStart(e) {
+      if (typeof hasActiveSelection === 'function' && hasActiveSelection()) return;
+      stopInertia();
+      state.dragging = true;
+      state.lastY = e.touches[0].clientY;
+      state.lastT = performance.now();
+      state.vy = 0;
+    }
+    function onMove(e) {
+      if (!state.dragging) return;
+      if (typeof hasActiveSelection === 'function' && hasActiveSelection()) return;
+      var c = container();
+      if (!c) return;
+      var y = e.touches[0].clientY;
+      var dy = state.lastY - y;
+      var now = performance.now();
+      var dt = Math.max(1, now - state.lastT);
+      state.vy = dy / dt;
+      state.lastY = y;
+      state.lastT = now;
+      c.scrollTop = Math.max(0, Math.min(maxTop(c), c.scrollTop + dy));
+      if (e.cancelable) e.preventDefault();
+    }
+    function onEnd() {
+      if (!state.dragging) return;
+      state.dragging = false;
+      startInertia();
+    }
+    function attach(contents) {
+      var doc = contents && contents.document;
+      if (!doc || doc.__arScrollBound) return;
+      doc.__arScrollBound = true;
+      doc.addEventListener('touchstart', onStart, { passive: true });
+      doc.addEventListener('touchmove', onMove, { passive: false });
+      doc.addEventListener('touchend', onEnd, { passive: true });
+      doc.addEventListener('touchcancel', onEnd, { passive: true });
+    }
+    window.__arScrollBridge = {
+      refresh: function() {
+        try { rendition.getContents().forEach(attach); } catch (e) {}
+      }
+    };
+    window.__arScrollBridge.refresh();
+    try {
+      rendition.on('relocated', function(){
+        setTimeout(function(){
+          if (window.__arScrollBridge) window.__arScrollBridge.refresh();
+        }, 80);
+      });
+    } catch (e) {}
+    return true;
+  } catch (e) { return false; }
+})()
+''';
+    try {
+      final raw = await _evalJs(script);
+      return raw == true || raw == 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// In scrolled flow epub.js positions the section, not the exact CFI. Scroll
+  /// the stage container to the range's real offset so reopening a book stays
+  /// on the saved reading position.
+  Future<bool> _scrollToCfi(String cfi) async {
+    final script =
+        '''
+(function(){
+  try {
+    var range = rendition.getRange('${cfi.replaceAll("'", "\\'")}');
+    if (!range) return false;
+    var node = range.startContainer;
+    var doc = node.ownerDocument || node;
+    var frame = doc.defaultView && doc.defaultView.frameElement;
+    if (!frame) return false;
+    var rect = range.getBoundingClientRect();
+    var c = rendition.manager.container;
+    if (!c) return false;
+    var fRect = frame.getBoundingClientRect();
+    var cRect = c.getBoundingClientRect();
+    var top = c.scrollTop + (fRect.top - cRect.top) + rect.top;
+    c.scrollTop = Math.max(0, top - 12);
+    return true;
+  } catch (e) { return false; }
+})()
+''';
+    try {
+      final raw = await _evalJs(script);
+      return raw == true || raw == 'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _restoreScrolledAnchor(String? cfi) {
+    if (!_verticalScroll || cfi == null || cfi.isEmpty) return;
+    var attempt = 0;
+    Future<void> tryScroll() async {
+      if (!mounted || !_verticalScroll) return;
+      final ok = await _scrollToCfi(cfi);
+      attempt++;
+      if (!ok && attempt < 5) {
+        await Future<void>.delayed(const Duration(milliseconds: 180));
+        await tryScroll();
+      }
+    }
+
+    unawaited(tryScroll());
+  }
+
+  Future<void> _showScrollDiagnostics() async {
+    if (_diagnosticsBusy) return;
+    _diagnosticsBusy = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => _DiagnosticsDialog(load: _scrollDiagnostics),
+      );
+    } finally {
+      _diagnosticsBusy = false;
+    }
+  }
+
   Future<void> _showStyleDialog() async {
     final picked = await showDialog<TranslationStyle>(
       context: context,
@@ -578,6 +788,8 @@ class _ReaderPageState extends State<ReaderPage> {
                 _showFontDialog();
               } else if (value == 'cfi') {
                 _showCfiDialog();
+              } else if (value == 'diagnostics') {
+                unawaited(_showScrollDiagnostics());
               }
             },
             itemBuilder: (_) => [
@@ -593,6 +805,7 @@ class _ReaderPageState extends State<ReaderPage> {
               ),
               const PopupMenuItem(value: 'batch', child: Text('连续翻译 5 页')),
               const PopupMenuItem(value: 'font', child: Text('字号')),
+              const PopupMenuItem(value: 'diagnostics', child: Text('滚动诊断')),
               const PopupMenuItem(value: 'cfi', child: Text('CFI 调试信息')),
             ],
           ),
@@ -609,9 +822,15 @@ class _ReaderPageState extends State<ReaderPage> {
             children: [
               Positioned.fill(
                 child: EpubViewer(
+                  // Flow and snap are read only when the book is loaded, so a
+                  // flow change gets a fresh platform view instead of a runtime
+                  // rendition.flow() call (which does not reliably re-layout).
+                  key: ValueKey(
+                    'epub-${_verticalScroll ? 'scrolled' : 'paginated'}',
+                  ),
                   epubController: _controller,
                   epubSource: widget.book.source,
-                  initialCfi: widget.book.cfi,
+                  initialCfi: _pendingAnchorCfi ?? widget.book.cfi,
                   useLocalServer: false,
                   suppressNativeContextMenu: true,
                   displaySettings: EpubDisplaySettings(
@@ -626,6 +845,26 @@ class _ReaderPageState extends State<ReaderPage> {
                   onEpubLoaded: () {
                     if (!mounted) return;
                     setState(() => _loaded = true);
+                    if (_verticalScroll) {
+                      unawaited(_installScrollBridge());
+                    }
+                    final anchor = _pendingAnchorCfi;
+                    if (anchor != null && anchor.isNotEmpty) {
+                      _currentCfi = anchor;
+                      _pendingAnchorCfi = null;
+                      unawaited(
+                        Future<void>.delayed(
+                          const Duration(milliseconds: 120),
+                          () {
+                            if (!mounted) return;
+                            _controller.display(cfi: anchor);
+                            _restoreScrolledAnchor(anchor);
+                          },
+                        ),
+                      );
+                    } else if (_verticalScroll) {
+                      _restoreScrolledAnchor(widget.book.cfi);
+                    }
                   },
                   onRelocated: (location) {
                     _currentCfi = location.startCfi;
@@ -758,6 +997,73 @@ class _ReaderPageState extends State<ReaderPage> {
         },
       ),
       backgroundColor: theme.scaffoldBackgroundColor,
+    );
+  }
+}
+
+class _DiagnosticsDialog extends StatefulWidget {
+  const _DiagnosticsDialog({required this.load});
+
+  final Future<Map<String, dynamic>?> Function() load;
+
+  @override
+  State<_DiagnosticsDialog> createState() => _DiagnosticsDialogState();
+}
+
+class _DiagnosticsDialogState extends State<_DiagnosticsDialog> {
+  late Future<Map<String, dynamic>?> _future = widget.load();
+  String _latest = '';
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('滚动诊断'),
+      content: SizedBox(
+        width: 520,
+        child: SingleChildScrollView(
+          child: FutureBuilder<Map<String, dynamic>?>(
+            future: _future,
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Center(child: CircularProgressIndicator()),
+                );
+              }
+              final data = snapshot.data;
+              final text = snapshot.hasError
+                  ? '读取失败：${snapshot.error}'
+                  : data == null
+                  ? '无法读取网页状态（阅读器可能尚未就绪）'
+                  : const JsonEncoder.withIndent('  ').convert(data);
+              _latest = text;
+              return Text(
+                text,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              );
+            },
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: _latest));
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('诊断信息已复制')),
+            );
+          },
+          child: const Text('复制'),
+        ),
+        TextButton(
+          onPressed: () => setState(() => _future = widget.load()),
+          child: const Text('刷新'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('关闭'),
+        ),
+      ],
     );
   }
 }
