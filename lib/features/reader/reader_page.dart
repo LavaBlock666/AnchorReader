@@ -195,6 +195,21 @@ class _ReaderPageState extends State<ReaderPage> {
     } catch (_) {}
   }
 
+  Future<void> _toggleScrollEngine() async {
+    try {
+      final mode = await _evalJs(
+        "(function(){window.__arScrollMode = window.__arScrollMode === 'native' "
+        "? 'manual' : 'native'; "
+        "try{if(window.__arScrollBridge) window.__arScrollBridge.applyMode();}catch(e){}"
+        "return window.__arScrollMode;})()",
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('滚动引擎：$mode')),
+      );
+    } catch (_) {}
+  }
+
   Future<void> _showScrollTuningDialog() async {
     var sensitivity = _scrollSensitivity;
     var inertia = _scrollInertia;
@@ -806,6 +821,7 @@ class _ReaderPageState extends State<ReaderPage> {
 (function(){
   try {
     if (window.__arScrollBridge) { window.__arScrollBridge.refresh(); return true; }
+    window.__arScrollMode = window.__arScrollMode || 'manual';
     var SLOP = 6;
     var FRAME = 16.7;
     var state = {
@@ -883,6 +899,7 @@ class _ReaderPageState extends State<ReaderPage> {
       state.raf = requestAnimationFrame(step);
     }
     function onStart(e) {
+      if (window.__arScrollMode === 'native') return;
       if (typeof hasActiveSelection === 'function' && hasActiveSelection()) return;
       stopInertia();
       state.active = true;
@@ -895,6 +912,7 @@ class _ReaderPageState extends State<ReaderPage> {
       state.samples = [{ y: state.startY, t: performance.now() }];
     }
     function onMove(e) {
+      if (window.__arScrollMode === 'native') return;
       if (!state.active) return;
       if (typeof hasActiveSelection === 'function' && hasActiveSelection()) return;
       var y = e.touches[0].clientY;
@@ -914,6 +932,7 @@ class _ReaderPageState extends State<ReaderPage> {
       if (e.cancelable) e.preventDefault();
     }
     function onEnd() {
+      if (window.__arScrollMode === 'native') return;
       if (!state.active) return;
       state.active = false;
       if (state.dead) {
@@ -930,9 +949,21 @@ class _ReaderPageState extends State<ReaderPage> {
       }
       fling(v);
     }
+    function applyMode(doc) {
+      if (!doc) return;
+      var manual = window.__arScrollMode !== 'native';
+      try {
+        doc.documentElement.style.touchAction = manual ? 'none' : '';
+        if (doc.body) doc.body.style.touchAction = manual ? 'none' : '';
+        var frame = doc.defaultView && doc.defaultView.frameElement;
+        if (frame && frame.style) frame.style.touchAction = manual ? 'none' : '';
+      } catch (e) {}
+    }
     function attach(contents) {
       var doc = contents && contents.document;
-      if (!doc || doc.__arScrollBound) return;
+      if (!doc) return;
+      applyMode(doc);
+      if (doc.__arScrollBound) return;
       doc.__arScrollBound = true;
       doc.addEventListener('touchstart', onStart, { passive: true });
       doc.addEventListener('touchmove', onMove, { passive: false });
@@ -942,6 +973,9 @@ class _ReaderPageState extends State<ReaderPage> {
     window.__arScrollBridge = {
       refresh: function() {
         try { rendition.getContents().forEach(attach); } catch (e) {}
+      },
+      applyMode: function() {
+        try { rendition.getContents().forEach(function(c){ applyMode(c.document); }); } catch (e) {}
       }
     };
     window.__arScrollBridge.refresh();
@@ -1199,6 +1233,8 @@ class _ReaderPageState extends State<ReaderPage> {
                 _showFontDialog();
               } else if (value == 'cfi') {
                 _showCfiDialog();
+              } else if (value == 'engine') {
+                unawaited(_toggleScrollEngine());
               } else if (value == 'tuning') {
                 unawaited(_showScrollTuningDialog());
               } else if (value == 'diagnostics') {
@@ -1219,6 +1255,7 @@ class _ReaderPageState extends State<ReaderPage> {
               const PopupMenuItem(value: 'batch', child: Text('连续翻译 5 页')),
               const PopupMenuItem(value: 'font', child: Text('字号')),
               const PopupMenuItem(value: 'tuning', child: Text('滚动手感')),
+              const PopupMenuItem(value: 'engine', child: Text('滚动引擎')),
               const PopupMenuItem(value: 'diagnostics', child: Text('滚动诊断')),
               const PopupMenuItem(value: 'cfi', child: Text('CFI 调试信息')),
             ],
