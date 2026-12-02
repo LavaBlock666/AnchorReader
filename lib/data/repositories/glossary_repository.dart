@@ -228,8 +228,26 @@ class GlossaryRepository {
   }
 
   Future<void> deleteAttributeDef(String id) async {
+    final def = await (_db.select(_db.termAttributeDefs)
+          ..where((row) => row.id.equals(id)))
+        .getSingleOrNull();
+    if (def == null) return;
     await (_db.delete(_db.termAttributeDefs)
-          ..where((def) => def.id.equals(id)))
+          ..where((row) => row.id.equals(id)))
+        .go();
+    // Forgetting the option also drops its remembered values; already-saved
+    // terms keep their attributes untouched.
+    await (_db.delete(_db.termOptionValues)..where(
+          (row) =>
+              (def.bookId == null
+                  ? row.bookId.isNull()
+                  : row.bookId.equals(def.bookId!)) &
+              (def.collectionId == null
+                  ? row.collectionId.isNull()
+                  : row.collectionId.equals(def.collectionId!)) &
+              row.typeKey.equals(def.typeKey) &
+              row.optionKey.equals(def.optionKey),
+        ))
         .go();
   }
 

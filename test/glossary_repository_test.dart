@@ -148,6 +148,56 @@ void main() {
   });
 
 
+  test('deleting an option definition drops its remembered values', () async {
+    final def = await glossary.addAttributeDef(
+      bookId: 'book-1',
+      collectionId: collectionId,
+      typeKey: 'character',
+      label: '性别',
+      scope: GlossaryScope.book,
+    );
+    await glossary.upsert(
+      bookId: 'book-1',
+      collectionId: collectionId,
+      draft: const GlossaryTermDraft(
+        source: 'Arya',
+        target: '艾莉亚',
+        typeKey: 'character',
+        typeLabel: '角色名',
+        scope: GlossaryScope.book,
+        attributes: <String, String>{'性别': 'female'},
+      ),
+    );
+    expect(
+      await glossary.optionValues(
+        bookId: 'book-1',
+        collectionId: collectionId,
+        typeKey: 'character',
+        optionKey: '性别',
+      ),
+      contains('female'),
+    );
+
+    await glossary.deleteAttributeDef(def.id);
+
+    expect(
+      await glossary.optionValues(
+        bookId: 'book-1',
+        collectionId: collectionId,
+        typeKey: 'character',
+        optionKey: '性别',
+      ),
+      isEmpty,
+    );
+    final defs = await glossary.attributeDefs(
+      bookId: 'book-1',
+      collectionId: collectionId,
+      typeKey: 'character',
+      scope: GlossaryScope.book,
+    );
+    expect(defs.map((row) => row.id), isNot(contains(def.id)));
+  });
+
   test('option values are remembered per scope and reusable', () async {
     await glossary.upsert(
       bookId: 'book-1',

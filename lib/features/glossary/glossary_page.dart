@@ -263,11 +263,13 @@ class _OptionValueField extends StatelessWidget {
     required this.label,
     required this.controller,
     required this.suggestions,
+    required this.onRemove,
   });
 
   final String label;
   final TextEditingController controller;
   final List<String> suggestions;
+  final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -278,9 +280,11 @@ class _OptionValueField extends StatelessWidget {
         helperText: suggestions.isEmpty
             ? '可直接输入；保存后下次可快速选择'
             : '可直接输入，或点右侧选择已填过的值',
-        suffixIcon: suggestions.isEmpty
-            ? null
-            : PopupMenuButton<String>(
+        suffixIcon: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (suggestions.isNotEmpty)
+              PopupMenuButton<String>(
                 tooltip: '选择已填过的值',
                 icon: const Icon(Icons.arrow_drop_down_rounded),
                 onSelected: (value) => controller.text = value,
@@ -289,6 +293,14 @@ class _OptionValueField extends StatelessWidget {
                     PopupMenuItem<String>(value: value, child: Text(value)),
                 ],
               ),
+            IconButton(
+              tooltip: '移除附加选项',
+              visualDensity: VisualDensity.compact,
+              onPressed: onRemove,
+              icon: const Icon(Icons.close_rounded, size: 18),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -301,10 +313,11 @@ class _TermEditResult {
 }
 
 class _OptionDef {
-  const _OptionDef({required this.key, required this.label});
+  const _OptionDef({required this.key, required this.label, this.defId});
 
   final String key;
   final String label;
+  final String? defId;
 }
 
 class _TermEditorDialog extends StatefulWidget {
@@ -340,6 +353,7 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
   late String _typeLabel;
   late GlossaryScope _scope;
   List<_OptionDef> _options = const [];
+  final Set<String> _removedOptionKeys = <String>{};
   bool _loadingOptions = false;
 
   @override
@@ -382,7 +396,7 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     );
     final options = <_OptionDef>[
       for (final row in rows)
-        _OptionDef(key: row.optionKey, label: row.label),
+        _OptionDef(key: row.optionKey, label: row.label, defId: row.id),
     ];
     final known = options.map((option) => option.key).toSet();
     final attrs = widget.term?.attributes ?? const <String, String>{};
@@ -459,6 +473,39 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     await _loadOptions();
   }
 
+  Future<void> _removeOption(_OptionDef option) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('移除附加选项「${option.label}」'),
+        content: const Text('只会从新建术语里移除这个选项；已保存术语里的值不受影响。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('移除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final defId = option.defId;
+    if (defId != null) {
+      await widget.repository.deleteAttributeDef(defId);
+    }
+    if (!mounted) return;
+    setState(() {
+      _removedOptionKeys.add(option.key);
+      _options = _options
+          .where((candidate) => candidate.key != option.key)
+          .toList(growable: false);
+      _optionValues.remove(option.key);
+    });
+  }
+
   Future<String?> _askText(String title, String hint) async {
     final controller = TextEditingController();
     final result = await showDialog<String>(
@@ -498,6 +545,7 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     if (source.isEmpty || target.isEmpty) return;
     final attributes = <String, String>{};
     for (final option in _options) {
+      if (_removedOptionKeys.contains(option.key)) continue;
       final value = _attributeControllers[option.key]?.text.trim() ?? '';
       if (value.isNotEmpty) attributes[option.key] = value;
     }
@@ -603,6 +651,7 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
                     controller: _attributeControllers[option.key]!,
                     suggestions:
                         _optionValues[option.key] ?? const <String>[],
+                    onRemove: () => _removeOption(option),
                   ),
                 Align(
                   alignment: Alignment.centerLeft,
