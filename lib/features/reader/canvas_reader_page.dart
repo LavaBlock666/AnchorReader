@@ -790,6 +790,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     bool showTranslation = true,
     bool showBusy = true,
     bool firstFragment = true,
+    int sliceStart = 0,
   }) {
     final locator = EpubLocator(chapter: chapter.index, paragraph: index);
     final translation = _translations[locator.encode()];
@@ -900,21 +901,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       case EpubBlockType.paragraph:
         content = overrideText == null
             ? _richText(block, base, theme, align)
-            : Text.rich(
-                TextSpan(
-                  style: base,
-                  children: [
-                    if (block.indentEm > 0 && firstFragment)
-                      WidgetSpan(
-                        alignment: PlaceholderAlignment.middle,
-                        child: SizedBox(
-                          width: block.indentEm * _fontSize,
-                        ),
-                      ),
-                    TextSpan(text: overrideText),
-                  ],
-                ),
-                textAlign: align,
+            : _richText(
+                block,
+                base,
+                theme,
+                align,
+                start: sliceStart,
+                length: overrideText.length,
+                indent: block.indentEm > 0 && firstFragment,
               );
         break;
     }
@@ -967,8 +961,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     EpubBlock block,
     TextStyle? base,
     ThemeData theme,
-    TextAlign align,
-  ) {
+    TextAlign align, {
+    int start = 0,
+    int? length,
+    bool indent = true,
+  }) {
     if (block.inlines.isEmpty) {
       final text = block.text;
       return Text.rich(
@@ -989,7 +986,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       );
     }
     final spans = <InlineSpan>[];
-    if (block.indentEm > 0) {
+    final end = length == null ? null : start + length;
+    var cursor = 0;
+    if (block.indentEm > 0 && indent && start == 0) {
       spans.add(
         WidgetSpan(
           alignment: PlaceholderAlignment.middle,
@@ -998,11 +997,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       );
     }
     for (final inline in block.inlines) {
+      final runStart = cursor;
+      cursor += inline.text.length;
+      if (end != null && runStart >= end) break;
+      if (end != null && cursor <= start) continue;
+      final localStart = start <= runStart ? 0 : start - runStart;
+      final localEnd = end == null
+          ? inline.text.length
+          : (end - runStart).clamp(0, inline.text.length);
+      if (localStart >= localEnd) continue;
+      final runText = inline.text.substring(localStart, localEnd);
       final href = inline.href;
       if (href == null) {
         spans.add(
           TextSpan(
-            text: inline.text,
+            text: runText,
             style: TextStyle(
               fontWeight: inline.bold ? FontWeight.bold : null,
               fontStyle: inline.italic ? FontStyle.italic : null,
@@ -1021,7 +1030,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _recognizers.add(recognizer);
       spans.add(
         TextSpan(
-          text: inline.text,
+          text: runText,
           recognizer: recognizer,
           style: TextStyle(
             color: theme.colorScheme.primary,
@@ -1438,6 +1447,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       showTranslation: false,
       showBusy: true,
       firstFragment: entry.startsParagraph,
+      sliceStart: entry.startOffset,
     );
   }
 
