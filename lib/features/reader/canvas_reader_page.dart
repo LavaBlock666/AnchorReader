@@ -62,6 +62,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   double _pageHeight = 0;
   bool _pagesScheduled = false;
   bool _tocOpen = false;
+  bool _suppressPageChange = false;
   bool _keepTogether = true;
 
   @override
@@ -345,7 +346,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       key: _scaffoldKey,
       appBar: AppBar(
         title: Text(
-          _chapterTitle.isEmpty ? widget.book.title : _chapterTitle,
+          widget.book.title,
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
@@ -540,6 +541,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     if (doc == null) return;
     final target = _chapterIndex + delta;
     if (target < 0 || target >= doc.chapters.length) return;
+    _suppressPageChange = true;
     setState(() {
       _chapterIndex = target;
       _pageIndex = delta > 0 ? 0 : 9999;
@@ -873,9 +875,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
         }
         _chapterTitle = chapter.title;
         return PageView.builder(
+          key: ValueKey('paged-$_chapterIndex-${_pages.length}'),
           controller: _pageController,
           itemCount: _pages.length + offset + (hasNext ? 1 : 0),
           onPageChanged: (index) {
+            if (_suppressPageChange) {
+              _suppressPageChange = false;
+              return;
+            }
             if (hasPrev && index == 0) {
               _goChapter(-1);
               return;
