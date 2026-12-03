@@ -34,7 +34,8 @@ class CanvasReaderPage extends StatefulWidget {
   State<CanvasReaderPage> createState() => _CanvasReaderPageState();
 }
 
-class _CanvasReaderPageState extends State<CanvasReaderPage> {
+class _CanvasReaderPageState extends State<CanvasReaderPage>
+    with WidgetsBindingObserver {
   final _parser = const EpubParserService();
   final _paginator = const ChapterPaginator();
   final _scroll = ScrollController();
@@ -67,6 +68,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   double _lastPagingWidth = 0;
   double _lastPagingHeight = 0;
   int _bookIndex = 0;
+  _ReadingLocator? _pendingLocator;
   bool _keepTogether = true;
 
   @override
@@ -74,13 +76,23 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     super.initState();
     _fontSize = widget.initialFontSize;
     _verticalScroll = widget.initialVerticalScroll;
+    WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
     unawaited(_load());
     unawaited(_loadKeepTogether());
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      unawaited(_savePosition());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_savePosition());
     _scroll.dispose();
     _pageController?.dispose();
     for (final recognizer in _recognizers) {
@@ -95,14 +107,34 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       if (!mounted) return;
       setState(() => _doc = doc);
       final progress = await widget.repository.getProgressCfi(widget.book.id);
-      final locator = EpubLocator.parse(progress);
+      final locator = _ReadingLocator.parse(progress);
       if (locator != null) {
+        _pendingLocator = locator;
         _chapterIndex = locator.chapter.clamp(0, doc.chapters.length - 1);
-        _pageIndex = 0;
+      } else {
+        // Legacy epubcfi/canvas data: start from the first page.
+        _pendingLocator = const _ReadingLocator(
+          mode: 'p',
+          chapter: 0,
+          block: 0,
+          offset: 0,
+          line: 0,
+        );
+        _chapterIndex = 0;
+      }
+      _pageIndex = 0;
+      if (mounted) {
+        setState(() {
+          _pagingRevision = -1;
+          _pageController?.dispose();
+          _pageController = null;
+        });
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_verticalScroll) {
-          _jumpToBlock(locator?.chapter ?? 0, locator?.paragraph ?? 0);
+        final pending = _pendingLocator;
+        if (_verticalScroll && pending != null) {
+          _jumpToBlock(pending.chapter, pending.block);
+          _applyScrollLine(pending);
         }
       });
     } catch (error) {
@@ -218,15 +250,123 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     unawaited(_savePosition());
   }
 
+  _ReadingLocator _captureLocator() {
+    if (_verticalScroll) {
+      final top = _topLocator();
+      if (top == null) {
+        return _ReadingLocator(
+          mode: 's',
+          chapter: _chapterIndex,
+          block: 0,
+          offset: 0,
+          line: 0,
+        );
+      }
+      var line = 0;
+      final key = _keys[_blockKey(top.chapter, top.paragraph)];
+      final context = key?.currentContext;
+      final box = context?.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize) {
+        final dy = box.localToGlobal(Offset.zero).dy - kToolbarHeight - 24;
+        final lineHeight = _fontSize * 1.7;
+        if (dy < 0 && lineHeight > 0) {
+          line = (-dy / lineHeight).floor().clamp(0, 200);
+        }
+      }
+      return _ReadingLocator(
+        mode: 's',
+        chapter: top.chapter,
+        block: top.paragraph,
+        offset: 0,
+        line: line,
+      );
+    }
+    final pages = _pageCache[_chapterIndex] ?? const <ChapterPage>[];
+    if (pages.isEmpty) {
+      return _ReadingLocator(
+        mode: 'p',
+        chapter: _chapterIndex,
+        block: 0,
+        offset: 0,
+        line: 0,
+      );
+    }
+    final page = pages[_pageIndex.clamp(0, pages.length - 1)];
+    if (page.entries.isEmpty) {
+      return _ReadingLocator(
+        mode: 'p',
+        chapter: _chapterIndex,
+        block: page.firstBlock,
+        offset: 0,
+        line: 0,
+      );
+    }
+    final entry = page.entries.first;
+    return _ReadingLocator(
+      mode: 'p',
+      chapter: _chapterIndex,
+      block: entry.index,
+      offset: entry.translation ? 0 : entry.startOffset,
+      line: 0,
+      translation: entry.translation,
+    );
+  }
+
   Future<void> _savePosition() async {
-    final locator = _topLocator();
-    if (locator == null) return;
+    final locator = _captureLocator();
     await widget.repository.saveProgress(
       bookId: widget.book.id,
       cfi: locator.encode(),
-      progress: _progress(locator),
+      progress: _progress(
+        EpubLocator(chapter: locator.chapter, paragraph: locator.block),
+      ),
       chapterTitle: _chapterTitle,
     );
+  }
+
+  void _applyScrollLine(_ReadingLocator locator) {
+    if (locator.line <= 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final key = _keys[_blockKey(locator.chapter, locator.block)];
+      final context = key?.currentContext;
+      final box = context?.findRenderObject() as RenderBox?;
+      if (box == null || !box.hasSize) return;
+      final dy = box.localToGlobal(Offset.zero).dy - kToolbarHeight - 24;
+      final lineHeight = _fontSize * 1.7;
+      _scroll.jumpTo(
+        (_scroll.offset + dy + locator.line * lineHeight).clamp(
+          0,
+          _scroll.position.maxScrollExtent,
+        ),
+      );
+    });
+  }
+
+  int _pageForOffset(int chapter, int block, int offset) {
+    final pages = _pageCache[chapter] ?? const <ChapterPage>[];
+    for (var i = 0; i < pages.length; i++) {
+      for (final entry in pages[i].entries) {
+        if (entry.translation) continue;
+        if (entry.index != block) continue;
+        if (offset >= entry.startOffset &&
+            offset < entry.startOffset + entry.text.length) {
+          return i;
+        }
+      }
+    }
+    return _localPageForBlock(chapter, block);
+  }
+
+  int _localPageForBlock(int chapter, int block) {
+    final pages = _pageCache[chapter] ?? const <ChapterPage>[];
+    for (var i = 0; i < pages.length; i++) {
+      if (pages[i].entries.any((e) => !e.translation && e.index == block)) {
+        return i;
+      }
+      if (pages[i].firstBlock > block) return i;
+    }
+    return 0;
   }
 
   EpubLocator? _topLocator() {
@@ -327,42 +467,46 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       ),
     );
     if (saved != true) return;
+    _pendingLocator = _captureLocator();
     setState(() {
       _fontSize = value;
+      _pagingRevision = -1;
     });
     await widget.repository.setFontSize(value);
   }
 
   Future<void> _toggleFlow() async {
-    final locator = _verticalScroll ? _topLocator() : _currentPagedLocator();
-    if (locator != null) _chapterIndex = locator.chapter;
+    final locator = _captureLocator();
+    _pendingLocator = locator;
     setState(() {
       _verticalScroll = !_verticalScroll;
       _pageIndex = 0;
+      _pagingRevision = -1;
     });
     await widget.repository.setVerticalScroll(_verticalScroll);
-    if (_verticalScroll && locator != null) {
+    if (_verticalScroll) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _jumpToBlock(locator.chapter, locator.paragraph);
+        _jumpToBlock(locator.chapter, locator.block);
+        _applyScrollLine(locator);
       });
     }
   }
 
-  EpubLocator? _currentPagedLocator() {
-    final pages = _pageCache[_chapterIndex] ?? const <ChapterPage>[];
-    if (pages.isEmpty) return null;
-    final index = _pageIndex.clamp(0, pages.length - 1);
-    return EpubLocator(
-      chapter: _chapterIndex,
-      paragraph: pages[index].firstBlock,
-    );
-  }
+
 
   @override
   Widget build(BuildContext context) {
     final doc = _doc;
     final theme = Theme.of(context);
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final navigator = Navigator.of(context);
+        await _savePosition();
+        if (mounted) navigator.pop();
+      },
+      child: Scaffold(
       key: _scaffoldKey,
       appBar: AppBar(
         title: Text(
@@ -421,6 +565,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
                   : _buildPaged(doc, theme),
       bottomNavigationBar:
           _verticalScroll ? _buildChapterBar(theme) : _buildPageBar(theme),
+      ),
     );
   }
 
@@ -881,6 +1026,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
           _charsPerPage = 1200;
           _prefetching.clear();
           _ensureChapter(doc, theme, _chapterIndex);
+          final pending = _pendingLocator;
+          if (pending != null && pending.chapter == _chapterIndex) {
+            _pageIndex = _pageForOffset(
+              pending.chapter,
+              pending.block,
+              pending.offset,
+            );
+            _pendingLocator = null;
+          }
           _bookIndex = _globalIndex(_chapterIndex, _pageIndex);
           _pageController?.dispose();
           _pageController = PageController(
@@ -910,24 +1064,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
               _pageIndex = location.page;
             });
             _chapterTitle = doc.chapters[location.chapter].title;
-            final pages =
-                _pageCache[location.chapter] ?? const <ChapterPage>[];
-            final paragraph =
-                pages.isEmpty || location.page >= pages.length
-                    ? 0
-                    : pages[location.page].firstBlock;
-            final locator = EpubLocator(
-              chapter: location.chapter,
-              paragraph: paragraph,
-            );
-            unawaited(
-              widget.repository.saveProgress(
-                bookId: widget.book.id,
-                cfi: locator.encode(),
-                progress: _progress(locator),
-                chapterTitle: _chapterTitle,
-              ),
-            );
+            unawaited(_savePosition());
             _prefetch(doc, theme, location.chapter + 1);
           },
           itemBuilder: (context, index) {
@@ -1176,3 +1313,44 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
 
 }
 
+class _ReadingLocator {
+  const _ReadingLocator({
+    required this.mode,
+    required this.chapter,
+    required this.block,
+    required this.offset,
+    required this.line,
+    this.translation = false,
+  });
+
+  final String mode;
+  final int chapter;
+  final int block;
+  final int offset;
+  final int line;
+  final bool translation;
+
+  String encode() =>
+      'arpos:1:$mode:$chapter:$block:$offset:$line:${translation ? 1 : 0}';
+
+  static _ReadingLocator? parse(String? raw) {
+    if (raw == null || !raw.startsWith('arpos:1:')) return null;
+    final parts = raw.split(':');
+    if (parts.length != 8) return null;
+    final chapter = int.tryParse(parts[3]);
+    final block = int.tryParse(parts[4]);
+    final offset = int.tryParse(parts[5]);
+    final line = int.tryParse(parts[6]);
+    if (chapter == null || block == null || offset == null || line == null) {
+      return null;
+    }
+    return _ReadingLocator(
+      mode: parts[2],
+      chapter: chapter,
+      block: block,
+      offset: offset,
+      line: line,
+      translation: parts[7] == '1',
+    );
+  }
+}

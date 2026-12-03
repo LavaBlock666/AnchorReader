@@ -9,6 +9,7 @@ class PagedEntry {
     required this.text,
     this.translation = false,
     this.startsParagraph = true,
+    this.startOffset = 0,
   });
 
   final EpubBlock block;
@@ -16,6 +17,7 @@ class PagedEntry {
   final String text;
   final bool translation;
   final bool startsParagraph;
+  final int startOffset;
 }
 
 class ChapterPage {
@@ -87,6 +89,7 @@ class ChapterPaginator {
       var remaining = block.text.trim();
       if (remaining.isEmpty) continue;
       var startsParagraph = true;
+      var consumed = 0;
       var guard = 0;
       while (remaining.isNotEmpty) {
         guard++;
@@ -130,8 +133,10 @@ class ChapterPaginator {
             index: index,
             text: piece,
             startsParagraph: startsParagraph,
+            startOffset: consumed,
           ),
         );
+        consumed += piece.length;
         startsParagraph = false;
         used += _measure(piece, style, width) + gap;
         remaining = rest;
