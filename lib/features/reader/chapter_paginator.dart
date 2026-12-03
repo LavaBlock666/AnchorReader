@@ -60,7 +60,7 @@ class ChapterPaginator {
     for (var index = 0; index < blocks.length; index++) {
       final block = blocks[index];
       if (block.type == EpubBlockType.image) {
-        const imageHeight = 240.0;
+        final imageHeight = _imageDisplayHeight(block, width);
         if (used + imageHeight > height && entries.isNotEmpty) {
           flush();
           firstBlock = index;
@@ -168,6 +168,14 @@ class ChapterPaginator {
       pages.add(const ChapterPage(entries: [], firstBlock: 0));
     }
     return pages;
+  }
+
+  double _imageDisplayHeight(EpubBlock block, double width) {
+    if (block.imageWidth > 0 && block.imageHeight > 0) {
+      final natural = width * block.imageHeight / block.imageWidth;
+      return natural.clamp(40.0, 220.0);
+    }
+    return 220;
   }
 
   String _fitPrefix(String text, TextStyle style, double width, double height) {

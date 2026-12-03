@@ -888,14 +888,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       case EpubBlockType.image:
         content = Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 420),
-            child: Image.memory(
-              block.image!,
-              fit: BoxFit.contain,
-              errorBuilder: (context, error, stack) => const SizedBox.shrink(),
-            ),
-          ),
+          child: _imageView(block, 420),
         );
         break;
       case EpubBlockType.paragraph:
@@ -1379,13 +1372,42 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return offset;
   }
 
+  Widget _imageView(EpubBlock block, double maxHeight) {
+    final width = block.imageWidth;
+    final height = block.imageHeight;
+    final child = Image.memory(
+      block.image!,
+      fit: BoxFit.contain,
+      errorBuilder: (context, error, stack) => const SizedBox.shrink(),
+    );
+    if (width > 0 && height > 0) {
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: AspectRatio(
+          aspectRatio: width / height,
+          child: child,
+        ),
+      );
+    }
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxHeight),
+      child: child,
+    );
+  }
+
   double _blockHeight(
     EpubBlock block,
     double width, {
     int? chapter,
     int? index,
   }) {
-    if (block.type == EpubBlockType.image) return 260;
+    if (block.type == EpubBlockType.image) {
+      if (block.imageWidth > 0 && block.imageHeight > 0) {
+        final natural = width * block.imageHeight / block.imageWidth;
+        return natural.clamp(40.0, 420.0) + 16;
+      }
+      return 240;
+    }
     final base = Theme.of(context).textTheme.bodyLarge!.copyWith(
       fontSize: _fontSize * block.fontScale,
       height: block.lineHeight ?? 1.7,

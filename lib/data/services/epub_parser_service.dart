@@ -223,7 +223,17 @@ class EpubParserService {
         final resolved = _resolve(_dirName(chapterPath), src);
         final data = readBytes(resolved);
         if (data != null && data.isNotEmpty) {
-          out.add(EpubBlock(type: EpubBlockType.image, image: data));
+          final size = _imageSize(data);
+          if (size.width > 0 && size.width < 40) continue;
+          if (size.height > 0 && size.height < 40) continue;
+          out.add(
+            EpubBlock(
+              type: EpubBlockType.image,
+              image: data,
+              imageWidth: size.width,
+              imageHeight: size.height,
+            ),
+          );
         }
         continue;
       }
@@ -304,7 +314,17 @@ class EpubParserService {
       if (src == null || src.isEmpty) continue;
       final data = readBytes(_resolve(_dirName(chapterPath), src));
       if (data != null && data.isNotEmpty) {
-        out.add(EpubBlock(type: EpubBlockType.image, image: data));
+        final size = _imageSize(data);
+        if (size.width > 0 && size.width < 40) continue;
+        if (size.height > 0 && size.height < 40) continue;
+        out.add(
+          EpubBlock(
+            type: EpubBlockType.image,
+            image: data,
+            imageWidth: size.width,
+            imageHeight: size.height,
+          ),
+        );
       }
     }
     for (final img in element.findAllElements('image')) {
@@ -692,6 +712,35 @@ class EpubParserService {
     } catch (_) {
       return null;
     }
+  }
+
+  ({int width, int height}) _imageSize(Uint8List bytes) {
+    try {
+      if (bytes.length > 24 &&
+          bytes[0] == 0x89 &&
+          bytes[1] == 0x50 &&
+          bytes[2] == 0x4E &&
+          bytes[3] == 0x47) {
+        final w = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
+        final h = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
+        return (width: w, height: h);
+      }
+      if (bytes.length > 10 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
+        var i = 2;
+        while (i + 9 < bytes.length) {
+          if (bytes[i] != 0xFF) { i++; continue; }
+          final marker = bytes[i + 1];
+          final len = (bytes[i + 2] << 8) | bytes[i + 3];
+          if (marker >= 0xC0 && marker <= 0xC3) {
+            final h = (bytes[i + 5] << 8) | bytes[i + 6];
+            final w = (bytes[i + 7] << 8) | bytes[i + 8];
+            return (width: w, height: h);
+          }
+          i += 2 + len;
+        }
+      }
+    } catch (_) {}
+    return (width: 0, height: 0);
   }
 
   String _dirName(String path) {

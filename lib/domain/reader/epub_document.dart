@@ -28,6 +28,8 @@ class EpubBlock {
     this.level = 0,
     this.anchor,
     this.image,
+    this.imageWidth = 0,
+    this.imageHeight = 0,
     this.centered = false,
     this.align,
     this.indentEm = 0,
@@ -45,6 +47,8 @@ class EpubBlock {
   final int level;
   final String? anchor;
   final Uint8List? image;
+  final int imageWidth;
+  final int imageHeight;
   final bool centered;
   final String? align;
   final double indentEm;
