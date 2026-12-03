@@ -230,6 +230,7 @@ class EpubParserService {
               image: data,
               imageWidth: size.width,
               imageHeight: size.height,
+              centered: true,
             ),
           );
         }
@@ -319,6 +320,7 @@ class EpubParserService {
             image: data,
             imageWidth: size.width,
             imageHeight: size.height,
+            centered: true,
           ),
         );
       }

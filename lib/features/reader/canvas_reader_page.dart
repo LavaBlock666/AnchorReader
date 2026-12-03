@@ -911,7 +911,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         bottom: 7,
       ),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           GestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -1135,7 +1135,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 physics: const NeverScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     for (final entry in page.entries)
                       _pagedEntry(pageChapter, entry, theme),
@@ -1373,6 +1373,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   Widget _imageView(EpubBlock block, double maxHeight) {
+    final alignment = block.centered ? Alignment.center : Alignment.centerLeft;
     final width = block.imageWidth;
     final height = block.imageHeight;
     final child = Image.memory(
@@ -1381,24 +1382,33 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       errorBuilder: (context, error, stack) => const SizedBox.shrink(),
     );
     if (width > 0 && height > 0 && (width < 40 || height < 40)) {
-      return SizedBox(
-        width: width.toDouble(),
-        height: height.toDouble(),
-        child: child,
-      );
-    }
-    if (width > 0 && height > 0) {
-      return ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight),
-        child: AspectRatio(
-          aspectRatio: width / height,
+      return Align(
+        alignment: alignment,
+        child: SizedBox(
+          width: width.toDouble(),
+          height: height.toDouble(),
           child: child,
         ),
       );
     }
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxHeight: maxHeight),
-      child: child,
+    if (width > 0 && height > 0) {
+      return Align(
+        alignment: alignment,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: AspectRatio(
+            aspectRatio: width / height,
+            child: child,
+          ),
+        ),
+      );
+    }
+    return Align(
+      alignment: alignment,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: child,
+      ),
     );
   }
 
