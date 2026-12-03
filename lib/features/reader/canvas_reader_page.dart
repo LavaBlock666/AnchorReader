@@ -61,6 +61,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Map<int, int> _chapterChars = {};
   List<int> _chapterOffsets = const [0];
   double _charsPerPage = 1200;
+  double _lastScrollWidth = 320;
   final Set<int> _prefetching = {};
   int _pagingRevision = -1;
   int _totalPages = 0;
@@ -171,17 +172,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       return;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final key = _keys[_blockKey(target, index)];
-      final context = key?.currentContext;
-      if (context != null) {
-        Scrollable.ensureVisible(
-          context,
-          duration: const Duration(milliseconds: 120),
-          alignment: 0.02,
-        );
-      } else if (_scroll.hasClients) {
-        _scroll.jumpTo(0);
-      }
+      if (!mounted || !_scroll.hasClients) return;
+      _settleScroll(_scrollOffsetFor(target, index));
     });
   }
 
@@ -252,31 +244,37 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   _ReadingLocator _captureLocator() {
     if (_verticalScroll) {
-      final top = _topLocator();
-      if (top == null) {
-        return _ReadingLocator(
+      final doc = _doc;
+      if (doc == null) {
+        return const _ReadingLocator(
           mode: 's',
-          chapter: _chapterIndex,
+          chapter: 0,
           block: 0,
           offset: 0,
           line: 0,
         );
       }
+      final chapter = doc.chapters[_chapterIndex.clamp(0, doc.chapters.length - 1)];
+      final current = _scroll.hasClients ? _scroll.offset : 0.0;
+      var accumulated = 12.0;
+      var block = 0;
       var line = 0;
-      final key = _keys[_blockKey(top.chapter, top.paragraph)];
-      final context = key?.currentContext;
-      final box = context?.findRenderObject() as RenderBox?;
-      if (box != null && box.hasSize) {
-        final dy = box.localToGlobal(Offset.zero).dy - kToolbarHeight - 24;
-        final lineHeight = _fontSize * 1.7;
-        if (dy < 0 && lineHeight > 0) {
-          line = (-dy / lineHeight).floor().clamp(0, 200);
+      for (var i = 0; i < chapter.blocks.length; i++) {
+        final height = _blockHeight(chapter.blocks[i], _lastScrollWidth);
+        if (current < accumulated + height) {
+          block = i;
+          final lineHeight = _fontSize * 1.7;
+          line = lineHeight <= 0
+              ? 0
+              : ((current - accumulated) / lineHeight).floor().clamp(0, 500);
+          break;
         }
+        accumulated += height;
       }
       return _ReadingLocator(
         mode: 's',
-        chapter: top.chapter,
-        block: top.paragraph,
+        chapter: chapter.index,
+        block: block,
         offset: 0,
         line: line,
       );
@@ -325,23 +323,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   void _applyScrollLine(_ReadingLocator locator) {
-    if (locator.line <= 0) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
-      final key = _keys[_blockKey(locator.chapter, locator.block)];
-      final context = key?.currentContext;
-      final box = context?.findRenderObject() as RenderBox?;
-      if (box == null || !box.hasSize) return;
-      final dy = box.localToGlobal(Offset.zero).dy - kToolbarHeight - 24;
       final lineHeight = _fontSize * 1.7;
-      _scroll.jumpTo(
-        (_scroll.offset + dy + locator.line * lineHeight).clamp(
-          0,
-          _scroll.position.maxScrollExtent,
-        ),
-      );
+      final offset =
+          _scrollOffsetFor(locator.chapter, locator.block) +
+          locator.line * lineHeight;
+      _settleScroll(offset);
     });
   }
+
 
   int _pageForOffset(int chapter, int block, int offset) {
     final pages = _pageCache[chapter] ?? const <ChapterPage>[];
@@ -369,24 +360,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return 0;
   }
 
-  EpubLocator? _topLocator() {
-    for (final entry in _keys.entries) {
-      final context = entry.value.currentContext;
-      if (context == null) continue;
-      final box = context.findRenderObject() as RenderBox?;
-      if (box == null || !box.hasSize) continue;
-      final top = box.localToGlobal(Offset.zero).dy;
-      if (top >= 60) {
-        final parts = entry.key.split(':');
-        final chapter = int.tryParse(parts[1]);
-        final index = int.tryParse(parts[2]);
-        if (chapter != null && index != null) {
-          return EpubLocator(chapter: chapter, paragraph: index);
-        }
-      }
-    }
-    return null;
-  }
+
 
   double _progress(EpubLocator locator) {
     final doc = _doc;
@@ -726,6 +700,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
 
   Widget _buildScroll(EpubDocument doc, ThemeData theme) {
+    _lastScrollWidth = MediaQuery.sizeOf(context).width - 40;
     final chapter = doc.chapters[_chapterIndex.clamp(0, doc.chapters.length - 1)];
     _chapterTitle = chapter.title;
     return ListView.builder(
@@ -1073,7 +1048,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             final pages = _pageCache[location.chapter];
             if (pages == null || location.page >= pages.length) {
               _prefetch(doc, theme, location.chapter);
-              return const Center(child: CircularProgressIndicator());
+              return const Center(child: Text('正在分页…'));
             }
             final page = pages[location.page];
             final pageChapter = doc.chapters[location.chapter];
@@ -1247,11 +1222,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     ThemeData theme,
   ) async {
     if (_lastPagingWidth <= 0 || _lastPagingHeight <= 0) return;
+    final locator = _captureLocator();
     final chapter = _chapterIndex.clamp(0, doc.chapters.length - 1);
-    final oldPages = _pageCache[chapter] ?? const <ChapterPage>[];
-    final firstBlock = oldPages.isEmpty || _pageIndex >= oldPages.length
-        ? 0
-        : oldPages[_pageIndex].firstBlock;
     final pages = _paginateChapter(
       doc.chapters[chapter],
       theme,
@@ -1261,13 +1233,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (!mounted) return;
     _pageCache[chapter] = pages;
     _recount(doc);
-    var local = 0;
-    for (var i = 0; i < pages.length; i++) {
-      if (pages[i].entries.any(
-        (entry) => !entry.translation && entry.index == firstBlock,
-      )) {
-        local = i;
-        break;
+    var local = _pageForOffset(chapter, locator.block, locator.offset);
+    if (locator.translation) {
+      for (var i = 0; i < pages.length; i++) {
+        final first = pages[i].entries.isEmpty ? null : pages[i].entries.first;
+        if (first != null && first.translation && first.index == locator.block) {
+          local = i;
+          break;
+        }
       }
     }
     final target = _globalIndex(chapter, local);
@@ -1278,6 +1251,49 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _pageIndex = local;
       _currentChapterCount = pages.length;
     });
+  }
+
+  void _settleScroll(double target, [int attempts = 10]) {
+    if (!mounted || !_scroll.hasClients) return;
+    final max = _scroll.position.maxScrollExtent;
+    _scroll.jumpTo(target.clamp(0.0, max));
+    if (attempts > 0 && max < target) {
+      Future<void>.delayed(const Duration(milliseconds: 120), () {
+        if (mounted && _scroll.hasClients) _settleScroll(target, attempts - 1);
+      });
+    }
+  }
+
+  double _scrollOffsetFor(int chapter, int block) {
+    final doc = _doc;
+    if (doc == null || chapter >= doc.chapters.length) return 0;
+    final blocks = doc.chapters[chapter].blocks;
+    final width = _lastScrollWidth.clamp(120, 2000).toDouble();
+    var offset = 12.0;
+    for (var i = 0; i < blocks.length && i < block; i++) {
+      offset += _blockHeight(blocks[i], width);
+    }
+    return offset;
+  }
+
+  double _blockHeight(EpubBlock block, double width) {
+    if (block.type == EpubBlockType.image) return 260;
+    final base = Theme.of(context).textTheme.bodyLarge!.copyWith(
+      fontSize: _fontSize * block.fontScale,
+      height: block.lineHeight ?? 1.7,
+      fontFamily: block.fontFamily,
+    );
+    final text = block.type == EpubBlockType.tableRow
+        ? block.cells
+              .map((cell) => cell.map((run) => run.text).join())
+              .join('  ')
+        : block.text;
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: base),
+      textDirection: TextDirection.ltr,
+      maxLines: null,
+    )..layout(maxWidth: width);
+    return painter.height + 14 + block.marginTopEm * _fontSize;
   }
 
   Widget _pagedEntry(EpubChapter chapter, PagedEntry entry, ThemeData theme) {
