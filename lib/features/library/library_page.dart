@@ -95,14 +95,18 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     ]);
     if (!mounted) return;
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => CanvasReaderPage(
+      PageRouteBuilder<void>(
+        transitionDuration: const Duration(milliseconds: 140),
+        reverseTransitionDuration: const Duration(milliseconds: 120),
+        pageBuilder: (_, animation, secondaryAnimation) => CanvasReaderPage(
           book: book,
           repository: repository,
           translationService: ref.read(translationServiceProvider),
           initialFontSize: settings[0] as double,
           initialVerticalScroll: settings[1] as bool,
         ),
+        transitionsBuilder: (_, animation, secondaryAnimation, child) =>
+            FadeTransition(opacity: animation, child: child),
       ),
     );
   }

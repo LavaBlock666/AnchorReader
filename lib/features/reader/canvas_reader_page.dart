@@ -543,7 +543,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       body: _error != null
           ? Center(child: Text('解析失败：${_error ?? ''}'))
           : doc == null
-              ? const Center(child: CircularProgressIndicator())
+              ? const _LoadingIndicator()
               : _verticalScroll
                   ? _buildScroll(doc, theme)
                   : _buildPaged(doc, theme),
@@ -1033,7 +1033,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         }
         _currentChapterCount = _pageCache[_chapterIndex]?.length ?? 0;
         if (_totalPages <= 0) {
-          return const Center(child: CircularProgressIndicator());
+          return const _LoadingIndicator();
         }
         _bookIndex = _bookIndex.clamp(0, _totalPages - 1);
         _pageController ??= PageController(initialPage: _bookIndex);
@@ -1058,7 +1058,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             final pages = _pageCache[location.chapter];
             if (pages == null || location.page >= pages.length) {
               _prefetch(doc, theme, location.chapter);
-              return const Center(child: CircularProgressIndicator());
+              return const _LoadingIndicator();
             }
             final page = pages[location.page];
             final pageChapter = doc.chapters[location.chapter];
@@ -1397,6 +1397,34 @@ class _ReadingLocator {
       offset: offset,
       line: line,
       translation: parts[7] == '1',
+    );
+  }
+}
+
+class _LoadingIndicator extends StatelessWidget {
+  const _LoadingIndicator();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.menu_book_outlined,
+            size: 28,
+            color: theme.colorScheme.primary.withValues(alpha: 0.7),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '正在载入…',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
