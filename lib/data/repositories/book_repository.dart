@@ -27,6 +27,7 @@ class BookRepository {
   static const _flowKey = 'reader.flow';
   static const _styleKey = 'translation.style';
   static const _scrollSensitivityKey = 'reader.scroll_sensitivity';
+  static const _keepTogetherKey = 'reader.keep_translation_page';
   static const _scrollInertiaKey = 'reader.scroll_inertia';
 
   Stream<List<ShelfBook>> watchShelf() {
@@ -255,6 +256,15 @@ class BookRepository {
         updatedAt: DateTime.now(),
       ),
     );
+  }
+
+  Future<bool> getKeepTranslationTogether() async {
+    final raw = await _db.setting(_keepTogetherKey);
+    return raw != '0';
+  }
+
+  Future<void> setKeepTranslationTogether(bool value) {
+    return _db.setSetting(_keepTogetherKey, value ? '1' : '0');
   }
 
   Future<String?> getProgressCfi(String bookId) async {

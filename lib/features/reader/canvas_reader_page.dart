@@ -61,6 +61,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   double _pageHeight = 0;
   bool _pagesScheduled = false;
   bool _tocOpen = false;
+  bool _keepTogether = true;
 
   @override
   void initState() {
@@ -69,6 +70,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     _verticalScroll = widget.initialVerticalScroll;
     _scroll.addListener(_onScroll);
     unawaited(_load());
+    unawaited(_loadKeepTogether());
   }
 
   @override
@@ -361,6 +363,20 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
             onPressed: _showFontDialog,
             icon: const Icon(Icons.format_size),
           ),
+          PopupMenuButton<String>(
+            tooltip: '更多',
+            onSelected: (value) {
+              if (value == 'keep') unawaited(_toggleKeepTogether());
+            },
+            itemBuilder: (context) => [
+              PopupMenuItem(
+                value: 'keep',
+                child: Text(
+                  _keepTogether ? '译文与段落同页：开' : '译文与段落同页：关',
+                ),
+              ),
+            ],
+          ),
         ],
       ),
       drawer: doc == null ? null : _buildToc(doc, theme),
@@ -377,6 +393,26 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       bottomNavigationBar:
           _verticalScroll ? _buildChapterBar(theme) : _buildPageBar(theme),
     );
+  }
+
+  Future<void> _loadKeepTogether() async {
+    try {
+      final value = await widget.repository.getKeepTranslationTogether();
+      if (mounted && value != _keepTogether) {
+        setState(() {
+          _keepTogether = value;
+          _pagesRevision = -1;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleKeepTogether() async {
+    setState(() {
+      _keepTogether = !_keepTogether;
+      _pagesRevision = -1;
+    });
+    await widget.repository.setKeepTranslationTogether(_keepTogether);
   }
 
   void _openGlossary() {
@@ -491,6 +527,20 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     );
   }
 
+  void _goChapter(int delta) {
+    final doc = _doc;
+    if (doc == null) return;
+    final target = _chapterIndex + delta;
+    if (target < 0 || target >= doc.chapters.length) return;
+    setState(() {
+      _chapterIndex = target;
+      _pageIndex = delta > 0 ? 0 : 9999;
+      _pagesRevision = -1;
+      _controllerChapter = -1;
+    });
+    _chapterTitle = doc.chapters[target].title;
+  }
+
   void _turnPage(int delta) {
     final doc = _doc;
     if (doc == null || _pages.isEmpty) return;
@@ -541,6 +591,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     ThemeData theme, {
     String? overrideText,
     bool showTranslation = true,
+    bool showBusy = true,
+    bool firstFragment = true,
   }) {
     final locator = EpubLocator(chapter: chapter.index, paragraph: index);
     final translation = _translations[locator.encode()];
@@ -655,7 +707,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
                 TextSpan(
                   style: base,
                   children: [
-                    if (block.indentEm > 0)
+                    if (block.indentEm > 0 && firstFragment)
                       WidgetSpan(
                         alignment: PlaceholderAlignment.middle,
                         child: SizedBox(
@@ -704,7 +756,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
                 style: theme.textTheme.bodyMedium?.copyWith(height: 1.6),
               ),
             ),
-          if (busy && showTranslation)
+          if (busy && showBusy)
             const Padding(
               padding: EdgeInsets.only(top: 6),
               child: LinearProgressIndicator(minHeight: 2),
@@ -799,8 +851,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
         _ensurePages(chapter, theme, width, height);
         if (_pages.isEmpty) return const SizedBox.shrink();
         _pageIndex = _pageIndex.clamp(0, _pages.length - 1);
+        final hasPrev = _chapterIndex > 0;
+        final hasNext = _chapterIndex < doc.chapters.length - 1;
+        final offset = hasPrev ? 1 : 0;
         if (_pageController == null || _controllerChapter != _chapterIndex) {
-          final controller = PageController(initialPage: _pageIndex);
+          final controller = PageController(initialPage: _pageIndex + offset);
           final old = _pageController;
           _pageController = controller;
           _controllerChapter = _chapterIndex;
@@ -811,14 +866,23 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
         _chapterTitle = chapter.title;
         return PageView.builder(
           controller: _pageController,
-          itemCount: _pages.length,
+          itemCount: _pages.length + offset + (hasNext ? 1 : 0),
           onPageChanged: (index) {
-            setState(() => _pageIndex = index);
+            if (hasPrev && index == 0) {
+              _goChapter(-1);
+              return;
+            }
+            if (hasNext && index == _pages.length + offset) {
+              _goChapter(1);
+              return;
+            }
+            final pageIndex = index - offset;
+            setState(() => _pageIndex = pageIndex);
             final locator = EpubLocator(
               chapter: _chapterIndex,
-              paragraph: _pages[index].firstBlock,
+              paragraph: _pages[pageIndex].firstBlock,
             );
-            if (_pages[index].entries.isNotEmpty) {
+            if (_pages[pageIndex].entries.isNotEmpty) {
               _chapterTitle = chapter.title;
             }
             unawaited(
@@ -831,7 +895,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
             );
           },
           itemBuilder: (context, index) {
-            final page = _pages[index];
+            if (hasPrev && index == 0) return const SizedBox.shrink();
+            final pageIndex = index - offset;
+            if (pageIndex < 0 || pageIndex >= _pages.length) {
+              return const SizedBox.shrink();
+            }
+            final page = _pages[pageIndex];
             return ClipRect(
               child: SingleChildScrollView(
                 physics: const NeverScrollableScrollPhysics(),
@@ -877,6 +946,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       theme,
       overrideText: full ? null : entry.text,
       showTranslation: false,
+      showBusy: true,
+      firstFragment: entry.startsParagraph,
     );
   }
 
@@ -943,6 +1014,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       width: width,
       height: height,
       gap: 10,
+      keepTranslationTogether: _keepTogether,
     );
     if (_pages.length != previous && !_pagesScheduled) {
       _pagesScheduled = true;

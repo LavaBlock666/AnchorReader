@@ -8,12 +8,14 @@ class PagedEntry {
     required this.index,
     required this.text,
     this.translation = false,
+    this.startsParagraph = true,
   });
 
   final EpubBlock block;
   final int index;
   final String text;
   final bool translation;
+  final bool startsParagraph;
 }
 
 class ChapterPage {
@@ -36,6 +38,7 @@ class ChapterPaginator {
     required double width,
     required double height,
     required double gap,
+    bool keepTranslationTogether = true,
   }) {
     if (width <= 40 || height <= 40) {
       return const [ChapterPage(entries: [], firstBlock: 0)];
@@ -83,6 +86,7 @@ class ChapterPaginator {
       final style = styleFor(block);
       var remaining = block.text.trim();
       if (remaining.isEmpty) continue;
+      var startsParagraph = true;
       var guard = 0;
       while (remaining.isNotEmpty) {
         guard++;
@@ -110,7 +114,7 @@ class ChapterPaginator {
         }
         final rest = remaining.substring(piece.length).trimLeft();
         final translated = translations[index];
-        if (rest.isEmpty && translated != null) {
+        if (keepTranslationTogether && rest.isEmpty && translated != null) {
           final tHeight =
               _measure(translated, translationStyle, width - 30) + 16;
           if (entries.isNotEmpty &&
@@ -125,8 +129,10 @@ class ChapterPaginator {
             block: block,
             index: index,
             text: piece,
+            startsParagraph: startsParagraph,
           ),
         );
+        startsParagraph = false;
         used += _measure(piece, style, width) + gap;
         remaining = rest;
         if (remaining.isNotEmpty) {
