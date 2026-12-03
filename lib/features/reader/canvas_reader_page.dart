@@ -53,6 +53,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   String _chapterTitle = '';
   Timer? _scrollSaveTimer;
   Timer? _saveThrottle;
+  bool _gestureActive = false;
+  final Set<int> _deferredPrefetch = {};
   double? _pendingScrollStart;
 
   int _chapterIndex = 0;
@@ -81,7 +83,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _verticalScroll = widget.initialVerticalScroll;
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
-    unawaited(_load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_load());
+    });
     unawaited(_loadKeepTogether());
   }
 
@@ -325,7 +329,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   Future<void> _savePosition() async {
     if (_verticalScroll && !_scroll.hasClients) return;
-    final locator = _captureLocator();
     await widget.repository.saveProgress(
       bookId: widget.book.id,
       cfi: locator.encode(),
@@ -1044,7 +1047,23 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         }
         _bookIndex = _bookIndex.clamp(0, _totalPages - 1);
         _pageController ??= PageController(initialPage: _bookIndex);
-        return PageView.builder(
+        return NotificationListener<ScrollNotification>(
+          onNotification: (notification) {
+            if (notification is ScrollStartNotification) {
+              _gestureActive = true;
+            } else if (notification is ScrollEndNotification) {
+              _gestureActive = false;
+              if (_deferredPrefetch.isNotEmpty) {
+                final pending = _deferredPrefetch.toList();
+                _deferredPrefetch.clear();
+                for (final chapter in pending) {
+                  _prefetch(doc, theme, chapter);
+                }
+              }
+            }
+            return false;
+          },
+          child: PageView.builder(
           controller: _pageController,
           itemCount: _totalPages,
           onPageChanged: (index) {
@@ -1083,6 +1102,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               ),
             );
           },
+          ),
         );
       },
     );
@@ -1153,6 +1173,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   Future<void> _prefetch(EpubDocument doc, ThemeData theme, int chapter) async {
     if (chapter < 0 || chapter >= doc.chapters.length) return;
+    if (_gestureActive) {
+      _deferredPrefetch.add(chapter);
+      return;
+    }
     if (_pageCache.containsKey(chapter) || _prefetching.contains(chapter)) {
       return;
     }
@@ -1261,16 +1285,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (!mounted) return;
     _pageCache[chapter] = pages;
     _recount(doc);
-    var local = _pageForOffset(chapter, locator.block, locator.offset);
-    if (locator.translation) {
-      for (var i = 0; i < pages.length; i++) {
-        final first = pages[i].entries.isEmpty ? null : pages[i].entries.first;
-        if (first != null && first.translation && first.index == locator.block) {
-          local = i;
-          break;
-        }
-      }
-    }
+    // Keep the same page slot: translation insertion changes page content
+    // below the current page start, not the page the reader is looking at.
+    final local = _pageIndex.clamp(0, pages.length - 1);
     final target = _globalIndex(chapter, local);
     final samePage = local == _pageIndex;
     if (!samePage) {
