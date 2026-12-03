@@ -540,6 +540,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     int index,
     ThemeData theme, {
     String? overrideText,
+    bool showTranslation = true,
   }) {
     final locator = EpubLocator(chapter: chapter.index, paragraph: index);
     final translation = _translations[locator.encode()];
@@ -687,7 +688,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
                 : null,
             child: content,
           ),
-          if (translation != null)
+          if (translation != null && showTranslation)
             Container(
               width: double.infinity,
               margin: const EdgeInsets.only(top: 6),
@@ -703,7 +704,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
                 style: theme.textTheme.bodyMedium?.copyWith(height: 1.6),
               ),
             ),
-          if (busy)
+          if (busy && showTranslation)
             const Padding(
               padding: EdgeInsets.only(top: 6),
               child: LinearProgressIndicator(minHeight: 2),
@@ -875,6 +876,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       entry.index,
       theme,
       overrideText: full ? null : entry.text,
+      showTranslation: false,
     );
   }
 
