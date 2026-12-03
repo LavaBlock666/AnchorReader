@@ -52,6 +52,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   late bool _verticalScroll;
   String _chapterTitle = '';
   Timer? _scrollSaveTimer;
+  Timer? _saveThrottle;
 
   int _chapterIndex = 0;
   int _pageIndex = 0;
@@ -94,6 +95,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _scrollSaveTimer?.cancel();
+    _saveThrottle?.cancel();
     unawaited(_savePosition());
     _scroll.dispose();
     _pageController?.dispose();
@@ -237,8 +239,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   void _onScroll() {
     if (!_verticalScroll) return;
-    _scrollSaveTimer?.cancel();
-    _scrollSaveTimer = Timer(const Duration(milliseconds: 400), () {
+    if (_saveThrottle != null) return;
+    _saveThrottle = Timer(const Duration(milliseconds: 250), () {
+      _saveThrottle = null;
       if (mounted) unawaited(_savePosition());
     });
   }
