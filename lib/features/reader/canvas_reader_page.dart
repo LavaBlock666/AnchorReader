@@ -38,7 +38,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     with WidgetsBindingObserver {
   final _parser = const EpubParserService();
   final _paginator = const ChapterPaginator();
-  final _scroll = ScrollController();
+  ScrollController _scroll = ScrollController();
   final _keys = <String, GlobalKey>{};
   final _translations = <String, String>{};
   final _busy = <String>{};
@@ -53,6 +53,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   String _chapterTitle = '';
   Timer? _scrollSaveTimer;
   Timer? _saveThrottle;
+  double? _pendingScrollStart;
 
   int _chapterIndex = 0;
   int _pageIndex = 0;
@@ -134,13 +135,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           _pageController = null;
         });
       }
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final pending = _pendingLocator;
-        if (_verticalScroll && pending != null) {
-          _jumpToBlock(pending.chapter, pending.block);
-          _applyScrollLine(pending);
-        }
-      });
+      if (mounted && _verticalScroll && _pendingLocator != null) {
+        _lastScrollWidth = MediaQuery.sizeOf(context).width - 40;
+        _pendingScrollStart =
+            _scrollOffsetFor(
+              _pendingLocator!.chapter,
+              _pendingLocator!.block,
+            ) +
+            _pendingLocator!.line * _fontSize * 1.7;
+        _pendingLocator = null;
+      }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     }
@@ -332,16 +336,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
   }
 
-  void _applyScrollLine(_ReadingLocator locator) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
-      final lineHeight = _fontSize * 1.7;
-      final offset =
-          _scrollOffsetFor(locator.chapter, locator.block) +
-          locator.line * lineHeight;
-      _settleScroll(offset);
-    });
-  }
+
 
 
   int _pageForOffset(int chapter, int block, int offset) {
@@ -468,11 +463,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _pagingRevision = -1;
     });
     await widget.repository.setVerticalScroll(_verticalScroll);
-    if (_verticalScroll) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _jumpToBlock(locator.chapter, locator.block);
-        _applyScrollLine(locator);
-      });
+    if (_verticalScroll && mounted) {
+      _lastScrollWidth = MediaQuery.sizeOf(context).width - 40;
+      _pendingScrollStart =
+          _scrollOffsetFor(locator.chapter, locator.block) +
+          locator.line * _fontSize * 1.7;
+      setState(() {});
     }
   }
 
@@ -711,6 +707,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   Widget _buildScroll(EpubDocument doc, ThemeData theme) {
     _lastScrollWidth = MediaQuery.sizeOf(context).width - 40;
+    if (_pendingScrollStart != null) {
+      final start = _pendingScrollStart!;
+      _pendingScrollStart = null;
+      final old = _scroll;
+      _scroll = ScrollController(initialScrollOffset: start);
+      _scroll.addListener(_onScroll);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        old.dispose();
+        if (mounted) _settleScroll(start);
+      });
+    }
     final chapter = doc.chapters[_chapterIndex.clamp(0, doc.chapters.length - 1)];
     _chapterTitle = chapter.title;
     return ListView.builder(
@@ -1159,8 +1166,19 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     setState(() {
       _bookIndex = target.clamp(0, _totalPages - 1);
     });
-    if (_pageController != null && _pageController!.hasClients) {
-      _pageController!.jumpToPage(_bookIndex);
+    // Only pages before the current chapter change the user's page index.
+    // Jumping while a swipe is in flight would cut the gesture short.
+    final affectsBefore = chapter < _chapterIndex;
+    final scrolling =
+        _pageController?.position.isScrollingNotifier.value ?? false;
+    if (affectsBefore && !scrolling) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pageController != null && _pageController!.hasClients) {
+          _pageController!.jumpToPage(
+            _bookIndex.clamp(0, _totalPages - 1),
+          );
+        }
+      });
     }
   }
 
@@ -1254,13 +1272,23 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       }
     }
     final target = _globalIndex(chapter, local);
-    _pageController?.dispose();
-    _pageController = PageController(initialPage: target);
+    final samePage = local == _pageIndex;
+    if (!samePage) {
+      _pageController?.dispose();
+      _pageController = PageController(initialPage: target);
+    }
     setState(() {
       _bookIndex = target;
       _pageIndex = local;
       _currentChapterCount = pages.length;
     });
+    if (!samePage) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pageController != null && _pageController!.hasClients) {
+          _pageController!.jumpToPage(target.clamp(0, _totalPages - 1));
+        }
+      });
+    }
   }
 
   void _settleScroll(double target, [int attempts = 10]) {
