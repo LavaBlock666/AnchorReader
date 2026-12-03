@@ -83,7 +83,6 @@ class ChapterPaginator {
       final style = styleFor(block);
       var remaining = block.text.trim();
       if (remaining.isEmpty) continue;
-      var firstPiece = true;
       var guard = 0;
       while (remaining.isNotEmpty) {
         guard++;
@@ -109,16 +108,27 @@ class ChapterPaginator {
             continue;
           }
         }
+        final rest = remaining.substring(piece.length).trimLeft();
+        final translated = translations[index];
+        if (rest.isEmpty && translated != null) {
+          final tHeight =
+              _measure(translated, translationStyle, width - 30) + 16;
+          if (entries.isNotEmpty &&
+              used + _measure(piece, style, width) + gap + tHeight > height) {
+            flush();
+            firstBlock = index;
+            continue;
+          }
+        }
         entries.add(
           PagedEntry(
             block: block,
             index: index,
-            text: firstPiece ? piece : piece,
+            text: piece,
           ),
         );
         used += _measure(piece, style, width) + gap;
-        remaining = remaining.substring(piece.length).trimLeft();
-        firstPiece = false;
+        remaining = rest;
         if (remaining.isNotEmpty) {
           flush();
           firstBlock = index;
