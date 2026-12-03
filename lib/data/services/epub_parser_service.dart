@@ -224,8 +224,6 @@ class EpubParserService {
         final data = readBytes(resolved);
         if (data != null && data.isNotEmpty) {
           final size = _imageSize(data);
-          if (size.width > 0 && size.width < 40) continue;
-          if (size.height > 0 && size.height < 40) continue;
           out.add(
             EpubBlock(
               type: EpubBlockType.image,
@@ -315,8 +313,6 @@ class EpubParserService {
       final data = readBytes(_resolve(_dirName(chapterPath), src));
       if (data != null && data.isNotEmpty) {
         final size = _imageSize(data);
-        if (size.width > 0 && size.width < 40) continue;
-        if (size.height > 0 && size.height < 40) continue;
         out.add(
           EpubBlock(
             type: EpubBlockType.image,

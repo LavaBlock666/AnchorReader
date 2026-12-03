@@ -171,8 +171,12 @@ class ChapterPaginator {
   }
 
   double _imageDisplayHeight(EpubBlock block, double width) {
-    if (block.imageWidth > 0 && block.imageHeight > 0) {
-      final natural = width * block.imageHeight / block.imageWidth;
+    final w = block.imageWidth;
+    final h = block.imageHeight;
+    if (w > 0 && h > 0) {
+      // Tiny decorative images render at their intrinsic size.
+      if (w < 40 || h < 40) return h.toDouble().clamp(1.0, 220.0);
+      final natural = width * h / w;
       return natural.clamp(40.0, 220.0);
     }
     return 220;

@@ -1380,6 +1380,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       fit: BoxFit.contain,
       errorBuilder: (context, error, stack) => const SizedBox.shrink(),
     );
+    if (width > 0 && height > 0 && (width < 40 || height < 40)) {
+      return SizedBox(
+        width: width.toDouble(),
+        height: height.toDouble(),
+        child: child,
+      );
+    }
     if (width > 0 && height > 0) {
       return ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
@@ -1402,8 +1409,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     int? index,
   }) {
     if (block.type == EpubBlockType.image) {
-      if (block.imageWidth > 0 && block.imageHeight > 0) {
-        final natural = width * block.imageHeight / block.imageWidth;
+      final w = block.imageWidth;
+      final h = block.imageHeight;
+      if (w > 0 && h > 0) {
+        if (w < 40 || h < 40) return h.clamp(1.0, 220.0) + 16;
+        final natural = width * h / w;
         return natural.clamp(40.0, 420.0) + 16;
       }
       return 240;
