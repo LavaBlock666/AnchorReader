@@ -519,6 +519,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   }
 
   Widget _buildPageBar(ThemeData theme) {
+    final total = _bookPages.isEmpty ? 1 : _bookPages.length;
+    final percent = (_bookIndex + 1) / total * 100;
+    final chapterPages = _pageCache[_chapterIndex]?.length ?? 0;
+    final remaining = chapterPages == 0
+        ? 0
+        : (chapterPages - _pageIndex - 1).clamp(0, chapterPages);
     return SafeArea(
       top: false,
       child: Row(
@@ -529,7 +535,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
           ),
           Expanded(
             child: Text(
-              '第 ${_bookIndex + 1} / ${_bookPages.length} 页',
+              '${percent.toStringAsFixed(1)}% · 本章剩余 $remaining 页',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall,
             ),
@@ -542,6 +548,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       ),
     );
   }
+
 
 
 
