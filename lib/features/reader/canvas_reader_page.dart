@@ -507,43 +507,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   Widget _buildScroll(EpubDocument doc, ThemeData theme) {
     final chapter = doc.chapters[_chapterIndex.clamp(0, doc.chapters.length - 1)];
     _chapterTitle = chapter.title;
-    final items = <_ScrollItem>[_ScrollItem.header(null)];
-    for (var i = 0; i < chapter.blocks.length; i++) {
-      items.add(_ScrollItem.block(chapter, i));
-    }
     return ListView.builder(
       controller: _scroll,
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 80),
-      itemCount: items.length,
+      itemCount: chapter.blocks.length,
       itemBuilder: (context, index) {
-        final item = items[index];
-        if (index == 0) {
-          return _chapterHeader(chapter, theme);
-        }
-        final itemChapter = item.chapter;
-        if (itemChapter == null) return const SizedBox.shrink();
-        final block = itemChapter.blocks[item.block];
+        final block = chapter.blocks[index];
         final key = _keys.putIfAbsent(
-          _blockKey(itemChapter.index, item.block),
+          _blockKey(chapter.index, index),
           GlobalKey.new,
         );
         return KeyedSubtree(
           key: key,
-          child: _blockView(itemChapter, block, item.block, theme),
+          child: _blockView(chapter, block, index, theme),
         );
       },
-    );
-  }
-
-  Widget _chapterHeader(EpubChapter chapter, ThemeData theme) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 20, 4, 12),
-      child: Text(
-        chapter.title,
-        style: theme.textTheme.titleLarge?.copyWith(
-          fontWeight: FontWeight.w600,
-        ),
-      ),
     );
   }
 
@@ -560,11 +538,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       fontSize: _fontSize,
       height: 1.7,
     );
+    final align = block.centered ? TextAlign.center : TextAlign.start;
     Widget content;
     switch (block.type) {
       case EpubBlockType.heading:
         content = Text(
           block.text,
+          textAlign: align,
           style: theme.textTheme.titleLarge?.copyWith(
             fontSize: _fontSize * 1.25,
             fontWeight: FontWeight.w600,
@@ -583,6 +563,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
             block,
             base?.copyWith(fontStyle: FontStyle.italic),
             theme,
+            align,
           ),
         );
         break;
@@ -591,7 +572,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('• ', style: base),
-            Expanded(child: _richText(block, base, theme)),
+            Expanded(child: _richText(block, base, theme, align)),
           ],
         );
         break;
@@ -620,7 +601,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
         );
         break;
       case EpubBlockType.paragraph:
-        content = _richText(block, base, theme);
+        content = _richText(block, base, theme, align);
         break;
     }
     return Padding(
@@ -661,15 +642,28 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     );
   }
 
-  Widget _richText(EpubBlock block, TextStyle? base, ThemeData theme) {
+  Widget _richText(
+    EpubBlock block,
+    TextStyle? base,
+    ThemeData theme,
+    TextAlign align,
+  ) {
     if (block.inlines.isEmpty) {
-      return Text(block.text, style: base);
+      return Text(block.text, style: base, textAlign: align);
     }
     final spans = <InlineSpan>[];
     for (final inline in block.inlines) {
       final href = inline.href;
       if (href == null) {
-        spans.add(TextSpan(text: inline.text));
+        spans.add(
+          TextSpan(
+            text: inline.text,
+            style: TextStyle(
+              fontWeight: inline.bold ? FontWeight.bold : null,
+              fontStyle: inline.italic ? FontStyle.italic : null,
+            ),
+          ),
+        );
         continue;
       }
       final recognizer = TapGestureRecognizer()
@@ -684,11 +678,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
           style: TextStyle(
             color: theme.colorScheme.primary,
             decoration: TextDecoration.underline,
+            fontWeight: inline.bold ? FontWeight.bold : null,
+            fontStyle: inline.italic ? FontStyle.italic : null,
           ),
         ),
       );
     }
-    return Text.rich(TextSpan(style: base, children: spans));
+    return Text.rich(
+      TextSpan(style: base, children: spans),
+      textAlign: align,
+    );
   }
 
   Widget _buildPaged(EpubDocument doc, ThemeData theme) {
@@ -866,15 +865,3 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   }
 }
 
-class _ScrollItem {
-  const _ScrollItem._({this.chapter, this.block = 0, this.header = false});
-
-  factory _ScrollItem.header(EpubChapter? chapter) =>
-      _ScrollItem._(chapter: chapter, header: true);
-  factory _ScrollItem.block(EpubChapter chapter, int index) =>
-      _ScrollItem._(chapter: chapter, block: index);
-
-  final EpubChapter? chapter;
-  final int block;
-  final bool header;
-}

@@ -3,10 +3,17 @@ import 'dart:typed_data';
 enum EpubBlockType { paragraph, heading, quote, listItem, pre, image }
 
 class EpubInline {
-  const EpubInline({required this.text, this.href});
+  const EpubInline({
+    required this.text,
+    this.href,
+    this.bold = false,
+    this.italic = false,
+  });
 
   final String text;
   final String? href;
+  final bool bold;
+  final bool italic;
 }
 
 class EpubBlock {
@@ -17,6 +24,7 @@ class EpubBlock {
     this.level = 0,
     this.anchor,
     this.image,
+    this.centered = false,
   });
 
   final EpubBlockType type;
@@ -25,6 +33,7 @@ class EpubBlock {
   final int level;
   final String? anchor;
   final Uint8List? image;
+  final bool centered;
 }
 
 class EpubChapter {

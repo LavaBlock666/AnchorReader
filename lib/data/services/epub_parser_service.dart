@@ -85,39 +85,55 @@ class EpubParserService {
       if (idref != null && manifest.containsKey(idref)) spineIds.add(idref);
     }
 
-    final chapters = <EpubChapter>[];
-    final chapterByPath = <String, int>{};
+    // Build raw chapter blocks first, then merge illustration-only pages into
+    // the following chapter (books usually put a frontispiece before each
+    // chapter; they must not become separate TOC entries).
+    final rawChapters = <_RawChapter>[];
     for (final id in spineIds) {
       final item = manifest[id]!;
       final raw = readText(item.path);
       if (raw.isEmpty) continue;
-      final parsedBlocks = _extractBlocks(raw, item.path, readBytes);
-      final blocks = parsedBlocks
+      final blocks = _extractBlocks(raw, item.path, readBytes)
           .where(
-            (b) =>
-                b.type == EpubBlockType.image || b.text.trim().isNotEmpty,
+            (b) => b.type == EpubBlockType.image || b.text.trim().isNotEmpty,
           )
           .toList();
       if (blocks.isEmpty) continue;
+      rawChapters.add(
+        _RawChapter(item.path, blocks, raw, _chapterTitle(blocks, raw, rawChapters.length + 1, title)),
+      );
+    }
+
+    bool hasText(List<EpubBlock> blocks) =>
+        blocks.any((b) => b.text.trim().isNotEmpty);
+
+    for (var i = 0; i < rawChapters.length; i++) {
+      final chapter = rawChapters[i];
+      if (hasText(chapter.blocks)) continue;
+      final target = i + 1 < rawChapters.length ? i + 1 : i - 1;
+      if (target < 0 || target >= rawChapters.length) continue;
+      rawChapters[target].blocks.insertAll(0, chapter.blocks);
+      rawChapters.removeAt(i);
+      i--;
+    }
+
+    final chapters = <EpubChapter>[];
+    final chapterByPath = <String, int>{};
+    for (final rawChapter in rawChapters) {
       final index = chapters.length;
-      var chapterTitle = _chapterTitle(blocks, raw, index + 1, title);
+      var chapterTitle = rawChapter.title;
       if (chapters.isNotEmpty && chapters.last.title == chapterTitle) {
         chapterTitle = '第 ${index + 1} 章 · $chapterTitle';
-      }
-      final cleaned = [...blocks];
-      if (cleaned.isNotEmpty &&
-          cleaned.first.text.trim() == chapterTitle.trim()) {
-        cleaned.removeAt(0);
       }
       chapters.add(
         EpubChapter(
           index: index,
-          href: item.path,
+          href: rawChapter.path,
           title: chapterTitle,
-          blocks: cleaned,
+          blocks: rawChapter.blocks,
         ),
       );
-      chapterByPath[item.path] = index;
+      chapterByPath[rawChapter.path] = index;
     }
 
     final toc = <EpubTocEntry>[];
@@ -225,7 +241,23 @@ class EpubParserService {
         if (_hasText(child)) out.add(_block(EpubBlockType.pre, child));
         continue;
       }
+      final before = out.length;
       _walk(child, chapterPath, readBytes, out);
+      if (out.length == before) {
+        final text = _text(child);
+        if (text.trim().isNotEmpty) {
+          out.add(
+            EpubBlock(
+              type: EpubBlockType.paragraph,
+              text: text.trim(),
+              inlines: [EpubInline(text: text.trim())],
+              centered: (child.getAttribute('style') ?? '')
+                  .toLowerCase()
+                  .contains('center'),
+            ),
+          );
+        }
+      }
     }
   }
 
@@ -263,12 +295,21 @@ class EpubParserService {
     final inlines = <EpubInline>[];
     _collectInlines(element, inlines);
     final text = inlines.map((i) => i.text).join().trim();
+    final style = (element.getAttribute('style') ?? '').toLowerCase();
+    final align = (element.getAttribute('align') ?? '').toLowerCase();
+    final klass = (element.getAttribute('class') ?? '').toLowerCase();
+    final centered = style.contains('text-align:center') ||
+        style.contains('text-align: center') ||
+        align == 'center' ||
+        klass.contains('center') ||
+        klass.contains('title');
     return EpubBlock(
       type: type,
       text: text,
       level: level,
       inlines: inlines,
       anchor: element.getAttribute('id'),
+      centered: centered,
     );
   }
 
@@ -280,15 +321,37 @@ class EpubParserService {
         final tag = child.name.local.toLowerCase();
         if (tag == 'br') {
           out.add(const EpubInline(text: ' '));
-        } else if (tag == 'a') {
-          final text = _text(child);
-          if (text.isNotEmpty) {
-            out.add(EpubInline(text: text, href: child.getAttribute('href')));
-          }
         } else if (tag == 'img' || tag == 'image') {
           continue;
         } else {
+          final bold = tag == 'b' || tag == 'strong';
+          final italic = tag == 'i' || tag == 'em';
+          final before = out.length;
           _collectInlines(child, out);
+          if (tag == 'a') {
+            final href = child.getAttribute('href');
+            for (var i = before; i < out.length; i++) {
+              final run = out[i];
+              out[i] = EpubInline(
+                text: run.text,
+                href: href ?? run.href,
+                bold: run.bold,
+                italic: run.italic,
+              );
+            }
+          }
+          if (bold || italic) {
+            for (var i = before; i < out.length; i++) {
+              final run = out[i];
+              out[i] = EpubInline(
+                text: run.text,
+                href: run.href,
+                bold: run.bold || bold,
+                italic: run.italic || italic,
+              );
+            }
+          }
+
         }
       }
     }
@@ -437,6 +500,15 @@ class EpubParserService {
     }
     return parts.join('/');
   }
+}
+
+class _RawChapter {
+  _RawChapter(this.path, this.blocks, this.raw, this.title);
+
+  final String path;
+  final List<EpubBlock> blocks;
+  final String raw;
+  final String title;
 }
 
 class _ManifestItem {
