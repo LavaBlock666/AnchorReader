@@ -1,14 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
 
 import '../../domain/reader/epub_document.dart';
 
-/// Parses an EPUB into plain chapters/paragraphs for the custom renderer.
-///
-/// Only text content is extracted; the original EPUB file is never modified.
+/// Parses an EPUB into rich blocks (text, headings, quotes, lists, images)
+/// plus a table of contents. The source EPUB is only read, never modified.
 class EpubParserService {
   const EpubParserService();
 
@@ -33,10 +33,22 @@ class EpubParserService {
       }
     }
 
+    Uint8List? readBytes(String path) {
+      final entry = files[path];
+      if (entry == null) return null;
+      try {
+        return Uint8List.fromList(entry.content);
+      } catch (_) {
+        return null;
+      }
+    }
+
     final container = _tryParse(readText('META-INF/container.xml'));
     if (container == null) throw const FormatException('缺少 container.xml');
-    final rootfile = container.findAllElements('rootfile').firstOrNull;
-    final opfPath = rootfile?.getAttribute('full-path');
+    final opfPath = container
+        .findAllElements('rootfile')
+        .firstOrNull
+        ?.getAttribute('full-path');
     if (opfPath == null || opfPath.isEmpty) {
       throw const FormatException('缺少 OPF 路径');
     }
@@ -44,81 +56,181 @@ class EpubParserService {
     if (opf == null) throw const FormatException('无法解析 OPF');
     final baseDir = _dirName(opfPath);
 
-    final manifest = <String, String>{};
+    final manifest = <String, _ManifestItem>{};
+    var navPath = '';
+    var ncxPath = '';
     for (final item in opf.findAllElements('item')) {
       final id = item.getAttribute('id');
       final href = item.getAttribute('href');
-      if (id != null && href != null) {
-        manifest[id] = _resolve(baseDir, href);
-      }
+      if (id == null || href == null) continue;
+      final resolved = _resolve(baseDir, href);
+      final props = item.getAttribute('properties') ?? '';
+      final media = item.getAttribute('media-type') ?? '';
+      manifest[id] = _ManifestItem(resolved, media);
+      if (props.contains('nav')) navPath = resolved;
+      if (media.contains('ncx')) ncxPath = resolved;
     }
 
     var title = '';
     var author = '';
-    for (final node in opf.findAllElements('title').take(1)) {
-      title = _text(node);
+    for (final element in opf.descendants.whereType<XmlElement>()) {
+      final local = element.name.local;
+      if (local == 'title' && title.isEmpty) title = _text(element);
+      if (local == 'creator' && author.isEmpty) author = _text(element);
     }
-    for (final node in opf.findAllElements('creator').take(1)) {
-      author = _text(node);
+
+    final spineIds = <String>[];
+    for (final itemref in opf.findAllElements('itemref')) {
+      final idref = itemref.getAttribute('idref');
+      if (idref != null && manifest.containsKey(idref)) spineIds.add(idref);
     }
 
     final chapters = <EpubChapter>[];
-    final spine = opf.findAllElements('itemref').toList();
-    for (var i = 0; i < spine.length; i++) {
-      final idref = spine[i].getAttribute('idref');
-      final href = idref == null ? null : manifest[idref];
-      if (href == null) continue;
-      final raw = readText(href);
+    final chapterByPath = <String, int>{};
+    for (final id in spineIds) {
+      final item = manifest[id]!;
+      final raw = readText(item.path);
       if (raw.isEmpty) continue;
-      final paragraphs = _extractParagraphs(raw);
-      if (paragraphs.isEmpty) continue;
+      final parsedBlocks = _extractBlocks(raw, item.path, readBytes);
+      final blocks = parsedBlocks
+          .where(
+            (b) =>
+                b.type == EpubBlockType.image || b.text.trim().isNotEmpty,
+          )
+          .toList();
+      if (blocks.isEmpty) continue;
+      final index = chapters.length;
       chapters.add(
         EpubChapter(
-          index: chapters.length,
-          href: href,
-          title: _chapterTitle(raw, chapters.length + 1),
-          paragraphs: paragraphs,
+          index: index,
+          href: item.path,
+          title: _chapterTitle(blocks, raw, index + 1),
+          blocks: blocks,
         ),
       );
+      chapterByPath[item.path] = index;
     }
+
+    final toc = <EpubTocEntry>[];
+    if (navPath.isNotEmpty) {
+      _parseNav(readText(navPath), navPath, chapterByPath, toc);
+    }
+    if (toc.isEmpty && ncxPath.isNotEmpty) {
+      _parseNcx(readText(ncxPath), ncxPath, chapterByPath, toc);
+    }
+    final covered = toc.map((e) => e.chapter).toSet();
+    for (final chapter in chapters) {
+      if (!covered.contains(chapter.index)) {
+        toc.add(EpubTocEntry(title: chapter.title, chapter: chapter.index));
+      }
+    }
+    toc.sort((a, b) => a.chapter.compareTo(b.chapter));
 
     return EpubDocument(
       title: title.isEmpty ? '未命名' : title,
       author: author,
       chapters: chapters,
+      toc: toc,
     );
   }
 
-  XmlDocument? _tryParse(String raw) {
-    if (raw.isEmpty) return null;
-    try {
-      return XmlDocument.parse(raw);
-    } catch (_) {
-      return null;
-    }
-  }
-
-  List<String> _extractParagraphs(String raw) {
+  List<EpubBlock> _extractBlocks(
+    String raw,
+    String chapterPath,
+    Uint8List? Function(String) readBytes,
+  ) {
     final doc = _tryParse(raw);
-    if (doc == null) return _fallbackParagraphs(raw);
+    if (doc == null) return _fallbackBlocks(raw);
     final bodies = doc.findAllElements('body').toList();
     final body = bodies.isEmpty ? doc.rootElement : bodies.first;
-    final out = <String>[];
-    _walk(body, out);
+    final out = <EpubBlock>[];
+    _walk(body, chapterPath, readBytes, out);
     return out;
   }
 
-  void _walk(XmlElement node, List<String> out) {
+  void _walk(
+    XmlElement node,
+    String chapterPath,
+    Uint8List? Function(String) readBytes,
+    List<EpubBlock> out,
+  ) {
     for (final child in node.children.whereType<XmlElement>()) {
       final tag = child.name.local.toLowerCase();
-      if (tag == 'script' || tag == 'style' || tag == 'img') continue;
-      if (const {'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'li'}
-          .contains(tag)) {
-        final text = _text(child);
-        if (text.isNotEmpty) out.add(text);
+      if (tag == 'script' || tag == 'style') continue;
+      if (tag == 'img' || tag == 'image') {
+        final src = child.getAttribute('src') ??
+            child.getAttribute('xlink:href') ??
+            child.getAttribute('href');
+        if (src == null || src.isEmpty) continue;
+        final resolved = _resolve(_dirName(chapterPath), src);
+        final data = readBytes(resolved);
+        if (data != null && data.isNotEmpty) {
+          out.add(EpubBlock(type: EpubBlockType.image, image: data));
+        }
         continue;
       }
-      _walk(child, out);
+      if (tag == 'p') {
+        out.add(_block(EpubBlockType.paragraph, child));
+        continue;
+      }
+      if (RegExp(r'^h[1-6]$').hasMatch(tag)) {
+        out.add(
+          _block(
+            EpubBlockType.heading,
+            child,
+            level: int.parse(tag.substring(1)),
+          ),
+        );
+        continue;
+      }
+      if (tag == 'blockquote') {
+        out.add(_block(EpubBlockType.quote, child));
+        continue;
+      }
+      if (tag == 'li') {
+        out.add(_block(EpubBlockType.listItem, child));
+        continue;
+      }
+      if (tag == 'pre') {
+        out.add(_block(EpubBlockType.pre, child));
+        continue;
+      }
+      _walk(child, chapterPath, readBytes, out);
+    }
+  }
+
+  EpubBlock _block(EpubBlockType type, XmlElement element, {int level = 0}) {
+    final inlines = <EpubInline>[];
+    _collectInlines(element, inlines);
+    final text = inlines.map((i) => i.text).join().trim();
+    return EpubBlock(
+      type: type,
+      text: text,
+      level: level,
+      inlines: inlines,
+      anchor: element.getAttribute('id'),
+    );
+  }
+
+  void _collectInlines(XmlNode node, List<EpubInline> out) {
+    for (final child in node.children) {
+      if (child is XmlText) {
+        out.add(EpubInline(text: child.value));
+      } else if (child is XmlElement) {
+        final tag = child.name.local.toLowerCase();
+        if (tag == 'br') {
+          out.add(const EpubInline(text: ' '));
+        } else if (tag == 'a') {
+          final text = _text(child);
+          if (text.isNotEmpty) {
+            out.add(EpubInline(text: text, href: child.getAttribute('href')));
+          }
+        } else if (tag == 'img' || tag == 'image') {
+          continue;
+        } else {
+          _collectInlines(child, out);
+        }
+      }
     }
   }
 
@@ -138,12 +250,12 @@ class EpubParserService {
     return buffer.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
-  List<String> _fallbackParagraphs(String raw) {
+  List<EpubBlock> _fallbackBlocks(String raw) {
     final stripped = raw
         .replaceAll(
-            RegExp(r'<(script|style)[^>]*>[\s\S]*?</\1>', caseSensitive: false),
-            ' ',
-          )
+          RegExp(r'<(script|style)[^>]*>[\s\S]*?</\1>', caseSensitive: false),
+          ' ',
+        )
         .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), ' ')
         .replaceAll(RegExp(r'</p>', caseSensitive: false), '\n')
         .replaceAll(RegExp(r'<[^>]+>'), ' ')
@@ -157,21 +269,89 @@ class EpubParserService {
         .split(RegExp(r'\n+'))
         .map((line) => line.replaceAll(RegExp(r'\s+'), ' ').trim())
         .where((line) => line.isNotEmpty)
+        .map((line) => EpubBlock(type: EpubBlockType.paragraph, text: line))
         .toList();
   }
 
-  String _chapterTitle(String raw, int fallback) {
+  String _chapterTitle(List<EpubBlock> blocks, String raw, int fallback) {
+    for (final block in blocks) {
+      if (block.text.trim().isEmpty) continue;
+      if (block.type == EpubBlockType.heading) return block.text.trim();
+      if (block.text.length <= 80) return block.text.trim();
+      break;
+    }
     final doc = _tryParse(raw);
     if (doc != null) {
-      for (final tag in const ['h1', 'h2', 'h3', 'title']) {
-        final nodes = doc.findAllElements(tag).toList();
-        if (nodes.isNotEmpty) {
-          final text = _text(nodes.first);
-          if (text.isNotEmpty) return text;
-        }
+      final titleNodes = doc.findAllElements('title').toList();
+      if (titleNodes.isNotEmpty) {
+        final text = _text(titleNodes.first);
+        if (text.isNotEmpty) return text;
       }
     }
     return '第 $fallback 章';
+  }
+
+  void _parseNav(
+    String raw,
+    String navPath,
+    Map<String, int> chapterByPath,
+    List<EpubTocEntry> out,
+  ) {
+    final doc = _tryParse(raw);
+    if (doc == null) return;
+    for (final nav in doc.findAllElements('nav')) {
+      final type = nav.getAttribute('epub:type') ?? nav.getAttribute('type');
+      if (type != null && !type.contains('toc')) continue;
+      for (final link in nav.findAllElements('a')) {
+        final href = link.getAttribute('href');
+        final text = _text(link);
+        if (href == null || text.isEmpty) continue;
+        _addTocEntry(href, text, navPath, chapterByPath, out);
+      }
+    }
+  }
+
+  void _parseNcx(
+    String raw,
+    String ncxPath,
+    Map<String, int> chapterByPath,
+    List<EpubTocEntry> out,
+  ) {
+    final doc = _tryParse(raw);
+    if (doc == null) return;
+    for (final navPoint in doc.findAllElements('navPoint')) {
+      final label = navPoint.findAllElements('text').firstOrNull;
+      final content = navPoint.findAllElements('content').firstOrNull;
+      final src = content?.getAttribute('src');
+      final text = label == null ? '' : _text(label);
+      if (src == null || text.isEmpty) continue;
+      _addTocEntry(src, text, ncxPath, chapterByPath, out);
+    }
+  }
+
+  void _addTocEntry(
+    String href,
+    String text,
+    String basePath,
+    Map<String, int> chapterByPath,
+    List<EpubTocEntry> out,
+  ) {
+    final parts = href.split('#');
+    final file = parts.first;
+    final anchor = parts.length > 1 ? parts[1] : null;
+    final resolved = file.isEmpty ? basePath : _resolve(_dirName(basePath), file);
+    final chapter = chapterByPath[resolved];
+    if (chapter == null) return;
+    out.add(EpubTocEntry(title: text, chapter: chapter, anchor: anchor));
+  }
+
+  XmlDocument? _tryParse(String raw) {
+    if (raw.isEmpty) return null;
+    try {
+      return XmlDocument.parse(raw);
+    } catch (_) {
+      return null;
+    }
   }
 
   String _dirName(String path) {
@@ -192,4 +372,11 @@ class EpubParserService {
     }
     return parts.join('/');
   }
+}
+
+class _ManifestItem {
+  const _ManifestItem(this.path, this.mediaType);
+
+  final String path;
+  final String mediaType;
 }

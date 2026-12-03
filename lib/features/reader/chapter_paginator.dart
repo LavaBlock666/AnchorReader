@@ -1,117 +1,135 @@
 import 'package:material_ui/material_ui.dart';
 
-class PaginatedBlock {
-  const PaginatedBlock({
-    required this.paragraph,
+import '../../domain/reader/epub_document.dart';
+
+class PagedEntry {
+  const PagedEntry({
+    required this.block,
+    required this.index,
     required this.text,
-    required this.translation,
+    this.translation = false,
   });
 
-  final int paragraph;
+  final EpubBlock block;
+  final int index;
   final String text;
   final bool translation;
 }
 
 class ChapterPage {
-  const ChapterPage({required this.blocks, required this.firstParagraph});
+  const ChapterPage({required this.entries, required this.firstBlock});
 
-  final List<PaginatedBlock> blocks;
-  final int firstParagraph;
+  final List<PagedEntry> entries;
+  final int firstBlock;
 }
 
 /// Splits one chapter into pages by measuring text with TextPainter.
-///
-/// Pagination only covers the current chapter, which is what mainstream
-/// readers do: neighbouring chapters are laid out when the reader reaches
-/// them. That keeps opening a book and changing font size inexpensive.
+/// Only the current chapter is laid out, matching mainstream readers.
 class ChapterPaginator {
   const ChapterPaginator();
 
   List<ChapterPage> paginate({
-    required List<String> paragraphs,
+    required List<EpubBlock> blocks,
     required Map<int, String> translations,
-    required TextStyle textStyle,
+    required TextStyle Function(EpubBlock) styleFor,
     required TextStyle translationStyle,
     required double width,
     required double height,
-    required double paragraphGap,
-    required double translationGap,
+    required double gap,
   }) {
     final pages = <ChapterPage>[];
-    var blocks = <PaginatedBlock>[];
+    var entries = <PagedEntry>[];
     var used = 0.0;
-    var firstParagraph = 0;
+    var firstBlock = 0;
 
     void flush() {
-      if (blocks.isEmpty) return;
-      pages.add(ChapterPage(blocks: blocks, firstParagraph: firstParagraph));
-      blocks = <PaginatedBlock>[];
+      if (entries.isEmpty) return;
+      pages.add(ChapterPage(entries: entries, firstBlock: firstBlock));
+      entries = <PagedEntry>[];
       used = 0;
     }
 
-    for (var index = 0; index < paragraphs.length; index++) {
-      final full = paragraphs[index];
-      if (full.trim().isEmpty) continue;
-      var remaining = full;
-      var continued = false;
+    for (var index = 0; index < blocks.length; index++) {
+      final block = blocks[index];
+      if (block.type == EpubBlockType.image) {
+        const imageHeight = 240.0;
+        if (used + imageHeight > height && entries.isNotEmpty) {
+          flush();
+          firstBlock = index;
+        }
+        entries.add(PagedEntry(block: block, index: index, text: ''));
+        used += imageHeight + gap;
+        final translated = translations[index];
+        if (translated != null) {
+          final tHeight = _measure(translated, translationStyle, width - 30) + 16;
+          if (used + tHeight > height) flush();
+          entries.add(
+            PagedEntry(
+              block: block,
+              index: index,
+              text: translated,
+              translation: true,
+            ),
+          );
+          used += tHeight;
+        }
+        if (used >= height) flush();
+        continue;
+      }
+
+      final style = styleFor(block);
+      var remaining = block.text.trim();
+      if (remaining.isEmpty) continue;
+      var firstPiece = true;
       while (remaining.isNotEmpty) {
-        final available = height - used - (blocks.isEmpty ? 0 : paragraphGap);
-        if (available < textStyle.fontSize! * 1.6) {
+        final available = height - used - (entries.isEmpty ? 0 : gap);
+        if (available < style.fontSize! * 1.4) {
           flush();
-          firstParagraph = index;
-          continued = false;
+          firstBlock = index;
           continue;
         }
-        final fit = _fitPrefix(remaining, textStyle, width, available);
-        if (fit.isEmpty) {
+        final piece = _fitPrefix(remaining, style, width, available);
+        if (piece.isEmpty) {
           flush();
-          firstParagraph = index;
-          continued = false;
+          firstBlock = index;
           continue;
         }
-        final text = fit;
-        blocks.add(
-          PaginatedBlock(
-            paragraph: index,
-            text: text,
-            translation: false,
+        entries.add(
+          PagedEntry(
+            block: block,
+            index: index,
+            text: firstPiece ? piece : piece,
           ),
         );
-        used += _measure(text, textStyle, width) + paragraphGap;
-        final rest = remaining.substring(text.length).trimLeft();
-        if (rest.isEmpty) {
-          remaining = '';
-          if (translations.containsKey(index)) {
-            final translated = translations[index]!;
-            final tHeight = _measure(translated, translationStyle, width - 30) +
-                16;
-            if (used + translationGap + tHeight > height) {
-              flush();
-              firstParagraph = index;
-            }
-            blocks.add(
-              PaginatedBlock(
-                paragraph: index,
-                text: translated,
-                translation: true,
-              ),
-            );
-            used += translationGap + tHeight;
-          }
-        } else {
-          remaining = rest;
-          continued = true;
+        used += _measure(piece, style, width) + gap;
+        remaining = remaining.substring(piece.length).trimLeft();
+        firstPiece = false;
+        if (remaining.isNotEmpty) {
           flush();
-          firstParagraph = index;
+          firstBlock = index;
         }
       }
-      if (continued && remaining.isEmpty) {
-        // Continuation pages keep the same paragraph index.
+      final translated = translations[index];
+      if (translated != null) {
+        final tHeight = _measure(translated, translationStyle, width - 30) + 16;
+        if (used + tHeight > height) {
+          flush();
+          firstBlock = index;
+        }
+        entries.add(
+          PagedEntry(
+            block: block,
+            index: index,
+            text: translated,
+            translation: true,
+          ),
+        );
+        used += tHeight + gap;
       }
     }
     flush();
     if (pages.isEmpty) {
-      pages.add(ChapterPage(blocks: const [], firstParagraph: 0));
+      pages.add(const ChapterPage(entries: [], firstBlock: 0));
     }
     return pages;
   }
@@ -122,15 +140,13 @@ class ChapterPaginator {
     var high = text.length;
     while (low < high) {
       final mid = (low + high + 1) ~/ 2;
-      final candidate = text.substring(0, mid);
-      if (_measure(candidate, style, width) <= height) {
+      if (_measure(text.substring(0, mid), style, width) <= height) {
         low = mid;
       } else {
         high = mid - 1;
       }
     }
     if (low <= 0) return '';
-    // Prefer a word boundary.
     var cut = low;
     final boundary = text.lastIndexOf(RegExp(r'\s'), cut);
     if (boundary > cut ~/ 2) cut = boundary;

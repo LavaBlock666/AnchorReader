@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/shelf_book.dart';
@@ -10,8 +11,8 @@ import '../../data/services/translation_service.dart';
 import '../../domain/reader/epub_document.dart';
 import 'chapter_paginator.dart';
 
-/// Self-rendered reader: chapters are parsed once into paragraphs and drawn by
-/// Flutter. Supports continuous scrolling and measured paging.
+/// Self-rendered reader. Chapters are parsed once into rich blocks (text,
+/// headings, quotes, lists, images) and drawn by Flutter.
 class CanvasReaderPage extends StatefulWidget {
   const CanvasReaderPage({
     super.key,
@@ -39,6 +40,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   final _keys = <String, GlobalKey>{};
   final _translations = <String, String>{};
   final _busy = <String>{};
+  final _recognizers = <TapGestureRecognizer>[];
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
 
   EpubDocument? _doc;
   String? _error;
@@ -52,10 +55,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   PageController? _pageController;
   int _controllerChapter = -1;
   List<ChapterPage> _pages = const [];
-  double _pageAreaWidth = 0;
-  double _pageAreaHeight = 0;
   int _pagesRevision = -1;
+  double _pageWidth = 0;
+  double _pageHeight = 0;
   bool _pagesScheduled = false;
+  bool _tocOpen = false;
 
   @override
   void initState() {
@@ -70,6 +74,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   void dispose() {
     _scroll.dispose();
     _pageController?.dispose();
+    for (final recognizer in _recognizers) {
+      recognizer.dispose();
+    }
     super.dispose();
   }
 
@@ -86,7 +93,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_verticalScroll) {
-          _jumpTo(locator ?? const EpubLocator(chapter: 0, paragraph: 0));
+          _jumpToBlock(locator?.chapter ?? 0, locator?.paragraph ?? 0);
         }
       });
     } catch (error) {
@@ -94,19 +101,75 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     }
   }
 
-  void _jumpTo(EpubLocator locator) {
-    _chapterIndex = locator.chapter.clamp(
-      0,
-      (_doc?.chapters.length ?? 1) - 1,
-    );
-    final key = _keys[locator.encode()];
-    final context = key?.currentContext;
-    if (context == null) return;
-    Scrollable.ensureVisible(
-      context,
-      duration: const Duration(milliseconds: 1),
-      alignment: 0.02,
-    );
+  String _blockKey(int chapter, int index) => 'b:$chapter:$index';
+
+  void _jumpToBlock(int chapter, int index) {
+    final target = chapter.clamp(0, (_doc?.chapters.length ?? 1) - 1);
+    final doc = _doc;
+    if (doc != null && target < doc.chapters.length) {
+      _chapterTitle = doc.chapters[target].title;
+    }
+    setState(() {
+      _chapterIndex = target;
+      _pageIndex = 0;
+      _controllerChapter = -1;
+      _pagesRevision = -1;
+    });
+    if (!_verticalScroll) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final key = _keys[_blockKey(target, index)];
+      final context = key?.currentContext;
+      if (context != null) {
+        Scrollable.ensureVisible(
+          context,
+          duration: const Duration(milliseconds: 120),
+          alignment: 0.02,
+        );
+      } else if (_scroll.hasClients) {
+        _scroll.jumpTo(0);
+      }
+    });
+  }
+
+  Future<void> _openHref(String href) async {
+    final doc = _doc;
+    if (doc == null) return;
+    final chapter = doc.chapters[_chapterIndex];
+    final parts = href.split('#');
+    final anchor = parts.length > 1 ? parts[1] : null;
+    var targetChapter = _chapterIndex;
+    if (parts.first.isNotEmpty) {
+      final path = _resolve(_dirName(chapter.href), parts.first);
+      final index = doc.chapters.indexWhere((c) => c.href == path);
+      if (index < 0) return;
+      targetChapter = index;
+    }
+    var blockIndex = 0;
+    if (anchor != null) {
+      final blocks = doc.chapters[targetChapter].blocks;
+      final found = blocks.indexWhere((b) => b.anchor == anchor);
+      if (found >= 0) blockIndex = found;
+    }
+    _jumpToBlock(targetChapter, blockIndex);
+  }
+
+  String _dirName(String path) {
+    final i = path.lastIndexOf('/');
+    return i <= 0 ? '' : path.substring(0, i);
+  }
+
+  String _resolve(String base, String href) {
+    final parts = <String>[
+      if (base.isNotEmpty) ...base.split('/'),
+    ];
+    for (final part in href.split('/')) {
+      if (part == '..') {
+        if (parts.isNotEmpty) parts.removeLast();
+      } else if (part != '.' && part.isNotEmpty) {
+        parts.add(part);
+      }
+    }
+    return parts.join('/');
   }
 
   void _onScroll() {
@@ -135,7 +198,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       final box = context.findRenderObject() as RenderBox?;
       if (box == null || !box.hasSize) continue;
       final top = box.localToGlobal(Offset.zero).dy;
-      if (top >= 60) return EpubLocator.parse(entry.key);
+      if (top >= 60) {
+        final parts = entry.key.split(':');
+        final chapter = int.tryParse(parts[1]);
+        final index = int.tryParse(parts[2]);
+        if (chapter != null && index != null) {
+          return EpubLocator(chapter: chapter, paragraph: index);
+        }
+      }
     }
     return null;
   }
@@ -145,11 +215,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     if (doc == null || doc.chapters.isEmpty) return 0;
     final done = doc.chapters
         .take(locator.chapter)
-        .fold<int>(0, (sum, chapter) => sum + chapter.paragraphs.length);
-    final total = doc.chapters.fold<int>(
-      0,
-      (sum, chapter) => sum + chapter.paragraphs.length,
-    );
+        .fold<int>(0, (sum, c) => sum + c.blocks.length);
+    final total = doc.chapters.fold<int>(0, (sum, c) => sum + c.blocks.length);
     return total == 0 ? 0 : (done + locator.paragraph) / total;
   }
 
@@ -218,21 +285,18 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   }
 
   Future<void> _toggleFlow() async {
-    final locator = _verticalScroll
-        ? _topLocator()
-        : _currentPagedLocator();
+    final locator = _verticalScroll ? _topLocator() : _currentPagedLocator();
+    if (locator != null) _chapterIndex = locator.chapter;
     setState(() {
       _verticalScroll = !_verticalScroll;
       _pagesRevision = -1;
-      if (!_verticalScroll && locator != null) {
-        _chapterIndex = locator.chapter;
-        _pageIndex = 0;
-      }
+      _pageIndex = 0;
+      _controllerChapter = -1;
     });
     await widget.repository.setVerticalScroll(_verticalScroll);
     if (_verticalScroll && locator != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _jumpTo(locator);
+        _jumpToBlock(locator.chapter, locator.paragraph);
       });
     }
   }
@@ -242,7 +306,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     final index = _pageIndex.clamp(0, _pages.length - 1);
     return EpubLocator(
       chapter: _chapterIndex,
-      paragraph: _pages[index].firstParagraph,
+      paragraph: _pages[index].firstBlock,
     );
   }
 
@@ -251,6 +315,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     final doc = _doc;
     final theme = Theme.of(context);
     return Scaffold(
+      key: _scaffoldKey,
       appBar: AppBar(
         title: Text(
           _chapterTitle.isEmpty ? widget.book.title : _chapterTitle,
@@ -258,11 +323,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
         ),
         actions: [
           IconButton(
+            tooltip: '目录',
+            onPressed: doc == null
+                ? null
+                : () => _scaffoldKey.currentState?.openDrawer(),
+            icon: const Icon(Icons.list),
+          ),
+          IconButton(
             tooltip: _verticalScroll ? '左右翻页' : '上下滚动',
             onPressed: _toggleFlow,
-            icon: Icon(
-              _verticalScroll ? Icons.menu_book : Icons.swap_vert,
-            ),
+            icon: Icon(_verticalScroll ? Icons.menu_book : Icons.swap_vert),
           ),
           IconButton(
             tooltip: '字号',
@@ -271,6 +341,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
           ),
         ],
       ),
+      drawer: doc == null ? null : _buildToc(doc, theme),
+      onDrawerChanged: (open) {
+        if (!open && _tocOpen) setState(() => _tocOpen = false);
+      },
       body: _error != null
           ? Center(child: Text('解析失败：${_error ?? ''}'))
           : doc == null
@@ -278,7 +352,82 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
               : _verticalScroll
                   ? _buildScroll(doc, theme)
                   : _buildPaged(doc, theme),
-      bottomNavigationBar: _verticalScroll ? null : _buildPageBar(theme),
+      bottomNavigationBar:
+          _verticalScroll ? _buildChapterBar(theme) : _buildPageBar(theme),
+    );
+  }
+
+  Widget _buildToc(EpubDocument doc, ThemeData theme) {
+    return Drawer(
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text('目录', style: theme.textTheme.titleLarge),
+            ),
+            Expanded(
+              child: ListView.builder(
+                itemCount: doc.toc.length,
+                itemBuilder: (context, index) {
+                  final entry = doc.toc[index];
+                  return ListTile(
+                    dense: true,
+                    title: Text(
+                      entry.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () {
+                      Navigator.of(context).maybePop();
+                      setState(() => _tocOpen = false);
+                      var block = 0;
+                      if (entry.anchor != null) {
+                        final found = doc.chapters[entry.chapter].blocks
+                            .indexWhere((b) => b.anchor == entry.anchor);
+                        if (found >= 0) block = found;
+                      }
+                      _jumpToBlock(entry.chapter, block);
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildChapterBar(ThemeData theme) {
+    final doc = _doc;
+    final count = doc?.chapters.length ?? 1;
+    return SafeArea(
+      top: false,
+      child: Row(
+        children: [
+          IconButton(
+            onPressed: _chapterIndex <= 0
+                ? null
+                : () => _jumpToBlock(_chapterIndex - 1, 0),
+            icon: const Icon(Icons.chevron_left),
+          ),
+          Expanded(
+            child: Text(
+              '第 ${_chapterIndex + 1} / $count 章',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+          IconButton(
+            onPressed: _chapterIndex >= count - 1
+                ? null
+                : () => _jumpToBlock(_chapterIndex + 1, 0),
+            icon: const Icon(Icons.chevron_right),
+          ),
+        ],
+      ),
     );
   }
 
@@ -323,19 +472,18 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     if (chapter < 0 || chapter >= doc.chapters.length) return;
     setState(() {
       _chapterIndex = chapter;
-      _pageIndex = delta > 0 ? 0 : 99999;
+      _pageIndex = delta > 0 ? 0 : 0;
       _pagesRevision = -1;
       _controllerChapter = -1;
     });
   }
 
   Widget _buildScroll(EpubDocument doc, ThemeData theme) {
-    final items = <_Item>[];
-    for (final chapter in doc.chapters) {
-      items.add(_Item.header(chapter));
-      for (var i = 0; i < chapter.paragraphs.length; i++) {
-        items.add(_Item.paragraph(chapter, i));
-      }
+    final chapter = doc.chapters[_chapterIndex.clamp(0, doc.chapters.length - 1)];
+    _chapterTitle = chapter.title;
+    final items = <_ScrollItem>[_ScrollItem.header(null)];
+    for (var i = 0; i < chapter.blocks.length; i++) {
+      items.add(_ScrollItem.block(chapter, i));
     }
     return ListView.builder(
       controller: _scroll,
@@ -343,18 +491,19 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       itemCount: items.length,
       itemBuilder: (context, index) {
         final item = items[index];
-        final chapter = item.chapter;
-        if (chapter == null) return const SizedBox.shrink();
-        if (item.header) {
-          _chapterTitle = chapter.title;
+        if (index == 0) {
           return _chapterHeader(chapter, theme);
         }
-        return _paragraph(
-          chapter,
-          item.paragraph,
-          theme,
-          key: true,
-          margin: 7,
+        final itemChapter = item.chapter;
+        if (itemChapter == null) return const SizedBox.shrink();
+        final block = itemChapter.blocks[item.block];
+        final key = _keys.putIfAbsent(
+          _blockKey(itemChapter.index, item.block),
+          GlobalKey.new,
+        );
+        return KeyedSubtree(
+          key: key,
+          child: _blockView(itemChapter, block, item.block, theme),
         );
       },
     );
@@ -372,35 +521,106 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     );
   }
 
-  Widget _paragraph(
+  Widget _blockView(
     EpubChapter chapter,
+    EpubBlock block,
     int index,
-    ThemeData theme, {
-    bool key = false,
-    double margin = 7,
-    String? overrideText,
-  }) {
+    ThemeData theme,
+  ) {
     final locator = EpubLocator(chapter: chapter.index, paragraph: index);
-    final text = overrideText ?? chapter.paragraphs[index];
     final translation = _translations[locator.encode()];
     final busy = _busy.contains(locator.encode());
-    final child = Padding(
-      padding: EdgeInsets.symmetric(vertical: margin),
+    final base = theme.textTheme.bodyLarge?.copyWith(
+      fontSize: _fontSize,
+      height: 1.7,
+    );
+    Widget content;
+    switch (block.type) {
+      case EpubBlockType.heading:
+        content = Text(
+          block.text,
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontSize: _fontSize * 1.25,
+            fontWeight: FontWeight.w600,
+          ),
+        );
+        break;
+      case EpubBlockType.quote:
+        content = Container(
+          padding: const EdgeInsets.only(left: 12),
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(width: 3, color: theme.dividerColor),
+            ),
+          ),
+          child: Text(block.text, style: base?.copyWith(fontStyle: FontStyle.italic)),
+        );
+        break;
+      case EpubBlockType.listItem:
+        content = Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('• ', style: base),
+            Expanded(child: Text(block.text, style: base)),
+          ],
+        );
+        break;
+      case EpubBlockType.pre:
+        content = Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(8),
+          color: theme.colorScheme.surfaceContainerHighest,
+          child: Text(
+            block.text,
+            style: base?.copyWith(fontFamily: 'monospace', fontSize: _fontSize * 0.9),
+          ),
+        );
+        break;
+      case EpubBlockType.image:
+        content = Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 420),
+            child: Image.memory(
+              block.image!,
+              fit: BoxFit.contain,
+              errorBuilder: (context, error, stack) => const SizedBox.shrink(),
+            ),
+          ),
+        );
+        break;
+      case EpubBlockType.paragraph:
+        content = _richText(block, base, theme);
+        break;
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: () => _toggleTranslation(locator, text),
-            child: Text(
-              text,
-              style: theme.textTheme.bodyLarge?.copyWith(
-                fontSize: _fontSize,
-                height: 1.7,
+            onTap: block.type == EpubBlockType.image
+                ? null
+                : () => _toggleTranslation(locator, block.text),
+            child: content,
+          ),
+          if (translation != null)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest,
+                border: Border(
+                  left: BorderSide(width: 3, color: theme.colorScheme.primary),
+                ),
+              ),
+              child: Text(
+                translation,
+                style: theme.textTheme.bodyMedium?.copyWith(height: 1.6),
               ),
             ),
-          ),
-          if (translation != null) _translationBox(translation, theme),
           if (busy)
             const Padding(
               padding: EdgeInsets.only(top: 6),
@@ -409,27 +629,36 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
         ],
       ),
     );
-    if (!key) return child;
-    final globalKey = _keys.putIfAbsent(locator.encode(), GlobalKey.new);
-    return KeyedSubtree(key: globalKey, child: child);
   }
 
-  Widget _translationBox(String translation, ThemeData theme) {
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.only(top: 6),
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
-        border: Border(
-          left: BorderSide(width: 3, color: theme.colorScheme.primary),
+  Widget _richText(EpubBlock block, TextStyle? base, ThemeData theme) {
+    if (block.inlines.isEmpty) {
+      return Text(block.text, style: base);
+    }
+    final spans = <InlineSpan>[];
+    for (final inline in block.inlines) {
+      final href = inline.href;
+      if (href == null) {
+        spans.add(TextSpan(text: inline.text));
+        continue;
+      }
+      final recognizer = TapGestureRecognizer()
+        ..onTap = () {
+          unawaited(_openHref(href));
+        };
+      _recognizers.add(recognizer);
+      spans.add(
+        TextSpan(
+          text: inline.text,
+          recognizer: recognizer,
+          style: TextStyle(
+            color: theme.colorScheme.primary,
+            decoration: TextDecoration.underline,
+          ),
         ),
-      ),
-      child: Text(
-        translation,
-        style: theme.textTheme.bodyMedium?.copyWith(height: 1.6),
-      ),
-    );
+      );
+    }
+    return Text.rich(TextSpan(style: base, children: spans));
   }
 
   Widget _buildPaged(EpubDocument doc, ThemeData theme) {
@@ -458,8 +687,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
             setState(() => _pageIndex = index);
             final locator = EpubLocator(
               chapter: _chapterIndex,
-              paragraph: _pages[index].firstParagraph,
+              paragraph: _pages[index].firstBlock,
             );
+            if (_pages[index].entries.isNotEmpty) {
+              _chapterTitle = chapter.title;
+            }
             unawaited(
               widget.repository.saveProgress(
                 bookId: widget.book.id,
@@ -476,26 +708,67 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final block in page.blocks)
-                    if (block.translation)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4, bottom: 10),
-                        child: _translationBox(block.text, theme),
-                      )
-                    else
-                      _paragraph(
-                        chapter,
-                        block.paragraph,
-                        theme,
-                        margin: 6,
-                        overrideText: block.text,
-                      ),
+                  for (final entry in page.entries)
+                    _pagedEntry(chapter, entry, theme),
                 ],
               ),
             );
           },
         );
       },
+    );
+  }
+
+  Widget _pagedEntry(EpubChapter chapter, PagedEntry entry, ThemeData theme) {
+    if (entry.translation) {
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 4, bottom: 10),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest,
+          border: Border(
+            left: BorderSide(width: 3, color: theme.colorScheme.primary),
+          ),
+        ),
+        child: Text(
+          entry.text,
+          style: theme.textTheme.bodyMedium?.copyWith(height: 1.6),
+        ),
+      );
+    }
+    final block = entry.block;
+    if (block.type == EpubBlockType.image) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 220),
+          child: Image.memory(block.image!, fit: BoxFit.contain),
+        ),
+      );
+    }
+    final base = theme.textTheme.bodyLarge?.copyWith(
+      fontSize: _fontSize,
+      height: 1.7,
+    );
+    final style = block.type == EpubBlockType.heading
+        ? base?.copyWith(
+            fontSize: _fontSize * 1.2,
+            fontWeight: FontWeight.w600,
+          )
+        : block.type == EpubBlockType.pre
+            ? base?.copyWith(fontFamily: 'monospace', fontSize: _fontSize * 0.9)
+            : base;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _toggleTranslation(
+        EpubLocator(chapter: chapter.index, paragraph: entry.index),
+        block.text,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Text(entry.text, style: style),
+      ),
     );
   }
 
@@ -513,18 +786,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       _translations.length,
     );
     if (revision == _pagesRevision &&
-        width == _pageAreaWidth &&
-        height == _pageAreaHeight) {
+        width == _pageWidth &&
+        height == _pageHeight) {
       return;
     }
     _pagesRevision = revision;
-    _pageAreaWidth = width;
-    _pageAreaHeight = height;
-    final textStyle = theme.textTheme.bodyLarge!.copyWith(
-      fontSize: _fontSize,
-      height: 1.7,
-    );
-    final translationStyle = theme.textTheme.bodyMedium!.copyWith(height: 1.6);
+    _pageWidth = width;
+    _pageHeight = height;
     final translations = <int, String>{};
     for (final entry in _translations.entries) {
       final locator = EpubLocator.parse(entry.key);
@@ -532,18 +800,33 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
         translations[locator.paragraph] = entry.value;
       }
     }
-    final previousCount = _pages.length;
+    final base = theme.textTheme.bodyLarge!.copyWith(
+      fontSize: _fontSize,
+      height: 1.7,
+    );
+    final translationStyle = theme.textTheme.bodyMedium!.copyWith(height: 1.6);
+    final previous = _pages.length;
     _pages = _paginator.paginate(
-      paragraphs: chapter.paragraphs,
+      blocks: chapter.blocks,
       translations: translations,
-      textStyle: textStyle,
+      styleFor: (block) {
+        if (block.type == EpubBlockType.heading) {
+          return base.copyWith(
+            fontSize: _fontSize * 1.2,
+            fontWeight: FontWeight.w600,
+          );
+        }
+        if (block.type == EpubBlockType.pre) {
+          return base.copyWith(fontFamily: 'monospace', fontSize: _fontSize * 0.9);
+        }
+        return base;
+      },
       translationStyle: translationStyle,
       width: width,
       height: height,
-      paragraphGap: 12,
-      translationGap: 10,
+      gap: 10,
     );
-    if (_pages.length != previousCount && !_pagesScheduled) {
+    if (_pages.length != previous && !_pagesScheduled) {
       _pagesScheduled = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _pagesScheduled = false;
@@ -553,15 +836,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   }
 }
 
-class _Item {
-  const _Item._({this.chapter, this.paragraph = 0, this.header = false});
+class _ScrollItem {
+  const _ScrollItem._({this.chapter, this.block = 0, this.header = false});
 
-  factory _Item.header(EpubChapter chapter) =>
-      _Item._(chapter: chapter, header: true);
-  factory _Item.paragraph(EpubChapter chapter, int index) =>
-      _Item._(chapter: chapter, paragraph: index);
+  factory _ScrollItem.header(EpubChapter? chapter) =>
+      _ScrollItem._(chapter: chapter, header: true);
+  factory _ScrollItem.block(EpubChapter chapter, int index) =>
+      _ScrollItem._(chapter: chapter, block: index);
 
   final EpubChapter? chapter;
-  final int paragraph;
+  final int block;
   final bool header;
 }

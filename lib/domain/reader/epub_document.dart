@@ -1,19 +1,61 @@
-/// Lightweight, renderer-agnostic EPUB content model.
-///
-/// The custom reader renders these paragraphs directly in Flutter, so the
-/// locator is chapter/paragraph based instead of a DOM CFI.
+import 'dart:typed_data';
+
+enum EpubBlockType { paragraph, heading, quote, listItem, pre, image }
+
+class EpubInline {
+  const EpubInline({required this.text, this.href});
+
+  final String text;
+  final String? href;
+}
+
+class EpubBlock {
+  const EpubBlock({
+    required this.type,
+    this.text = '',
+    this.inlines = const [],
+    this.level = 0,
+    this.anchor,
+    this.image,
+  });
+
+  final EpubBlockType type;
+  final String text;
+  final List<EpubInline> inlines;
+  final int level;
+  final String? anchor;
+  final Uint8List? image;
+}
+
 class EpubChapter {
   const EpubChapter({
     required this.index,
     required this.href,
     required this.title,
-    required this.paragraphs,
+    required this.blocks,
   });
 
   final int index;
   final String href;
   final String title;
-  final List<String> paragraphs;
+  final List<EpubBlock> blocks;
+
+  List<String> get paragraphs => [
+        for (final block in blocks)
+          if (block.type != EpubBlockType.image) block.text,
+      ];
+}
+
+class EpubTocEntry {
+  const EpubTocEntry({
+    required this.title,
+    required this.chapter,
+    this.anchor,
+  });
+
+  final String title;
+  final int chapter;
+  final String? anchor;
 }
 
 class EpubDocument {
@@ -21,11 +63,13 @@ class EpubDocument {
     required this.title,
     required this.author,
     required this.chapters,
+    required this.toc,
   });
 
   final String title;
   final String author;
   final List<EpubChapter> chapters;
+  final List<EpubTocEntry> toc;
 }
 
 class EpubLocator {
