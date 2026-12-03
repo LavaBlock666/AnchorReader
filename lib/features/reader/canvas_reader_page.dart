@@ -535,10 +535,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     final translation = _translations[locator.encode()];
     final busy = _busy.contains(locator.encode());
     final base = theme.textTheme.bodyLarge?.copyWith(
-      fontSize: _fontSize,
+      fontSize: _fontSize * block.fontScale,
       height: 1.7,
     );
-    final align = block.centered ? TextAlign.center : TextAlign.start;
+    final align = switch (block.align) {
+      'center' => TextAlign.center,
+      'right' => TextAlign.end,
+      'justify' => TextAlign.justify,
+      _ => block.centered ? TextAlign.center : TextAlign.start,
+    };
     Widget content;
     switch (block.type) {
       case EpubBlockType.heading:
@@ -587,6 +592,36 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
           ),
         );
         break;
+      case EpubBlockType.tableRow:
+        content = Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final cell in block.cells)
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    style: base,
+                    children: [
+                      for (final run in cell)
+                        TextSpan(
+                          text: run.text,
+                          style: TextStyle(
+                            fontWeight:
+                                run.bold ? FontWeight.bold : null,
+                            fontStyle:
+                                run.italic ? FontStyle.italic : null,
+                            decoration: run.underline
+                                ? TextDecoration.underline
+                                : null,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        );
+        break;
       case EpubBlockType.image:
         content = Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
@@ -605,7 +640,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
         break;
     }
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
+      padding: EdgeInsets.only(
+        top: 7 + block.marginTopEm * _fontSize,
+        bottom: 7,
+        left: block.indentEm * _fontSize,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -661,6 +700,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
             style: TextStyle(
               fontWeight: inline.bold ? FontWeight.bold : null,
               fontStyle: inline.italic ? FontStyle.italic : null,
+              decoration:
+                  inline.underline ? TextDecoration.underline : null,
+              fontSize: (base?.fontSize ?? _fontSize) * inline.fontScale,
             ),
           ),
         );
@@ -680,6 +722,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
             decoration: TextDecoration.underline,
             fontWeight: inline.bold ? FontWeight.bold : null,
             fontStyle: inline.italic ? FontStyle.italic : null,
+            fontSize: (base?.fontSize ?? _fontSize) * inline.fontScale,
           ),
         ),
       );
@@ -777,7 +820,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       );
     }
     final base = theme.textTheme.bodyLarge?.copyWith(
-      fontSize: _fontSize,
+      fontSize: _fontSize * block.fontScale,
       height: 1.7,
     );
     final style = block.type == EpubBlockType.heading

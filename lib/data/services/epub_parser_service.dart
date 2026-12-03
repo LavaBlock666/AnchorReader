@@ -79,6 +79,12 @@ class EpubParserService {
       if (local == 'creator' && author.isEmpty) author = _text(element);
     }
 
+    final cssRules = <String, Map<String, String>>{};
+    for (final item in manifest.values) {
+      if (!item.path.toLowerCase().endsWith('.css')) continue;
+      _loadCss(readText(item.path), cssRules);
+    }
+
     final spineIds = <String>[];
     for (final itemref in opf.findAllElements('itemref')) {
       final idref = itemref.getAttribute('idref');
@@ -93,7 +99,7 @@ class EpubParserService {
       final item = manifest[id]!;
       final raw = readText(item.path);
       if (raw.isEmpty) continue;
-      final blocks = _extractBlocks(raw, item.path, readBytes)
+      final blocks = _extractBlocks(raw, item.path, readBytes, cssRules)
           .where(
             (b) => b.type == EpubBlockType.image || b.text.trim().isNotEmpty,
           )
@@ -179,13 +185,14 @@ class EpubParserService {
     String raw,
     String chapterPath,
     Uint8List? Function(String) readBytes,
+    Map<String, Map<String, String>> css,
   ) {
     final doc = _tryParse(raw);
     if (doc == null) return _fallbackBlocks(raw);
     final bodies = doc.findAllElements('body').toList();
     final body = bodies.isEmpty ? doc.rootElement : bodies.first;
     final out = <EpubBlock>[];
-    _walk(body, chapterPath, readBytes, out);
+    _walk(body, chapterPath, readBytes, out, css);
     return out;
   }
 
@@ -194,6 +201,7 @@ class EpubParserService {
     String chapterPath,
     Uint8List? Function(String) readBytes,
     List<EpubBlock> out,
+    Map<String, Map<String, String>> css,
   ) {
     for (final child in node.children.whereType<XmlElement>()) {
       final tag = child.name.local.toLowerCase();
@@ -210,10 +218,33 @@ class EpubParserService {
         }
         continue;
       }
+      if (tag == 'table') {
+        for (final row in child.findAllElements('tr')) {
+          final cells = <List<EpubInline>>[];
+          for (final cell in row.children.whereType<XmlElement>()) {
+            final name = cell.name.local.toLowerCase();
+            if (name != 'td' && name != 'th') continue;
+            final runs = <EpubInline>[];
+            _collectInlines(cell, runs, css);
+            cells.add(runs);
+          }
+          if (cells.isEmpty) continue;
+          out.add(
+            EpubBlock(
+              type: EpubBlockType.tableRow,
+              text: cells
+                  .map((runs) => runs.map((r) => r.text).join().trim())
+                  .join('  '),
+              cells: cells,
+            ),
+          );
+        }
+        continue;
+      }
       if (tag == 'p') {
         _appendImages(child, chapterPath, readBytes, out);
         if (_hasText(child)) {
-          out.add(_block(EpubBlockType.paragraph, child));
+          out.add(_block(EpubBlockType.paragraph, child, css));
         }
         continue;
       }
@@ -222,6 +253,7 @@ class EpubParserService {
           _block(
             EpubBlockType.heading,
             child,
+            css,
             level: int.parse(tag.substring(1)),
           ),
         );
@@ -229,33 +261,24 @@ class EpubParserService {
       }
       if (tag == 'blockquote') {
         _appendImages(child, chapterPath, readBytes, out);
-        if (_hasText(child)) out.add(_block(EpubBlockType.quote, child));
+        if (_hasText(child)) out.add(_block(EpubBlockType.quote, child, css));
         continue;
       }
       if (tag == 'li') {
-        out.add(_block(EpubBlockType.listItem, child));
+        out.add(_block(EpubBlockType.listItem, child, css));
         continue;
       }
       if (tag == 'pre') {
         _appendImages(child, chapterPath, readBytes, out);
-        if (_hasText(child)) out.add(_block(EpubBlockType.pre, child));
+        if (_hasText(child)) out.add(_block(EpubBlockType.pre, child, css));
         continue;
       }
       final before = out.length;
-      _walk(child, chapterPath, readBytes, out);
+      _walk(child, chapterPath, readBytes, out, css);
       if (out.length == before) {
         final text = _text(child);
         if (text.trim().isNotEmpty) {
-          out.add(
-            EpubBlock(
-              type: EpubBlockType.paragraph,
-              text: text.trim(),
-              inlines: [EpubInline(text: text.trim())],
-              centered: (child.getAttribute('style') ?? '')
-                  .toLowerCase()
-                  .contains('center'),
-            ),
-          );
+          out.add(_block(EpubBlockType.paragraph, child, css));
         }
       }
     }
@@ -287,74 +310,181 @@ class EpubParserService {
 
   bool _hasText(XmlElement element) {
     final inlines = <EpubInline>[];
-    _collectInlines(element, inlines);
+    _collectInlines(element, inlines, const {});
     return inlines.map((i) => i.text).join().trim().isNotEmpty;
   }
 
-  EpubBlock _block(EpubBlockType type, XmlElement element, {int level = 0}) {
+  EpubBlock _block(
+    EpubBlockType type,
+    XmlElement element,
+    Map<String, Map<String, String>> css, {
+    int level = 0,
+  }) {
     final inlines = <EpubInline>[];
-    _collectInlines(element, inlines);
+    _collectInlines(element, inlines, css);
     final text = inlines.map((i) => i.text).join().trim();
-    final style = (element.getAttribute('style') ?? '').toLowerCase();
-    final align = (element.getAttribute('align') ?? '').toLowerCase();
-    final klass = (element.getAttribute('class') ?? '').toLowerCase();
-    final centered = style.contains('text-align:center') ||
-        style.contains('text-align: center') ||
-        align == 'center' ||
-        klass.contains('center') ||
-        klass.contains('title');
+    final style = _styleOf(element, css);
+    final align = (style['text-align'] ?? element.getAttribute('align') ?? '')
+        .toLowerCase();
+    final indent = style['text-indent'];
+    final margin = style['margin'] ?? style['margin-top'];
+    final fontSize = style['font-size'];
     return EpubBlock(
       type: type,
       text: text,
       level: level,
       inlines: inlines,
       anchor: element.getAttribute('id'),
-      centered: centered,
+      centered: align == 'center',
+      align: align.isEmpty ? null : align,
+      indentEm: _toEm(indent),
+      marginTopEm: _toEm(margin?.split(' ').first),
+      fontScale: _fontScale(fontSize),
     );
   }
 
-  void _collectInlines(XmlNode node, List<EpubInline> out) {
+  void _collectInlines(
+    XmlNode node,
+    List<EpubInline> out,
+    Map<String, Map<String, String>> css, {
+    bool bold = false,
+    bool italic = false,
+    bool underline = false,
+    double scale = 1,
+  }) {
     for (final child in node.children) {
       if (child is XmlText) {
-        out.add(EpubInline(text: child.value));
+        out.add(
+          EpubInline(
+            text: child.value,
+            bold: bold,
+            italic: italic,
+            underline: underline,
+            fontScale: scale,
+          ),
+        );
       } else if (child is XmlElement) {
         final tag = child.name.local.toLowerCase();
         if (tag == 'br') {
           out.add(const EpubInline(text: ' '));
-        } else if (tag == 'img' || tag == 'image') {
           continue;
-        } else {
-          final bold = tag == 'b' || tag == 'strong';
-          final italic = tag == 'i' || tag == 'em';
-          final before = out.length;
-          _collectInlines(child, out);
-          if (tag == 'a') {
-            final href = child.getAttribute('href');
-            for (var i = before; i < out.length; i++) {
-              final run = out[i];
-              out[i] = EpubInline(
-                text: run.text,
-                href: href ?? run.href,
-                bold: run.bold,
-                italic: run.italic,
-              );
-            }
+        }
+        if (tag == 'img' || tag == 'image') continue;
+        final style = _styleOf(child, css);
+        final weight = style['font-weight'] ?? '';
+        final decoration = style['text-decoration'] ?? '';
+        final childBold = bold ||
+            tag == 'b' ||
+            tag == 'strong' ||
+            weight == 'bold' ||
+            (int.tryParse(weight) ?? 400) >= 600;
+        final childItalic =
+            italic || tag == 'i' || tag == 'em' || style['font-style'] == 'italic';
+        final childUnderline = underline ||
+            tag == 'u' ||
+            decoration.contains('underline');
+        final childScale = scale * _fontScale(style['font-size']);
+        final before = out.length;
+        _collectInlines(
+          child,
+          out,
+          css,
+          bold: childBold,
+          italic: childItalic,
+          underline: childUnderline,
+          scale: childScale,
+        );
+        final href = child.getAttribute('href');
+        if (href != null) {
+          for (var i = before; i < out.length; i++) {
+            final run = out[i];
+            out[i] = EpubInline(
+              text: run.text,
+              href: href,
+              bold: run.bold,
+              italic: run.italic,
+              underline: run.underline,
+              fontScale: run.fontScale,
+            );
           }
-          if (bold || italic) {
-            for (var i = before; i < out.length; i++) {
-              final run = out[i];
-              out[i] = EpubInline(
-                text: run.text,
-                href: run.href,
-                bold: run.bold || bold,
-                italic: run.italic || italic,
-              );
-            }
-          }
-
         }
       }
     }
+  }
+
+  void _loadCss(String raw, Map<String, Map<String, String>> rules) {
+    final cleaned = raw
+        .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), ' ')
+        .replaceAll(RegExp(r'@[^{}]+\{[^{}]*\}'), ' ');
+    for (final match in RegExp(r'([^{}]+)\{([^{}]*)\}').allMatches(cleaned)) {
+      final selectors = match.group(1)!;
+      final declarations = _parseDeclarations(match.group(2)!);
+      if (declarations.isEmpty) continue;
+      for (final rawSelector in selectors.split(',')) {
+        final selector = rawSelector.trim();
+        if (selector.isEmpty || selector.startsWith('@')) continue;
+        rules.putIfAbsent(selector, () => {}).addAll(declarations);
+      }
+    }
+  }
+
+  Map<String, String> _parseDeclarations(String raw) {
+    final out = <String, String>{};
+    for (final part in raw.split(';')) {
+      final index = part.indexOf(':');
+      if (index <= 0) continue;
+      final key = part.substring(0, index).trim().toLowerCase();
+      final value = part.substring(index + 1).trim().toLowerCase();
+      if (key.isNotEmpty && value.isNotEmpty) out[key] = value;
+    }
+    return out;
+  }
+
+  Map<String, String> _styleOf(
+    XmlElement element,
+    Map<String, Map<String, String>> css,
+  ) {
+    final out = <String, String>{};
+    void apply(String selector) {
+      final rule = css[selector];
+      if (rule != null) out.addAll(rule);
+    }
+
+    final tag = element.name.local.toLowerCase();
+    apply(tag);
+    final classes = (element.getAttribute('class') ?? '')
+        .split(RegExp(r'\s+'))
+        .where((value) => value.isNotEmpty);
+    for (final klass in classes) {
+      apply('.$klass');
+      apply('$tag.$klass');
+    }
+    final id = element.getAttribute('id');
+    if (id != null && id.isNotEmpty) apply('#$id');
+    final inline = element.getAttribute('style');
+    if (inline != null) out.addAll(_parseDeclarations(inline));
+    return out;
+  }
+
+  double _toEm(String? raw) {
+    if (raw == null) return 0;
+    final value = raw.trim().toLowerCase();
+    if (value.isEmpty) return 0;
+    if (value.endsWith('em')) return double.tryParse(value.substring(0, value.length - 2)) ?? 0;
+    if (value.endsWith('rem')) return double.tryParse(value.substring(0, value.length - 3)) ?? 0;
+    if (value.endsWith('px')) return (double.tryParse(value.substring(0, value.length - 2)) ?? 0) / 16;
+    if (value.endsWith('pt')) return (double.tryParse(value.substring(0, value.length - 2)) ?? 0) / 12;
+    return double.tryParse(value) ?? 0;
+  }
+
+  double _fontScale(String? raw) {
+    if (raw == null) return 1;
+    final value = raw.trim().toLowerCase();
+    if (value.endsWith('em')) return double.tryParse(value.substring(0, value.length - 2)) ?? 1;
+    if (value.endsWith('%')) return (double.tryParse(value.substring(0, value.length - 1)) ?? 100) / 100;
+    if (value.endsWith('pt')) return (double.tryParse(value.substring(0, value.length - 2)) ?? 12) / 12;
+    if (value.endsWith('px')) return (double.tryParse(value.substring(0, value.length - 2)) ?? 16) / 16;
+    return 1;
   }
 
   String _text(XmlNode node) {
