@@ -113,12 +113,14 @@ class EpubParserService {
     bool hasText(List<EpubBlock> blocks) =>
         blocks.any((b) => b.text.trim().isNotEmpty);
 
+    final mergedAliases = <String, String>{};
     for (var i = 0; i < rawChapters.length; i++) {
       final chapter = rawChapters[i];
       if (hasText(chapter.blocks)) continue;
       final target = i + 1 < rawChapters.length ? i + 1 : i - 1;
       if (target < 0 || target >= rawChapters.length) continue;
       rawChapters[target].blocks.insertAll(0, chapter.blocks);
+      mergedAliases[chapter.path] = rawChapters[target].path;
       rawChapters.removeAt(i);
       i--;
     }
@@ -140,6 +142,12 @@ class EpubParserService {
         ),
       );
       chapterByPath[rawChapter.path] = index;
+    }
+
+    final aliases = <String, int>{};
+    for (final entry in mergedAliases.entries) {
+      final index = chapters.indexWhere((ch) => ch.href == entry.value);
+      if (index >= 0) aliases[entry.key] = index;
     }
 
     final toc = <EpubTocEntry>[];
@@ -178,6 +186,7 @@ class EpubParserService {
       author: author,
       chapters: chapters,
       toc: toc,
+      aliases: aliases,
     );
   }
 

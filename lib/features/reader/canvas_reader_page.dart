@@ -149,7 +149,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
           (c) => c.href.split('/').last == name,
         );
       }
-      if (index < 0) return;
+      if (index < 0) {
+        final alias = doc.aliases[path] ??
+            doc.aliases[decoded] ??
+            doc.aliases.entries
+                .where((e) => e.key.split('/').last == decoded.split('/').last)
+                .map((e) => e.value)
+                .firstOrNull;
+        if (alias == null) return;
+        index = alias;
+      }
       targetChapter = index;
     }
     var blockIndex = 0;
@@ -669,9 +678,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
         children: [
           GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onTap: block.type == EpubBlockType.image
+            onTap: block.type == EpubBlockType.image ||
+                    block.inlines.any((i) => i.href != null)
                 ? null
                 : () => _toggleTranslation(locator, block.text),
+            onLongPress: block.inlines.any((i) => i.href != null)
+                ? null
+                : null,
             child: content,
           ),
           if (translation != null)
@@ -855,12 +868,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
         ),
       );
     }
+    final full = entry.text.trim() == entry.block.text.trim();
     return _blockView(
       chapter,
       entry.block,
       entry.index,
       theme,
-      overrideText: entry.text,
+      overrideText: full ? null : entry.text,
     );
   }
 

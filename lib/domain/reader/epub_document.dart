@@ -93,12 +93,16 @@ class EpubDocument {
     required this.author,
     required this.chapters,
     required this.toc,
+    this.aliases = const {},
   });
 
   final String title;
   final String author;
   final List<EpubChapter> chapters;
   final List<EpubTocEntry> toc;
+
+  /// Chapter file paths that were merged into another chapter's file.
+  final Map<String, int> aliases;
 }
 
 class EpubLocator {
