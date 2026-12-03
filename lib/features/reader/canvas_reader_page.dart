@@ -51,7 +51,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   late double _fontSize;
   late bool _verticalScroll;
   String _chapterTitle = '';
-  int _lastSaveMs = 0;
+  Timer? _scrollSaveTimer;
 
   int _chapterIndex = 0;
   int _pageIndex = 0;
@@ -93,6 +93,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _scrollSaveTimer?.cancel();
     unawaited(_savePosition());
     _scroll.dispose();
     _pageController?.dispose();
@@ -236,10 +237,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   void _onScroll() {
     if (!_verticalScroll) return;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    if (now - _lastSaveMs < 1200) return;
-    _lastSaveMs = now;
-    unawaited(_savePosition());
+    _scrollSaveTimer?.cancel();
+    _scrollSaveTimer = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) unawaited(_savePosition());
+    });
   }
 
   _ReadingLocator _captureLocator() {
@@ -260,7 +261,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       var block = 0;
       var line = 0;
       for (var i = 0; i < chapter.blocks.length; i++) {
-        final height = _blockHeight(chapter.blocks[i], _lastScrollWidth);
+        final height = _blockHeight(
+          chapter.blocks[i],
+          _lastScrollWidth,
+          chapter: chapter.index,
+          index: i,
+        );
         if (current < accumulated + height) {
           block = i;
           final lineHeight = _fontSize * 1.7;
@@ -311,6 +317,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   Future<void> _savePosition() async {
+    if (_verticalScroll && !_scroll.hasClients) return;
     final locator = _captureLocator();
     await widget.repository.saveProgress(
       bookId: widget.book.id,
@@ -1048,7 +1055,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             final pages = _pageCache[location.chapter];
             if (pages == null || location.page >= pages.length) {
               _prefetch(doc, theme, location.chapter);
-              return const Center(child: Text('正在分页…'));
+              return const Center(child: CircularProgressIndicator());
             }
             final page = pages[location.page];
             final pageChapter = doc.chapters[location.chapter];
@@ -1271,12 +1278,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final width = _lastScrollWidth.clamp(120, 2000).toDouble();
     var offset = 12.0;
     for (var i = 0; i < blocks.length && i < block; i++) {
-      offset += _blockHeight(blocks[i], width);
+      offset += _blockHeight(blocks[i], width, chapter: chapter, index: i);
     }
     return offset;
   }
 
-  double _blockHeight(EpubBlock block, double width) {
+  double _blockHeight(
+    EpubBlock block,
+    double width, {
+    int? chapter,
+    int? index,
+  }) {
     if (block.type == EpubBlockType.image) return 260;
     final base = Theme.of(context).textTheme.bodyLarge!.copyWith(
       fontSize: _fontSize * block.fontScale,
@@ -1293,7 +1305,22 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       textDirection: TextDirection.ltr,
       maxLines: null,
     )..layout(maxWidth: width);
-    return painter.height + 14 + block.marginTopEm * _fontSize;
+    var height = painter.height + 14 + block.marginTopEm * _fontSize;
+    if (chapter != null && index != null) {
+      final translated = _translations['canvas:$chapter:$index'];
+      if (translated != null) {
+        final style = Theme.of(context).textTheme.bodyMedium!.copyWith(
+          height: 1.6,
+        );
+        final tp = TextPainter(
+          text: TextSpan(text: translated, style: style),
+          textDirection: TextDirection.ltr,
+          maxLines: null,
+        )..layout(maxWidth: width - 30);
+        height += tp.height + 22;
+      }
+    }
+    return height;
   }
 
   Widget _pagedEntry(EpubChapter chapter, PagedEntry entry, ThemeData theme) {
