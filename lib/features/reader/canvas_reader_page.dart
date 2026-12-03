@@ -1011,7 +1011,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           _fontSize,
           width.round(),
           height.round(),
-          _translations.length,
           _keepTogether,
           doc.chapters.length,
         );
