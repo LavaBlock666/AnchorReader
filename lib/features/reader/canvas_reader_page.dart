@@ -54,6 +54,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Timer? _scrollSaveTimer;
   Timer? _saveThrottle;
   bool _gestureActive = false;
+  bool _showEntryOverlay = true;
+  bool _entryFinished = false;
+  bool _overlayRemoved = false;
+  final DateTime _entryStartedAt = DateTime.now();
   final Set<int> _deferredPrefetch = {};
   double? _pendingScrollStart;
 
@@ -150,7 +154,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _pendingLocator = null;
       }
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) {
+        setState(() => _error = error.toString());
+        _finishEntry();
+      }
     }
   }
 
@@ -490,7 +497,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         await _savePosition();
         if (mounted) navigator.pop();
       },
-      child: Scaffold(
+      child: Stack(
+        children: [
+          Scaffold(
       key: _scaffoldKey,
       appBar: AppBar(
         title: Text(
@@ -549,6 +558,19 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   : _buildPaged(doc, theme),
       bottomNavigationBar:
           _verticalScroll ? _buildChapterBar(theme) : _buildPageBar(theme),
+          ),
+          if (!_overlayRemoved)
+          Positioned.fill(
+            child: AnimatedOpacity(
+              opacity: _showEntryOverlay ? 1 : 0,
+              duration: const Duration(milliseconds: 260),
+              child: IgnorePointer(
+                ignoring: !_showEntryOverlay,
+                child: _EntryOverlay(title: widget.book.title),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -709,6 +731,20 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
 
+  void _finishEntry() {
+    if (_entryFinished) return;
+    _entryFinished = true;
+    final elapsed = DateTime.now().difference(_entryStartedAt).inMilliseconds;
+    final wait = elapsed < 700 ? 700 - elapsed : 0;
+    Future<void>.delayed(Duration(milliseconds: wait), () {
+      if (!mounted) return;
+      setState(() => _showEntryOverlay = false);
+      Future<void>.delayed(const Duration(milliseconds: 320), () {
+        if (mounted) setState(() => _overlayRemoved = true);
+      });
+    });
+  }
+
   Widget _buildScroll(EpubDocument doc, ThemeData theme) {
     _lastScrollWidth = MediaQuery.sizeOf(context).width - 40;
     if (_pendingScrollStart != null) {
@@ -719,7 +755,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _scroll.addListener(_onScroll);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         old.dispose();
-        if (mounted) _settleScroll(start);
+        if (mounted) {
+          _settleScroll(start);
+          _finishEntry();
+        }
       });
     }
     final chapter = doc.chapters[_chapterIndex.clamp(0, doc.chapters.length - 1)];
@@ -1047,6 +1086,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         }
         _bookIndex = _bookIndex.clamp(0, _totalPages - 1);
         _pageController ??= PageController(initialPage: _bookIndex);
+        WidgetsBinding.instance.addPostFrameCallback((_) => _finishEntry());
         return NotificationListener<ScrollNotification>(
           onNotification: (notification) {
             if (notification is ScrollStartNotification) {
@@ -1468,6 +1508,49 @@ class _LoadingIndicator extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _EntryOverlay extends StatelessWidget {
+  const _EntryOverlay({required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Material(
+      color: theme.scaffoldBackgroundColor,
+      child: SafeArea(
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.menu_book_outlined,
+                size: 44,
+                color: theme.colorScheme.primary.withValues(alpha: 0.8),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '正在打开…',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
