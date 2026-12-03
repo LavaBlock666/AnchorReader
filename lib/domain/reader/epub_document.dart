@@ -34,6 +34,9 @@ class EpubBlock {
     this.marginTopEm = 0,
     this.fontScale = 1,
     this.cells = const [],
+    this.lineHeight,
+    this.fontFamily,
+    this.colorValue,
   });
 
   final EpubBlockType type;
@@ -48,6 +51,9 @@ class EpubBlock {
   final double marginTopEm;
   final double fontScale;
   final List<List<EpubInline>> cells;
+  final double? lineHeight;
+  final String? fontFamily;
+  final int? colorValue;
 }
 
 class EpubChapter {

@@ -340,6 +340,9 @@ class EpubParserService {
       indentEm: _toEm(indent),
       marginTopEm: _toEm(margin?.split(' ').first),
       fontScale: _fontScale(fontSize),
+      lineHeight: _lineHeight(style['line-height']),
+      fontFamily: _fontFamily(style['font-family']),
+      colorValue: _colorValue(style['color']),
     );
   }
 
@@ -410,6 +413,76 @@ class EpubParserService {
         }
       }
     }
+  }
+
+  double? _lineHeight(String? raw) {
+    if (raw == null) return null;
+    final value = raw.trim().toLowerCase();
+    if (value.endsWith('em')) return _toEm(value);
+    if (value.endsWith('%')) {
+      return (double.tryParse(value.replaceAll('%', '')) ?? 0) / 100;
+    }
+    if (value.endsWith('px') || value.endsWith('pt')) {
+      return _toEm(value) / 1.0;
+    }
+    final parsed = double.tryParse(value);
+    if (parsed == null) return null;
+    return parsed > 5 ? parsed / 16 : parsed;
+  }
+
+  String? _fontFamily(String? raw) {
+    if (raw == null) return null;
+    var value = raw.split(',').first.trim().toLowerCase();
+    value = value.replaceAll('"', '').replaceAll("'", '');
+    if (value.isEmpty ||
+        value == 'serif' ||
+        value == 'sans-serif' ||
+        value == 'inherit' ||
+        value == 'initial') {
+      return null;
+    }
+    if (value == 'monospace') return 'monospace';
+    return value;
+  }
+
+  int? _colorValue(String? raw) {
+    if (raw == null) return null;
+    final value = raw.trim().toLowerCase();
+    if (value.isEmpty || value == 'inherit' || value == 'initial') return null;
+    if (value.startsWith('#')) {
+      var hex = value.substring(1);
+      if (hex.length == 3) {
+        hex = hex.split('').map((c) => '$c$c').join();
+      }
+      if (hex.length == 6) return 0xFF000000 | int.parse(hex, radix: 16);
+      if (hex.length == 8) return int.parse(hex, radix: 16);
+      return null;
+    }
+    final rgb = RegExp(r'rgba?\(([^)]+)\)').firstMatch(value);
+    if (rgb != null) {
+      final parts = rgb.group(1)!.split(',').map((v) => v.trim()).toList();
+      if (parts.length >= 3) {
+        final r = int.tryParse(parts[0]);
+        final g = int.tryParse(parts[1]);
+        final b = int.tryParse(parts[2]);
+        if (r != null && g != null && b != null) {
+          return 0xFF000000 | (r << 16) | (g << 8) | b;
+        }
+      }
+    }
+    const named = <String, int>{
+      'black': 0xFF000000,
+      'white': 0xFFFFFFFF,
+      'gray': 0xFF808080,
+      'grey': 0xFF808080,
+      'red': 0xFFFF0000,
+      'green': 0xFF008000,
+      'blue': 0xFF0000FF,
+      'silver': 0xFFC0C0C0,
+      'maroon': 0xFF800000,
+      'navy': 0xFF000080,
+    };
+    return named[value];
   }
 
   void _loadCss(String raw, Map<String, Map<String, String>> rules) {

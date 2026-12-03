@@ -536,7 +536,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     final busy = _busy.contains(locator.encode());
     final base = theme.textTheme.bodyLarge?.copyWith(
       fontSize: _fontSize * block.fontScale,
-      height: 1.7,
+      height: block.lineHeight ?? 1.7,
+      fontFamily: block.fontFamily,
+      color: block.colorValue == null ? null : Color(block.colorValue!),
     );
     final align = switch (block.align) {
       'center' => TextAlign.center,
@@ -821,7 +823,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     }
     final base = theme.textTheme.bodyLarge?.copyWith(
       fontSize: _fontSize * block.fontScale,
-      height: 1.7,
+      height: block.lineHeight ?? 1.7,
+      fontFamily: block.fontFamily,
+      color: block.colorValue == null ? null : Color(block.colorValue!),
     );
     final style = block.type == EpubBlockType.heading
         ? base?.copyWith(
@@ -876,22 +880,32 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       fontSize: _fontSize,
       height: 1.7,
     );
+    // per-block typography is applied inside styleFor below
     final translationStyle = theme.textTheme.bodyMedium!.copyWith(height: 1.6);
     final previous = _pages.length;
     _pages = _paginator.paginate(
       blocks: chapter.blocks,
       translations: translations,
       styleFor: (block) {
+        final scaled = base.copyWith(
+          fontSize: _fontSize * block.fontScale,
+          height: block.lineHeight ?? 1.7,
+          fontFamily: block.fontFamily,
+          color: block.colorValue == null ? null : Color(block.colorValue!),
+        );
         if (block.type == EpubBlockType.heading) {
-          return base.copyWith(
+          return scaled.copyWith(
             fontSize: _fontSize * 1.2,
             fontWeight: FontWeight.w600,
           );
         }
         if (block.type == EpubBlockType.pre) {
-          return base.copyWith(fontFamily: 'monospace', fontSize: _fontSize * 0.9);
+          return scaled.copyWith(
+            fontFamily: 'monospace',
+            fontSize: _fontSize * 0.9,
+          );
         }
-        return base;
+        return scaled;
       },
       translationStyle: translationStyle,
       width: width,

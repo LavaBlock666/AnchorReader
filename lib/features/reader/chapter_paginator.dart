@@ -37,6 +37,9 @@ class ChapterPaginator {
     required double height,
     required double gap,
   }) {
+    if (width <= 40 || height <= 40) {
+      return const [ChapterPage(entries: [], firstBlock: 0)];
+    }
     final pages = <ChapterPage>[];
     var entries = <PagedEntry>[];
     var used = 0.0;
@@ -81,18 +84,30 @@ class ChapterPaginator {
       var remaining = block.text.trim();
       if (remaining.isEmpty) continue;
       var firstPiece = true;
+      var guard = 0;
       while (remaining.isNotEmpty) {
+        guard++;
+        if (guard > 500) {
+          remaining = '';
+          break;
+        }
         final available = height - used - (entries.isEmpty ? 0 : gap);
         if (available < style.fontSize! * 1.4) {
           flush();
           firstBlock = index;
           continue;
         }
-        final piece = _fitPrefix(remaining, style, width, available);
+        var piece = _fitPrefix(remaining, style, width, available);
         if (piece.isEmpty) {
-          flush();
-          firstBlock = index;
-          continue;
+          if (entries.isEmpty) {
+            piece = remaining.length > 60
+                ? remaining.substring(0, 60)
+                : remaining;
+          } else {
+            flush();
+            firstBlock = index;
+            continue;
+          }
         }
         entries.add(
           PagedEntry(
