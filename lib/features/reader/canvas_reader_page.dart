@@ -9,6 +9,7 @@ import '../../data/repositories/book_repository.dart';
 import '../../data/services/epub_parser_service.dart';
 import '../../data/services/translation_service.dart';
 import '../../domain/reader/epub_document.dart';
+import '../glossary/glossary_page.dart';
 import 'chapter_paginator.dart';
 
 /// Self-rendered reader. Chapters are parsed once into rich blocks (text,
@@ -139,8 +140,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     final anchor = parts.length > 1 ? parts[1] : null;
     var targetChapter = _chapterIndex;
     if (parts.first.isNotEmpty) {
-      final path = _resolve(_dirName(chapter.href), parts.first);
-      final index = doc.chapters.indexWhere((c) => c.href == path);
+      final decoded = Uri.decodeFull(parts.first.split('?').first);
+      final path = _resolve(_dirName(chapter.href), decoded);
+      var index = doc.chapters.indexWhere((c) => c.href == path);
+      if (index < 0) {
+        final name = decoded.split('/').last;
+        index = doc.chapters.indexWhere(
+          (c) => c.href.split('/').last == name,
+        );
+      }
       if (index < 0) return;
       targetChapter = index;
     }
@@ -323,6 +331,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
         ),
         actions: [
           IconButton(
+            tooltip: '术语库',
+            onPressed: _openGlossary,
+            icon: const Icon(Icons.account_tree_rounded),
+          ),
+          IconButton(
             tooltip: '目录',
             onPressed: doc == null
                 ? null
@@ -354,6 +367,19 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
                   : _buildPaged(doc, theme),
       bottomNavigationBar:
           _verticalScroll ? _buildChapterBar(theme) : _buildPageBar(theme),
+    );
+  }
+
+  void _openGlossary() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => GlossaryPage(
+          bookId: widget.book.id,
+          bookTitle: widget.book.title,
+          collectionId: widget.book.collectionId,
+          collectionName: widget.book.collectionName,
+        ),
+      ),
     );
   }
 
@@ -553,7 +579,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
               left: BorderSide(width: 3, color: theme.dividerColor),
             ),
           ),
-          child: Text(block.text, style: base?.copyWith(fontStyle: FontStyle.italic)),
+          child: _richText(
+            block,
+            base?.copyWith(fontStyle: FontStyle.italic),
+            theme,
+          ),
         );
         break;
       case EpubBlockType.listItem:
@@ -561,7 +591,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('• ', style: base),
-            Expanded(child: Text(block.text, style: base)),
+            Expanded(child: _richText(block, base, theme)),
           ],
         );
         break;

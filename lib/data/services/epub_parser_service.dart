@@ -100,12 +100,21 @@ class EpubParserService {
           .toList();
       if (blocks.isEmpty) continue;
       final index = chapters.length;
+      var chapterTitle = _chapterTitle(blocks, raw, index + 1, title);
+      if (chapters.isNotEmpty && chapters.last.title == chapterTitle) {
+        chapterTitle = '第 ${index + 1} 章 · $chapterTitle';
+      }
+      final cleaned = [...blocks];
+      if (cleaned.isNotEmpty &&
+          cleaned.first.text.trim() == chapterTitle.trim()) {
+        cleaned.removeAt(0);
+      }
       chapters.add(
         EpubChapter(
           index: index,
           href: item.path,
-          title: _chapterTitle(blocks, raw, index + 1),
-          blocks: blocks,
+          title: chapterTitle,
+          blocks: cleaned,
         ),
       );
       chapterByPath[item.path] = index;
@@ -124,6 +133,22 @@ class EpubParserService {
         toc.add(EpubTocEntry(title: chapter.title, chapter: chapter.index));
       }
     }
+    final deduped = <String, EpubTocEntry>{};
+    for (final entry in toc) {
+      final existing = deduped[entry.title];
+      if (existing == null) {
+        deduped[entry.title] = entry;
+      } else {
+        final existingBlocks = chapters[existing.chapter].blocks.length;
+        final candidateBlocks = chapters[entry.chapter].blocks.length;
+        if (candidateBlocks > existingBlocks) {
+          deduped[entry.title] = entry;
+        }
+      }
+    }
+    toc
+      ..clear()
+      ..addAll(deduped.values);
     toc.sort((a, b) => a.chapter.compareTo(b.chapter));
 
     return EpubDocument(
@@ -170,7 +195,10 @@ class EpubParserService {
         continue;
       }
       if (tag == 'p') {
-        out.add(_block(EpubBlockType.paragraph, child));
+        _appendImages(child, chapterPath, readBytes, out);
+        if (_hasText(child)) {
+          out.add(_block(EpubBlockType.paragraph, child));
+        }
         continue;
       }
       if (RegExp(r'^h[1-6]$').hasMatch(tag)) {
@@ -184,7 +212,8 @@ class EpubParserService {
         continue;
       }
       if (tag == 'blockquote') {
-        out.add(_block(EpubBlockType.quote, child));
+        _appendImages(child, chapterPath, readBytes, out);
+        if (_hasText(child)) out.add(_block(EpubBlockType.quote, child));
         continue;
       }
       if (tag == 'li') {
@@ -192,11 +221,42 @@ class EpubParserService {
         continue;
       }
       if (tag == 'pre') {
-        out.add(_block(EpubBlockType.pre, child));
+        _appendImages(child, chapterPath, readBytes, out);
+        if (_hasText(child)) out.add(_block(EpubBlockType.pre, child));
         continue;
       }
       _walk(child, chapterPath, readBytes, out);
     }
+  }
+
+  void _appendImages(
+    XmlElement element,
+    String chapterPath,
+    Uint8List? Function(String) readBytes,
+    List<EpubBlock> out,
+  ) {
+    for (final img in element.findAllElements('img')) {
+      final src = img.getAttribute('src');
+      if (src == null || src.isEmpty) continue;
+      final data = readBytes(_resolve(_dirName(chapterPath), src));
+      if (data != null && data.isNotEmpty) {
+        out.add(EpubBlock(type: EpubBlockType.image, image: data));
+      }
+    }
+    for (final img in element.findAllElements('image')) {
+      final src = img.getAttribute('xlink:href') ?? img.getAttribute('href');
+      if (src == null || src.isEmpty) continue;
+      final data = readBytes(_resolve(_dirName(chapterPath), src));
+      if (data != null && data.isNotEmpty) {
+        out.add(EpubBlock(type: EpubBlockType.image, image: data));
+      }
+    }
+  }
+
+  bool _hasText(XmlElement element) {
+    final inlines = <EpubInline>[];
+    _collectInlines(element, inlines);
+    return inlines.map((i) => i.text).join().trim().isNotEmpty;
   }
 
   EpubBlock _block(EpubBlockType type, XmlElement element, {int level = 0}) {
@@ -273,7 +333,12 @@ class EpubParserService {
         .toList();
   }
 
-  String _chapterTitle(List<EpubBlock> blocks, String raw, int fallback) {
+  String _chapterTitle(
+    List<EpubBlock> blocks,
+    String raw,
+    int fallback,
+    String bookTitle,
+  ) {
     for (final block in blocks) {
       if (block.text.trim().isEmpty) continue;
       if (block.type == EpubBlockType.heading) return block.text.trim();
@@ -285,7 +350,7 @@ class EpubParserService {
       final titleNodes = doc.findAllElements('title').toList();
       if (titleNodes.isNotEmpty) {
         final text = _text(titleNodes.first);
-        if (text.isNotEmpty) return text;
+        if (text.isNotEmpty && text != bookTitle) return text;
       }
     }
     return '第 $fallback 章';
