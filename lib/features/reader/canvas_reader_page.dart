@@ -329,6 +329,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   Future<void> _savePosition() async {
     if (_verticalScroll && !_scroll.hasClients) return;
+    final locator = _captureLocator();
     await widget.repository.saveProgress(
       bookId: widget.book.id,
       cfi: locator.encode(),
@@ -1274,7 +1275,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     ThemeData theme,
   ) async {
     if (_lastPagingWidth <= 0 || _lastPagingHeight <= 0) return;
-    final locator = _captureLocator();
     final chapter = _chapterIndex.clamp(0, doc.chapters.length - 1);
     final pages = _paginateChapter(
       doc.chapters[chapter],
