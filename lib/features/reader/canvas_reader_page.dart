@@ -56,10 +56,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   int _pageIndex = 0;
   PageController? _pageController;
   bool _tocOpen = false;
-  List<_WindowPage> _bookPages = const [];
   Map<int, List<ChapterPage>> _pageCache = {};
+  Map<int, int> _chapterChars = {};
+  List<int> _chapterOffsets = const [0];
+  double _charsPerPage = 1200;
+  final Set<int> _prefetching = {};
   int _pagingRevision = -1;
-  bool _paging = false;
+  int _totalPages = 0;
+  int _currentChapterCount = 0;
   double _lastPagingWidth = 0;
   double _lastPagingHeight = 0;
   int _bookIndex = 0;
@@ -119,10 +123,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       _pageIndex = 0;
     });
     if (!_verticalScroll) {
+      final doc = _doc;
+      if (doc != null) _ensureChapter(doc, Theme.of(context), target);
+      final page = _pageForBlock(target, index);
+      setState(() {
+        _bookIndex = page;
+        _pageIndex = page - _globalIndex(target, 0);
+      });
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final controller = _pageController;
         if (controller != null && controller.hasClients) {
-          controller.jumpToPage(_pageForBlock(target, index));
+          controller.jumpToPage(page.clamp(0, _totalPages - 1));
         }
       });
       return;
@@ -519,9 +530,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   }
 
   Widget _buildPageBar(ThemeData theme) {
-    final total = _bookPages.isEmpty ? 1 : _bookPages.length;
+    final total = _totalPages <= 0 ? 1 : _totalPages;
     final percent = (_bookIndex + 1) / total * 100;
-    final chapterPages = _pageCache[_chapterIndex]?.length ?? 0;
+    final chapterPages = _currentChapterCount;
     final remaining = chapterPages == 0
         ? 0
         : (chapterPages - _pageIndex - 1).clamp(0, chapterPages);
@@ -853,6 +864,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       builder: (context, constraints) {
         final width = constraints.maxWidth - 40;
         final height = constraints.maxHeight - 32;
+        _lastPagingWidth = width;
+        _lastPagingHeight = height;
         final revision = Object.hash(
           _fontSize,
           width.round(),
@@ -861,37 +874,50 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
           _keepTogether,
           doc.chapters.length,
         );
-        if (!_paging && revision != _pagingRevision) {
+        if (revision != _pagingRevision) {
           _pagingRevision = revision;
-          unawaited(_startPaging(doc, theme, width, height));
-        }
-        if (_bookPages.isEmpty) {
-          return Center(
-            child: _paging
-                ? const CircularProgressIndicator()
-                : const Text('分页准备中…'),
+          _pageCache = {};
+          _chapterChars = {};
+          _charsPerPage = 1200;
+          _prefetching.clear();
+          _ensureChapter(doc, theme, _chapterIndex);
+          _bookIndex = _globalIndex(_chapterIndex, _pageIndex);
+          _pageController?.dispose();
+          _pageController = PageController(
+            initialPage: _bookIndex.clamp(0, _totalPages - 1),
           );
+          for (final neighbour in [_chapterIndex - 1, _chapterIndex + 1]) {
+            _prefetch(doc, theme, neighbour);
+          }
+        } else {
+          _ensureChapter(doc, theme, _chapterIndex);
         }
-        _bookIndex = _bookIndex.clamp(0, _bookPages.length - 1);
+        _currentChapterCount = _pageCache[_chapterIndex]?.length ?? 0;
+        if (_totalPages <= 0) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        _bookIndex = _bookIndex.clamp(0, _totalPages - 1);
         _pageController ??= PageController(initialPage: _bookIndex);
         return PageView.builder(
           controller: _pageController,
-          itemCount: _bookPages.length,
+          itemCount: _totalPages,
           onPageChanged: (index) {
-            final ref = _bookPages[index];
+            final location = _locate(index);
+            if (location == null) return;
             setState(() {
               _bookIndex = index;
-              _chapterIndex = ref.chapter;
-              _pageIndex = ref.page;
+              _chapterIndex = location.chapter;
+              _pageIndex = location.page;
             });
-            _chapterTitle = doc.chapters[ref.chapter].title;
-            final pages = _pageCache[ref.chapter] ?? const <ChapterPage>[];
+            _chapterTitle = doc.chapters[location.chapter].title;
+            final pages =
+                _pageCache[location.chapter] ?? const <ChapterPage>[];
             final paragraph =
-                pages.isEmpty || ref.page >= pages.length
+                pages.isEmpty || location.page >= pages.length
                     ? 0
-                    : pages[ref.page].firstBlock;
+                    : pages[location.page].firstBlock;
             final locator = EpubLocator(
-              chapter: ref.chapter,
+              chapter: location.chapter,
               paragraph: paragraph,
             );
             unawaited(
@@ -902,15 +928,18 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
                 chapterTitle: _chapterTitle,
               ),
             );
+            _prefetch(doc, theme, location.chapter + 1);
           },
           itemBuilder: (context, index) {
-            final ref = _bookPages[index];
-            final pages = _pageCache[ref.chapter] ?? const <ChapterPage>[];
-            if (pages.isEmpty || ref.page >= pages.length) {
-              return const SizedBox.shrink();
+            final location = _locate(index);
+            if (location == null) return const SizedBox.shrink();
+            final pages = _pageCache[location.chapter];
+            if (pages == null || location.page >= pages.length) {
+              _prefetch(doc, theme, location.chapter);
+              return const Center(child: CircularProgressIndicator());
             }
-            final page = pages[ref.page];
-            final pageChapter = doc.chapters[ref.chapter];
+            final page = pages[location.page];
+            final pageChapter = doc.chapters[location.chapter];
             return ClipRect(
               child: SingleChildScrollView(
                 physics: const NeverScrollableScrollPhysics(),
@@ -930,71 +959,100 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     );
   }
 
-  Future<void> _startPaging(
-    EpubDocument doc,
-    ThemeData theme,
-    double width,
-    double height,
-  ) async {
-    _lastPagingWidth = width;
-    _lastPagingHeight = height;
-    _paging = true;
-    _bookPages = const [];
-    _pageCache = {};
-    final refs = <_WindowPage>[];
-    final cache = <int, List<ChapterPage>>{};
-    for (var chapter = 0; chapter < doc.chapters.length; chapter++) {
-      final pages = _paginateChapter(doc.chapters[chapter], theme, width, height);
-      cache[chapter] = pages;
-      for (var i = 0; i < pages.length; i++) {
-        refs.add(_WindowPage(chapter, i));
-      }
-      if (chapter % 4 == 0) {
-        await Future<void>.delayed(Duration.zero);
-        if (!mounted) return;
+  int _chapterTextLength(EpubChapter chapter) {
+    return _chapterChars.putIfAbsent(
+      chapter.index,
+      () => chapter.blocks.fold<int>(0, (sum, block) => sum + block.text.length),
+    );
+  }
+
+  int _estimatePages(EpubChapter chapter) {
+    final cached = _pageCache[chapter.index];
+    if (cached != null) return cached.length;
+    final chars = _chapterTextLength(chapter);
+    return (chars / _charsPerPage).ceil().clamp(1, 100000);
+  }
+
+  void _recount(EpubDocument doc) {
+    _chapterOffsets = List<int>.filled(doc.chapters.length + 1, 0);
+    var total = 0;
+    for (var i = 0; i < doc.chapters.length; i++) {
+      _chapterOffsets[i] = total;
+      total += _estimatePages(doc.chapters[i]);
+    }
+    _chapterOffsets[doc.chapters.length] = total;
+    _totalPages = total;
+  }
+
+  int _globalIndex(int chapter, int page) {
+    if (chapter >= _chapterOffsets.length - 1) return 0;
+    return _chapterOffsets[chapter] + page;
+  }
+
+  ({int chapter, int page})? _locate(int index) {
+    if (_chapterOffsets.length < 2) return null;
+    for (var chapter = 0; chapter < _chapterOffsets.length - 1; chapter++) {
+      if (index < _chapterOffsets[chapter + 1]) {
+        return (chapter: chapter, page: index - _chapterOffsets[chapter]);
       }
     }
+    return null;
+  }
+
+  List<ChapterPage>? _ensureChapter(
+    EpubDocument doc,
+    ThemeData theme,
+    int chapter,
+  ) {
+    if (chapter < 0 || chapter >= doc.chapters.length) return null;
+    final cached = _pageCache[chapter];
+    if (cached != null) return cached;
+    final pages = _paginateChapter(
+      doc.chapters[chapter],
+      theme,
+      _lastPagingWidth,
+      _lastPagingHeight,
+    );
+    _pageCache[chapter] = pages;
+    final chars = _chapterTextLength(doc.chapters[chapter]);
+    if (pages.isNotEmpty && chars > 0) {
+      _charsPerPage = (chars / pages.length).clamp(200, 4000).toDouble();
+    }
+    _recount(doc);
+    return pages;
+  }
+
+  Future<void> _prefetch(EpubDocument doc, ThemeData theme, int chapter) async {
+    if (chapter < 0 || chapter >= doc.chapters.length) return;
+    if (_pageCache.containsKey(chapter) || _prefetching.contains(chapter)) {
+      return;
+    }
+    _prefetching.add(chapter);
+    await Future<void>.delayed(Duration.zero);
     if (!mounted) return;
-    final target = _pageForBlockIn(cache, refs, _chapterIndex, _pageIndex);
-    _pageController?.dispose();
-    _pageController = PageController(initialPage: target);
+    _ensureChapter(doc, theme, chapter);
+    _prefetching.remove(chapter);
+    if (!mounted) return;
+    final target = _globalIndex(_chapterIndex, _pageIndex);
     setState(() {
-      _pageCache = cache;
-      _bookPages = refs;
-      _paging = false;
-      _bookIndex = target;
+      _bookIndex = target.clamp(0, _totalPages - 1);
     });
+    if (_pageController != null && _pageController!.hasClients) {
+      _pageController!.jumpToPage(_bookIndex);
+    }
   }
 
   int _pageForBlock(int chapter, int block) {
-    return _pageForBlockIn(_pageCache, _bookPages, chapter, block);
-  }
-
-  int _pageForBlockIn(
-    Map<int, List<ChapterPage>> cache,
-    List<_WindowPage> refs,
-    int chapter,
-    int block,
-  ) {
-    final pages = cache[chapter] ?? const <ChapterPage>[];
+    final pages = _pageCache[chapter];
+    if (pages == null) return _globalIndex(chapter, 0);
     for (var i = 0; i < pages.length; i++) {
       for (final entry in pages[i].entries) {
         if (!entry.translation && entry.index == block) {
-          return _indexIn(refs, chapter, i);
+          return _globalIndex(chapter, i);
         }
       }
     }
-    for (var i = 0; i < pages.length; i++) {
-      if (pages[i].firstBlock >= block) return _indexIn(refs, chapter, i);
-    }
-    return _indexIn(refs, chapter, 0);
-  }
-
-  int _indexIn(List<_WindowPage> refs, int chapter, int page) {
-    for (var i = 0; i < refs.length; i++) {
-      if (refs[i].chapter == chapter && refs[i].page == page) return i;
-    }
-    return 0;
+    return _globalIndex(chapter, 0);
   }
 
   List<ChapterPage> _paginateChapter(
@@ -1047,44 +1105,41 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     );
   }
 
-  Future<void> _repaginateCurrentChapter(EpubDocument doc, ThemeData theme) async {
-    final width = _lastPagingWidth;
-    final height = _lastPagingHeight;
-    if (width <= 0 || height <= 0) return;
+  Future<void> _repaginateCurrentChapter(
+    EpubDocument doc,
+    ThemeData theme,
+  ) async {
+    if (_lastPagingWidth <= 0 || _lastPagingHeight <= 0) return;
     final chapter = _chapterIndex.clamp(0, doc.chapters.length - 1);
     final oldPages = _pageCache[chapter] ?? const <ChapterPage>[];
     final firstBlock = oldPages.isEmpty || _pageIndex >= oldPages.length
         ? 0
         : oldPages[_pageIndex].firstBlock;
-    final pages = _paginateChapter(doc.chapters[chapter], theme, width, height);
+    final pages = _paginateChapter(
+      doc.chapters[chapter],
+      theme,
+      _lastPagingWidth,
+      _lastPagingHeight,
+    );
     if (!mounted) return;
     _pageCache[chapter] = pages;
-    final refs = <_WindowPage>[];
-    for (var i = 0; i < doc.chapters.length; i++) {
-      final cached = _pageCache[i];
-      final count = cached?.length ?? 1;
-      for (var j = 0; j < count; j++) {
-        refs.add(_WindowPage(i, j));
-      }
-    }
-    var target = 0;
-    for (var i = 0; i < refs.length; i++) {
-      if (refs[i].chapter == chapter) {
-        final page = pages.firstWhere(
-          (page) => page.entries.any(
-            (entry) => !entry.translation && entry.index == firstBlock,
-          ),
-          orElse: () => pages.first,
-        );
-        target = i + pages.indexOf(page);
+    _recount(doc);
+    var local = 0;
+    for (var i = 0; i < pages.length; i++) {
+      if (pages[i].entries.any(
+        (entry) => !entry.translation && entry.index == firstBlock,
+      )) {
+        local = i;
         break;
       }
     }
+    final target = _globalIndex(chapter, local);
     _pageController?.dispose();
     _pageController = PageController(initialPage: target);
     setState(() {
-      _bookPages = refs;
       _bookIndex = target;
+      _pageIndex = local;
+      _currentChapterCount = pages.length;
     });
   }
 
@@ -1121,9 +1176,3 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
 
 }
 
-class _WindowPage {
-  const _WindowPage(this.chapter, this.page);
-
-  final int chapter;
-  final int page;
-}
