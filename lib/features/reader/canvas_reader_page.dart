@@ -60,6 +60,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   Map<int, List<ChapterPage>> _pageCache = {};
   int _pagingRevision = -1;
   bool _paging = false;
+  double _lastPagingWidth = 0;
+  double _lastPagingHeight = 0;
   int _bookIndex = 0;
   bool _keepTogether = true;
 
@@ -269,6 +271,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
           _translations[key] = result.targetText;
         }
       });
+      if (mounted && !_verticalScroll) {
+        final doc = _doc;
+        if (doc != null) {
+          unawaited(_repaginateCurrentChapter(doc, Theme.of(context)));
+        }
+      }
     } catch (error) {
       _pending.remove(key);
       if (!mounted) return;
@@ -921,6 +929,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
     double width,
     double height,
   ) async {
+    _lastPagingWidth = width;
+    _lastPagingHeight = height;
     _paging = true;
     _bookPages = const [];
     _pageCache = {};
@@ -1028,6 +1038,47 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
       gap: 10,
       keepTranslationTogether: _keepTogether,
     );
+  }
+
+  Future<void> _repaginateCurrentChapter(EpubDocument doc, ThemeData theme) async {
+    final width = _lastPagingWidth;
+    final height = _lastPagingHeight;
+    if (width <= 0 || height <= 0) return;
+    final chapter = _chapterIndex.clamp(0, doc.chapters.length - 1);
+    final oldPages = _pageCache[chapter] ?? const <ChapterPage>[];
+    final firstBlock = oldPages.isEmpty || _pageIndex >= oldPages.length
+        ? 0
+        : oldPages[_pageIndex].firstBlock;
+    final pages = _paginateChapter(doc.chapters[chapter], theme, width, height);
+    if (!mounted) return;
+    _pageCache[chapter] = pages;
+    final refs = <_WindowPage>[];
+    for (var i = 0; i < doc.chapters.length; i++) {
+      final cached = _pageCache[i];
+      final count = cached?.length ?? 1;
+      for (var j = 0; j < count; j++) {
+        refs.add(_WindowPage(i, j));
+      }
+    }
+    var target = 0;
+    for (var i = 0; i < refs.length; i++) {
+      if (refs[i].chapter == chapter) {
+        final page = pages.firstWhere(
+          (page) => page.entries.any(
+            (entry) => !entry.translation && entry.index == firstBlock,
+          ),
+          orElse: () => pages.first,
+        );
+        target = i + pages.indexOf(page);
+        break;
+      }
+    }
+    _pageController?.dispose();
+    _pageController = PageController(initialPage: target);
+    setState(() {
+      _bookPages = refs;
+      _bookIndex = target;
+    });
   }
 
   Widget _pagedEntry(EpubChapter chapter, PagedEntry entry, ThemeData theme) {
