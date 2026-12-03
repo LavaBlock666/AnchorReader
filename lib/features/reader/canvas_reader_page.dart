@@ -41,6 +41,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   final _keys = <String, GlobalKey>{};
   final _translations = <String, String>{};
   final _busy = <String>{};
+  final _pending = <String>{};
   final _recognizers = <TapGestureRecognizer>[];
   final _scaffoldKey = GlobalKey<ScaffoldState>();
 
@@ -242,7 +243,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
   Future<void> _toggleTranslation(EpubLocator locator, String text) async {
     final key = locator.encode();
     if (_translations.containsKey(key) || _busy.contains(key)) return;
-    setState(() => _busy.add(key));
+    _pending.add(key);
+    Timer(const Duration(milliseconds: 220), () {
+      if (mounted && _pending.contains(key)) {
+        setState(() => _busy.add(key));
+      }
+    });
     try {
       final results = await widget.translationService.translateBlocks(
         bookId: widget.book.id,
@@ -250,6 +256,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
         cfiStart: key,
       );
       final result = results.isEmpty ? null : results.first;
+      _pending.remove(key);
       if (!mounted) return;
       setState(() {
         _busy.remove(key);
@@ -259,6 +266,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage> {
         }
       });
     } catch (error) {
+      _pending.remove(key);
       if (!mounted) return;
       setState(() => _busy.remove(key));
       ScaffoldMessenger.of(context).showSnackBar(
