@@ -305,6 +305,12 @@ class BookRepository {
   Future<void> setEdgeLeftNext(bool value) =>
       _db.setSetting(_edgeLeftNextKey, value ? '1' : '0');
 
+  Future<bool> getTranslationMode(String bookId) async =>
+      await _db.setting('translation.mode.$bookId') == '1';
+
+  Future<void> setTranslationMode(String bookId, bool value) =>
+      _db.setSetting('translation.mode.$bookId', value ? '1' : '0');
+
   Future<bool> getShowTopInfo() async =>
       await _db.setting(_showTopKey) != '0';
 

@@ -197,6 +197,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           _pageController = null;
         });
       }
+      if (_translationMode) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _translationMode) unawaited(_autoTranslateAhead());
+        });
+      }
       if (mounted && _verticalScroll && _pendingLocator != null) {
         _lastScrollWidth = MediaQuery.sizeOf(context).width - 40;
         _pendingScrollStart =
@@ -479,8 +484,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   void _toggleTranslationMode() {
     _resetToolbarTimer();
-    setState(() => _translationMode = !_translationMode);
-    if (_translationMode) {
+    final next = !_translationMode;
+    setState(() => _translationMode = next);
+    unawaited(widget.repository.setTranslationMode(widget.book.id, next));
+    if (next) {
       unawaited(_autoTranslateAhead());
     }
   }
@@ -931,6 +938,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getShowBottomInfo(),
         widget.repository.getEdgePaging(),
         widget.repository.getEdgeLeftNext(),
+        widget.repository.getTranslationMode(widget.book.id),
       ]);
       if (!mounted) return;
       setState(() {
@@ -945,12 +953,25 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _showBottomInfo = values[8] as bool;
         _edgePaging = values[9] as bool;
         _edgeLeftNext = values[10] as bool;
+        _translationMode = values[11] as bool;
       });
       if (_brightness >= 0) {
         unawaited(_setBrightness(_brightness));
       }
       await _keysChannel.invokeMethod('setVolumeEnabled', _volumePaging);
       _resetToolbarTimer();
+      if (_translationMode) {
+        unawaited(() async {
+          for (var i = 0; i < 50; i++) {
+            if (!mounted || !_translationMode) return;
+            if (_doc != null) {
+              await _autoTranslateAhead();
+              return;
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+          }
+        }());
+      }
     } catch (_) {}
   }
 
