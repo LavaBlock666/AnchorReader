@@ -61,6 +61,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   double _toolbarHideSeconds = 3;
   double _tapZonePercent = 15;
   bool _volumePaging = true;
+  bool _edgePaging = true;
   String _themeId = 'paper';
   String _doubleTapAction = 'translate';
   int _continuousN = 3;
@@ -127,7 +128,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     unawaited(_loadInteraction());
     HardwareKeyboard.instance.addHandler(_onKeyEvent);
     _keysChannel.setMethodCallHandler((call) async {
-      if (call.method == 'volume' && mounted) {
+      if (call.method == 'volume' && mounted && _effectiveVolumePaging) {
         final direction = call.arguments?.toString();
         _performAction(
           _gestures.actionFor(direction == 'up' ? 'volumeUp' : 'volumeDown'),
@@ -803,7 +804,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 onTap: _showToolbar,
               ),
             ),
-          if (!_showEntryOverlay && !_toolbarVisible) ...[
+          if (!_showEntryOverlay && !_toolbarVisible && _effectiveEdgePaging) ...[
             Positioned(
               left: 0,
               top: MediaQuery.paddingOf(context).top + kToolbarHeight,
@@ -886,6 +887,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
 
 
+  bool get _effectiveVolumePaging => !_verticalScroll && _volumePaging;
+
+  bool get _effectiveEdgePaging => !_verticalScroll && _edgePaging;
+
   Future<void> _loadInteraction() async {
     try {
       final values = await Future.wait<Object?>([
@@ -899,6 +904,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getContinuousCount(),
         widget.repository.getShowTopInfo(),
         widget.repository.getShowBottomInfo(),
+        widget.repository.getEdgePaging(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -912,6 +918,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _continuousN = values[7] as int;
         _showTopInfo = values[8] as bool;
         _showBottomInfo = values[9] as bool;
+        _edgePaging = values[10] as bool;
       });
       if (_brightness >= 0) {
         unawaited(_setBrightness(_brightness));
@@ -971,7 +978,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   bool _onKeyEvent(KeyEvent event) {
-    if (!_volumePaging || event is! KeyDownEvent) return false;
+    if (!_effectiveVolumePaging || event is! KeyDownEvent) return false;
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.audioVolumeUp) {
       _performAction(_gestures.actionFor('volumeUp'));
@@ -1070,6 +1077,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     var hideTranslations = _hideTranslations;
     var showTopInfo = _showTopInfo;
     var showBottomInfo = _showBottomInfo;
+    var edgePaging = _edgePaging;
     await _withToolbarPinned(() => showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1137,29 +1145,52 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   await widget.repository.setToolbarHideSeconds(value);
                 },
               ),
-              Text('左右点击区宽度：${zonePercent.round()}%'),
-              Slider(
-                value: zonePercent,
-                min: 5,
-                max: 40,
-                divisions: 35,
-                onChanged: (value) async {
-                  setSheetState(() => zonePercent = value);
-                  setState(() => _tapZonePercent = value);
-                  await widget.repository.setTapZonePercent(value);
-                },
-              ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('音量键翻页'),
-                value: volumePaging,
+                title: const Text('上下滚动'),
+                value: _verticalScroll,
                 onChanged: (value) async {
-                  setSheetState(() => volumePaging = value);
-                  setState(() => _volumePaging = value);
-                  await widget.repository.setVolumePaging(value);
-                  await _keysChannel.invokeMethod('setVolumeEnabled', value);
+                  await _toggleFlow();
+                  setSheetState(() {});
                 },
               ),
+              if (!_verticalScroll)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('音量键翻页'),
+                  value: volumePaging,
+                  onChanged: (value) async {
+                    setSheetState(() => volumePaging = value);
+                    setState(() => _volumePaging = value);
+                    await widget.repository.setVolumePaging(value);
+                    await _keysChannel.invokeMethod('setVolumeEnabled', value);
+                  },
+                ),
+              if (!_verticalScroll)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('边缘翻页'),
+                  value: edgePaging,
+                  onChanged: (value) async {
+                    setSheetState(() => edgePaging = value);
+                    setState(() => _edgePaging = value);
+                    await widget.repository.setEdgePaging(value);
+                  },
+                ),
+              if (!_verticalScroll && edgePaging) ...[
+                Text('左右点击区宽度：${zonePercent.round()}%'),
+                Slider(
+                  value: zonePercent,
+                  min: 5,
+                  max: 40,
+                  divisions: 35,
+                  onChanged: (value) async {
+                    setSheetState(() => zonePercent = value);
+                    setState(() => _tapZonePercent = value);
+                    await widget.repository.setTapZonePercent(value);
+                  },
+                ),
+              ],
               Text('亮度：${brightness < 0 ? '跟随系统' : (brightness * 100).round().toString()}'),
               Slider(
                 value: brightness < 0 ? 0 : brightness,
@@ -1183,17 +1214,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 child: const Text('亮度跟随系统'),
               ),
               const Divider(),
-              const Divider(),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('上下滚动'),
-                value: _verticalScroll,
-                onChanged: (value) async {
-                  setSheetState(() {});
-                  await _toggleFlow();
-                  setSheetState(() {});
-                },
-              ),
               Text('字号：${_fontSize.toStringAsFixed(0)}'),
               Slider(
                 value: _fontSize,
@@ -1458,11 +1478,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     }
     final chapter = doc.chapters[_chapterIndex.clamp(0, doc.chapters.length - 1)];
     _chapterTitle = chapter.title;
-    return ListView.builder(
+    return Padding(
+      padding: EdgeInsets.only(
+        top: MediaQuery.paddingOf(context).top + 48 + _extraTopPadding,
+      ),
+      child: ListView.builder(
       controller: _scroll,
       padding: EdgeInsets.fromLTRB(
         _horizontalPadding,
-        MediaQuery.paddingOf(context).top + 48 + 8 + _extraTopPadding,
+        0,
         _horizontalPadding,
         _bottomBarHeight +
             MediaQuery.paddingOf(context).bottom +
@@ -1481,6 +1505,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           child: _blockView(chapter, block, index, theme),
         );
       },
+    ),
     );
   }
 
