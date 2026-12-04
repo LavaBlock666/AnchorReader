@@ -18,10 +18,9 @@ Future<void> main(List<String> args) async {
   stdout.writeln('title=${doc.title} author=${doc.author}');
   stdout.writeln('chapters=${doc.chapters.length} toc=${doc.toc.length} anchors=$anchors links=$links');
   stdout.writeln('blocks=$counts');
-  final agg = doc.chapters.firstWhere((c) => c.title.contains('Allegiances'));
-  stdout.writeln('Allegiances blocks=${agg.blocks.length}');
-  for (final b in agg.blocks.take(8)) {
-    stdout.writeln('  [${b.type}] align=${b.align} center=${b.centered} indent=${b.indentEm} scale=${b.fontScale} text=${b.text.substring(0, b.text.length > 40 ? 40 : b.text.length)}');
+  final c1 = doc.chapters.firstWhere((c) => c.title.contains('Chapter 1'));
+  for (final b in c1.blocks.take(8)) {
+    stdout.writeln('  [${b.type}] align=${b.align} center=${b.centered} img=${b.image?.length ?? 0} text=${b.text.substring(0, b.text.length > 40 ? 40 : b.text.length)}');
   }
   for (var i = 0; i < doc.chapters.length; i++) {
     final ch = doc.chapters[i];

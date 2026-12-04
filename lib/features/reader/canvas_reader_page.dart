@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
+
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +11,7 @@ import '../../data/repositories/book_repository.dart';
 import '../../data/services/epub_parser_service.dart';
 import '../../data/services/translation_service.dart';
 import '../../domain/reader/epub_document.dart';
+import '../../domain/reader/reader_interaction.dart';
 import '../glossary/glossary_page.dart';
 import 'chapter_paginator.dart';
 
@@ -53,6 +56,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   String _chapterTitle = '';
   Timer? _scrollSaveTimer;
   Timer? _saveThrottle;
+  Timer? _toolbarTimer;
+  ReaderGestures _gestures = ReaderGestures.defaults();
+  double _toolbarHideSeconds = 3;
+  double _tapZonePercent = 15;
+  bool _volumePaging = true;
+  String _themeId = 'paper';
+  double _brightness = -1;
+  bool _toolbarVisible = true;
+  static const _brightnessChannel = MethodChannel('anchorreader/brightness');
   bool _gestureActive = false;
   bool _showEntryOverlay = true;
   bool _entryFinished = false;
@@ -90,6 +102,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_load());
     });
+    unawaited(_loadInteraction());
+    HardwareKeyboard.instance.addHandler(_onKeyEvent);
+    _resetToolbarTimer();
     unawaited(_loadKeepTogether());
   }
 
@@ -103,6 +118,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    HardwareKeyboard.instance.removeHandler(_onKeyEvent);
+    _toolbarTimer?.cancel();
+    unawaited(_restoreBrightness());
     _scrollSaveTimer?.cancel();
     _saveThrottle?.cancel();
     unawaited(_savePosition());
@@ -253,6 +271,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   void _onScroll() {
+    _resetToolbarTimer();
     if (!_verticalScroll) return;
     if (_saveThrottle != null) return;
     _saveThrottle = Timer(const Duration(milliseconds: 250), () {
@@ -390,6 +409,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   Future<void> _toggleTranslation(EpubLocator locator, String text) async {
     final key = locator.encode();
+    _resetToolbarTimer();
     if (_translations.containsKey(key) || _busy.contains(key)) return;
     _pending.add(key);
     Timer(const Duration(milliseconds: 220), () {
@@ -493,6 +513,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
+        if (_toolbarVisible) {
+          setState(() => _toolbarVisible = false);
+          return;
+        }
         final navigator = Navigator.of(context);
         await _savePosition();
         if (mounted) navigator.pop();
@@ -501,7 +525,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         children: [
           Scaffold(
       key: _scaffoldKey,
-      appBar: AppBar(
+      backgroundColor: _themeBackground,
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(kToolbarHeight),
+        child: IgnorePointer(
+          ignoring: !_toolbarVisible,
+          child: AnimatedOpacity(
+            opacity: _toolbarVisible ? 1 : 0,
+            duration: const Duration(milliseconds: 180),
+            child: AppBar(
         title: Text(
           widget.book.title,
           overflow: TextOverflow.ellipsis,
@@ -532,9 +564,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           PopupMenuButton<String>(
             tooltip: '更多',
             onSelected: (value) {
-              if (value == 'keep') unawaited(_toggleKeepTogether());
+              if (value == 'keep') {
+                unawaited(_toggleKeepTogether());
+              } else if (value == 'settings') {
+                unawaited(_showReaderSettings());
+              }
             },
             itemBuilder: (context) => [
+              const PopupMenuItem(value: 'settings', child: Text('阅读设置')),
               PopupMenuItem(
                 value: 'keep',
                 child: Text(
@@ -544,21 +581,56 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             ],
           ),
         ],
+            ),
+          ),
+        ),
       ),
       drawer: doc == null ? null : _buildToc(doc, theme),
       onDrawerChanged: (open) {
         if (!open && _tocOpen) setState(() => _tocOpen = false);
       },
-      body: _error != null
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => _performAction(_gestures.actionFor('tapBlank')),
+        child: _error != null
           ? Center(child: Text('解析失败：${_error ?? ''}'))
           : doc == null
               ? const _LoadingIndicator()
               : _verticalScroll
                   ? _buildScroll(doc, theme)
                   : _buildPaged(doc, theme),
-      bottomNavigationBar:
-          _verticalScroll ? _buildChapterBar(theme) : _buildPageBar(theme),
+      ),
+      bottomNavigationBar: IgnorePointer(
+        ignoring: !_toolbarVisible,
+        child: AnimatedOpacity(
+          opacity: _toolbarVisible ? 1 : 0,
+          duration: const Duration(milliseconds: 180),
+          child: _verticalScroll ? _buildChapterBar(theme) : _buildPageBar(theme),
+        ),
+      ),
           ),
+          if (!_showEntryOverlay) ...[
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: MediaQuery.sizeOf(context).width * _tapZonePercent / 100,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: () => _performAction(_gestures.actionFor('leftZone')),
+              ),
+            ),
+            Positioned(
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: MediaQuery.sizeOf(context).width * _tapZonePercent / 100,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: () => _performAction(_gestures.actionFor('rightZone')),
+              ),
+            ),
+          ],
           if (!_overlayRemoved)
           Positioned.fill(
             child: AnimatedOpacity(
@@ -591,6 +663,270 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _keepTogether = !_keepTogether;
     });
     await widget.repository.setKeepTranslationTogether(_keepTogether);
+  }
+
+  Future<void> _loadInteraction() async {
+    try {
+      final values = await Future.wait<Object?>([
+        widget.repository.getToolbarHideSeconds(),
+        widget.repository.getTapZonePercent(),
+        widget.repository.getVolumePaging(),
+        widget.repository.getGesturesRaw(),
+        widget.repository.getThemeId(),
+        widget.repository.getBrightness(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _toolbarHideSeconds = values[0] as double;
+        _tapZonePercent = values[1] as double;
+        _volumePaging = values[2] as bool;
+        _gestures = ReaderGestures.parse(values[3] as String?);
+        _themeId = values[4] as String;
+        _brightness = values[5] as double;
+      });
+      if (_brightness >= 0) {
+        unawaited(_setBrightness(_brightness));
+      }
+      _resetToolbarTimer();
+    } catch (_) {}
+  }
+
+  void _resetToolbarTimer() {
+    _toolbarTimer?.cancel();
+    if (_toolbarHideSeconds <= 0) return;
+    _toolbarTimer = Timer(
+      Duration(milliseconds: (_toolbarHideSeconds * 1000).round()),
+      () {
+        if (mounted && _toolbarVisible) {
+          setState(() => _toolbarVisible = false);
+        }
+      },
+    );
+  }
+
+  void _showToolbar() {
+    if (!_toolbarVisible) setState(() => _toolbarVisible = true);
+    _resetToolbarTimer();
+  }
+
+  Future<void> _setBrightness(double value) async {
+    try {
+      await _brightnessChannel.invokeMethod('set', value);
+    } catch (_) {}
+  }
+
+  Future<void> _restoreBrightness() async {
+    try {
+      await _brightnessChannel.invokeMethod('restore');
+    } catch (_) {}
+  }
+
+  bool _onKeyEvent(KeyEvent event) {
+    if (!_volumePaging || event is! KeyDownEvent) return false;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.audioVolumeUp) {
+      _performAction(_gestures.actionFor('volumeUp'));
+      return true;
+    }
+    if (key == LogicalKeyboardKey.audioVolumeDown) {
+      _performAction(_gestures.actionFor('volumeDown'));
+      return true;
+    }
+    return false;
+  }
+
+  void _performAction(ReaderAction action) {
+    _resetToolbarTimer();
+    switch (action) {
+      case ReaderAction.none:
+        return;
+      case ReaderAction.toggleToolbar:
+        if (_toolbarVisible) {
+          setState(() => _toolbarVisible = false);
+        } else {
+          setState(() => _toolbarVisible = true);
+          _resetToolbarTimer();
+        }
+      case ReaderAction.prevPage:
+        if (_verticalScroll) {
+          if (_scroll.hasClients) {
+            _scroll.animateTo(
+              (_scroll.offset - MediaQuery.sizeOf(context).height * 0.85)
+                  .clamp(0.0, _scroll.position.maxScrollExtent),
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+            );
+          }
+        } else {
+          _turnPage(-1);
+        }
+      case ReaderAction.nextPage:
+        if (_verticalScroll) {
+          if (_scroll.hasClients) {
+            _scroll.animateTo(
+              (_scroll.offset + MediaQuery.sizeOf(context).height * 0.85)
+                  .clamp(0.0, _scroll.position.maxScrollExtent),
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+            );
+          }
+        } else {
+          _turnPage(1);
+        }
+      case ReaderAction.lookup:
+      case ReaderAction.continuousTranslate:
+      case ReaderAction.translateParagraph:
+        _showToolbar();
+    }
+  }
+
+  Color get _themeBackground {
+    final preset = readerThemePresets.firstWhere(
+      (item) => item.id == _themeId,
+      orElse: () => readerThemePresets.first,
+    );
+    return Color(preset.background);
+  }
+
+  Color get _originalColor {
+    final preset = readerThemePresets.firstWhere(
+      (item) => item.id == _themeId,
+      orElse: () => readerThemePresets.first,
+    );
+    return Color(preset.original);
+  }
+
+  Color get _translationColor {
+    final preset = readerThemePresets.firstWhere(
+      (item) => item.id == _themeId,
+      orElse: () => readerThemePresets.first,
+    );
+    return Color(preset.translation);
+  }
+
+  Future<void> _showReaderSettings() async {
+    var toolbarSeconds = _toolbarHideSeconds;
+    var zonePercent = _tapZonePercent;
+    var volumePaging = _volumePaging;
+    var themeId = _themeId;
+    var brightness = _brightness;
+    var gestures = _gestures;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheetState) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            children: [
+              Text('阅读设置', style: Theme.of(context).textTheme.titleLarge),
+              const SizedBox(height: 12),
+              Text('主题'),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final preset in readerThemePresets)
+                    ChoiceChip(
+                      label: Text(preset.name),
+                      selected: themeId == preset.id,
+                      onSelected: (_) async {
+                        setSheetState(() => themeId = preset.id);
+                        setState(() => _themeId = preset.id);
+                        await widget.repository.setThemeId(preset.id);
+                      },
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text('工具栏自动隐藏：${toolbarSeconds.toStringAsFixed(1)} 秒'),
+              Slider(
+                value: toolbarSeconds,
+                min: 0,
+                max: 10,
+                divisions: 20,
+                onChanged: (value) async {
+                  setSheetState(() => toolbarSeconds = value);
+                  setState(() => _toolbarHideSeconds = value);
+                  _resetToolbarTimer();
+                  await widget.repository.setToolbarHideSeconds(value);
+                },
+              ),
+              Text('左右点击区宽度：${zonePercent.round()}%'),
+              Slider(
+                value: zonePercent,
+                min: 5,
+                max: 40,
+                divisions: 35,
+                onChanged: (value) async {
+                  setSheetState(() => zonePercent = value);
+                  setState(() => _tapZonePercent = value);
+                  await widget.repository.setTapZonePercent(value);
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('音量键翻页'),
+                value: volumePaging,
+                onChanged: (value) async {
+                  setSheetState(() => volumePaging = value);
+                  setState(() => _volumePaging = value);
+                  await widget.repository.setVolumePaging(value);
+                },
+              ),
+              Text('亮度：${brightness < 0 ? '跟随系统' : (brightness * 100).round().toString()}'),
+              Slider(
+                value: brightness < 0 ? 0 : brightness,
+                min: 0,
+                max: 1,
+                divisions: 20,
+                onChanged: (value) async {
+                  setSheetState(() => brightness = value);
+                  setState(() => _brightness = value);
+                  await _setBrightness(value);
+                  await widget.repository.setBrightness(value);
+                },
+              ),
+              TextButton(
+                onPressed: () async {
+                  setSheetState(() => brightness = -1);
+                  setState(() => _brightness = -1);
+                  await _restoreBrightness();
+                  await widget.repository.setBrightness(-1);
+                },
+                child: const Text('亮度跟随系统'),
+              ),
+              const Divider(),
+              Text('手势映射'),
+              for (final entry in gestureKeys.entries)
+                Row(
+                  children: [
+                    Expanded(child: Text(entry.value)),
+                    DropdownButton<ReaderAction>(
+                      value: gestures.actionFor(entry.key),
+                      items: [
+                        for (final action in ReaderAction.values)
+                          DropdownMenuItem(
+                            value: action,
+                            child: Text(readerActionLabels[action] ?? action.name),
+                          ),
+                      ],
+                      onChanged: (value) async {
+                        if (value == null) return;
+                        final next = gestures.copyWith(entry.key, value);
+                        setSheetState(() => gestures = next);
+                        setState(() => _gestures = next);
+                        _resetToolbarTimer();
+                        await widget.repository.setGesturesRaw(next.encode());
+                      },
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _openGlossary() {
@@ -715,6 +1051,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
 
   void _turnPage(int delta) {
+    _resetToolbarTimer();
     final controller = _pageController;
     if (controller == null || !controller.hasClients) return;
     if (delta > 0) {
@@ -799,7 +1136,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       fontSize: _fontSize * block.fontScale,
       height: block.lineHeight ?? 1.7,
       fontFamily: block.fontFamily,
-      color: block.colorValue == null ? null : Color(block.colorValue!),
+      color: block.colorValue == null
+          ? _originalColor
+          : Color(block.colorValue!),
     );
     final align = switch (block.align) {
       'center' => TextAlign.center,
@@ -816,6 +1155,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           style: theme.textTheme.titleLarge?.copyWith(
             fontSize: _fontSize * 1.25,
             fontWeight: FontWeight.w600,
+            color: _originalColor,
           ),
         );
         break;
@@ -937,7 +1277,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               ),
               child: Text(
                 translation,
-                style: theme.textTheme.bodyMedium?.copyWith(height: 1.6),
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  height: 1.6,
+                  color: _translationColor,
+                ),
               ),
             ),
           if (busy && showBusy)
@@ -1475,7 +1818,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         ),
         child: Text(
           entry.text,
-          style: theme.textTheme.bodyMedium?.copyWith(height: 1.6),
+          style: theme.textTheme.bodyMedium?.copyWith(
+                  height: 1.6,
+                  color: _translationColor,
+                ),
         ),
       );
     }

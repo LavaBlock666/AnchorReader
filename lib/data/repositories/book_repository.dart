@@ -28,6 +28,12 @@ class BookRepository {
   static const _styleKey = 'translation.style';
   static const _scrollSensitivityKey = 'reader.scroll_sensitivity';
   static const _keepTogetherKey = 'reader.keep_translation_page';
+  static const _toolbarHideKey = 'reader.toolbar_hide_seconds';
+  static const _tapZoneKey = 'reader.tap_zone_percent';
+  static const _volumePagingKey = 'reader.volume_paging';
+  static const _gesturesKey = 'reader.gestures';
+  static const _themeKey = 'reader.theme';
+  static const _brightnessKey = 'reader.brightness';
   static const _scrollInertiaKey = 'reader.scroll_inertia';
 
   Stream<List<ShelfBook>> watchShelf() {
@@ -257,6 +263,47 @@ class BookRepository {
       ),
     );
   }
+
+  Future<double> getToolbarHideSeconds() async {
+    final raw = await _db.setting(_toolbarHideKey);
+    return (double.tryParse(raw ?? '') ?? 3).clamp(0, 10).toDouble();
+  }
+
+  Future<void> setToolbarHideSeconds(double value) =>
+      _db.setSetting(_toolbarHideKey, value.clamp(0, 10).toStringAsFixed(1));
+
+  Future<double> getTapZonePercent() async {
+    final raw = await _db.setting(_tapZoneKey);
+    return (double.tryParse(raw ?? '') ?? 15).clamp(5, 40).toDouble();
+  }
+
+  Future<void> setTapZonePercent(double value) =>
+      _db.setSetting(_tapZoneKey, value.clamp(5, 40).toStringAsFixed(0));
+
+  Future<bool> getVolumePaging() async {
+    return await _db.setting(_volumePagingKey) != '0';
+  }
+
+  Future<void> setVolumePaging(bool value) =>
+      _db.setSetting(_volumePagingKey, value ? '1' : '0');
+
+  Future<String?> getGesturesRaw() => _db.setting(_gesturesKey);
+
+  Future<void> setGesturesRaw(String raw) =>
+      _db.setSetting(_gesturesKey, raw);
+
+  Future<String> getThemeId() async =>
+      await _db.setting(_themeKey) ?? 'paper';
+
+  Future<void> setThemeId(String id) => _db.setSetting(_themeKey, id);
+
+  Future<double> getBrightness() async {
+    final raw = await _db.setting(_brightnessKey);
+    return (double.tryParse(raw ?? '') ?? -1).clamp(-1, 1).toDouble();
+  }
+
+  Future<void> setBrightness(double value) =>
+      _db.setSetting(_brightnessKey, value.toStringAsFixed(2));
 
   Future<bool> getKeepTranslationTogether() async {
     final raw = await _db.setting(_keepTogetherKey);
