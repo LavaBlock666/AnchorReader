@@ -514,13 +514,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        if (_toolbarVisible) {
-          setState(() => _toolbarVisible = false);
+        if (!_toolbarVisible) {
+          _showToolbar();
           return;
         }
-        final navigator = Navigator.of(context);
-        await _savePosition();
-        if (mounted) navigator.pop();
+        await _exitReader();
       },
       child: Stack(
         children: [
@@ -535,6 +533,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             opacity: _toolbarVisible ? 1 : 0,
             duration: const Duration(milliseconds: 180),
             child: AppBar(
+        leading: IconButton(
+          tooltip: '返回书架',
+          onPressed: () => unawaited(_exitReader()),
+          icon: const Icon(Icons.arrow_back),
+        ),
         title: Text(
           widget.book.title,
           overflow: TextOverflow.ellipsis,
@@ -721,6 +724,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _modalOpen = false;
       if (mounted) _resetToolbarTimer();
     }
+  }
+
+  Future<void> _exitReader() async {
+    final navigator = Navigator.of(context);
+    await _savePosition();
+    if (mounted) navigator.pop();
   }
 
   Future<void> _setBrightness(double value) async {
