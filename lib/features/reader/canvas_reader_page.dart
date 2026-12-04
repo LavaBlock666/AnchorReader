@@ -78,6 +78,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   int _lastParagraphTapMs = 0;
   String? _lastParagraphKey;
   static const _brightnessChannel = MethodChannel('anchorreader/brightness');
+  static const double _bottomBarHeight = 48;
+  // Reserved knobs for the upcoming layout settings (margins/indents).
+  // ignore: prefer_final_fields
+  double _extraTopPadding = 0;
+  // ignore: prefer_final_fields
+  double _extraBottomPadding = 0;
+  // ignore: prefer_final_fields
+  double _horizontalPadding = 20;
   static const _keysChannel = MethodChannel('anchorreader/keys');
   bool _gestureActive = false;
   bool _showEntryOverlay = true;
@@ -638,6 +646,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           Scaffold(
       key: _scaffoldKey,
       extendBodyBehindAppBar: true,
+      extendBody: true,
       backgroundColor: _themeBackground,
       appBar: PreferredSize(
         preferredSize: const Size.fromHeight(kToolbarHeight),
@@ -646,7 +655,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           child: AnimatedOpacity(
             opacity: _toolbarVisible ? 1 : 0,
             duration: const Duration(milliseconds: 180),
-            child: AppBar(
+            child: Listener(
+              onPointerDown: (_) => _resetToolbarTimer(),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {},
+                child: AppBar(
         automaticallyImplyLeading: false,
         toolbarHeight: 40,
         actions: [
@@ -667,6 +681,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           ),
         ],
             ),
+              ),
+            ),
           ),
         ),
       ),
@@ -680,7 +696,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       },
       body: GestureDetector(
         behavior: HitTestBehavior.translucent,
-        onTap: () => _performAction(_gestures.actionFor('tapBlank')),
+        onTapUp: (details) {
+          _resetToolbarTimer();
+          if (!_toolbarVisible) _showToolbar();
+        },
         child: Stack(
           children: [
             Positioned.fill(
@@ -713,7 +732,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               ),
             if (_showBottomInfo && !_verticalScroll)
               Positioned(
-                bottom: 16,
+                bottom: MediaQuery.paddingOf(context).bottom + 8,
                 left: 32,
                 right: 32,
                 child: IgnorePointer(
@@ -736,7 +755,22 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         child: AnimatedOpacity(
           opacity: _toolbarVisible ? 1 : 0,
           duration: const Duration(milliseconds: 180),
-          child: _buildBottomBar(theme, doc),
+          child: Listener(
+            onPointerDown: (_) => _resetToolbarTimer(),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {},
+              child: Material(
+                color: theme.appBarTheme.backgroundColor ??
+                    theme.colorScheme.surface,
+                child: SizedBox(
+                  height: _bottomBarHeight +
+                      MediaQuery.paddingOf(context).bottom,
+                  child: _buildBottomBar(theme, doc),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
           ),
@@ -1301,8 +1335,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       );
     }
 
-    return SafeArea(
-      top: false,
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.paddingOf(context).bottom,
+      ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
@@ -1405,10 +1441,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return ListView.builder(
       controller: _scroll,
       padding: EdgeInsets.fromLTRB(
-        20,
-        MediaQuery.paddingOf(context).top + 40 + 8,
-        20,
-        80,
+        _horizontalPadding,
+        MediaQuery.paddingOf(context).top + 40 + 8 + _extraTopPadding,
+        _horizontalPadding,
+        _bottomBarHeight +
+            MediaQuery.paddingOf(context).bottom +
+            16 +
+            _extraBottomPadding,
       ),
       itemCount: chapter.blocks.length,
       itemBuilder: (context, index) {
@@ -1699,9 +1738,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Widget _buildPaged(EpubDocument doc, ThemeData theme) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth - 40;
-        final topInset = MediaQuery.paddingOf(context).top + 40 + 8;
-        final height = constraints.maxHeight - topInset - 26 - 8;
+        final width = constraints.maxWidth - _horizontalPadding * 2;
+        final topInset = MediaQuery.paddingOf(context).top +
+            40 +
+            8 +
+            _extraTopPadding;
+        final bottomInset = _bottomBarHeight +
+            MediaQuery.paddingOf(context).bottom +
+            8 +
+            _extraBottomPadding;
+        final height = constraints.maxHeight - topInset - bottomInset;
         _lastPagingWidth = width;
         _lastPagingHeight = height;
         final revision = Object.hash(
@@ -1789,7 +1835,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             return ClipRect(
               child: SingleChildScrollView(
                 physics: const NeverScrollableScrollPhysics(),
-                padding: EdgeInsets.fromLTRB(20, topInset, 20, 26),
+                padding: EdgeInsets.fromLTRB(
+                  _horizontalPadding,
+                  topInset,
+                  _horizontalPadding,
+                  bottomInset,
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
