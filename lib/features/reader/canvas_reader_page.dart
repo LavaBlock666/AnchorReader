@@ -64,6 +64,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   String _themeId = 'paper';
   String _doubleTapAction = 'translate';
   int _continuousN = 3;
+  bool _showTopInfo = true;
+  bool _showBottomInfo = true;
   bool _hideTranslations = false;
   bool _batchBusy = false;
   bool _batchCancelled = false;
@@ -635,6 +637,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         children: [
           Scaffold(
       key: _scaffoldKey,
+      extendBodyBehindAppBar: true,
       backgroundColor: _themeBackground,
       appBar: PreferredSize(
         preferredSize: const Size.fromHeight(kToolbarHeight),
@@ -678,13 +681,55 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       body: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTap: () => _performAction(_gestures.actionFor('tapBlank')),
-        child: _error != null
-          ? Center(child: Text('解析失败：${_error ?? ''}'))
-          : doc == null
-              ? const _LoadingIndicator()
-              : _verticalScroll
-                  ? _buildScroll(doc, theme)
-                  : _buildPaged(doc, theme),
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: _error != null
+                  ? Center(child: Text('解析失败：${_error ?? ''}'))
+                  : doc == null
+                      ? const _LoadingIndicator()
+                      : _verticalScroll
+                          ? _buildScroll(doc, theme)
+                          : _buildPaged(doc, theme),
+            ),
+            if (_showTopInfo && !_verticalScroll)
+              Positioned(
+                top: MediaQuery.paddingOf(context).top + 6,
+                left: 32,
+                right: 32,
+                child: IgnorePointer(
+                  child: Text(
+                    '${widget.book.title} · $_chapterTitle',
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontSize: 13,
+                      color: theme.colorScheme.onSurfaceVariant
+                          .withValues(alpha: 0.55),
+                    ),
+                  ),
+                ),
+              ),
+            if (_showBottomInfo && !_verticalScroll)
+              Positioned(
+                bottom: 12,
+                left: 32,
+                right: 32,
+                child: IgnorePointer(
+                  child: Text(
+                    _backgroundProgress(),
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontSize: 13,
+                      color: theme.colorScheme.onSurfaceVariant
+                          .withValues(alpha: 0.55),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
       bottomNavigationBar: IgnorePointer(
         ignoring: !_toolbarVisible,
@@ -725,42 +770,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 onTap: () => _performAction(_gestures.actionFor('rightZone')),
-              ),
-            ),
-          ],
-          if (!_verticalScroll && !_showEntryOverlay) ...[
-            Positioned(
-              top: MediaQuery.paddingOf(context).top + 4,
-              left: 24,
-              right: 24,
-              child: IgnorePointer(
-                child: Text(
-                  '${widget.book.title} · $_chapterTitle',
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontSize: 11,
-                    color: theme.colorScheme.onSurfaceVariant
-                        .withValues(alpha: 0.55),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              bottom: MediaQuery.paddingOf(context).bottom + 6,
-              left: 24,
-              right: 24,
-              child: IgnorePointer(
-                child: Text(
-                  _backgroundProgress(),
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontSize: 11,
-                    color: theme.colorScheme.onSurfaceVariant
-                        .withValues(alpha: 0.55),
-                  ),
-                ),
               ),
             ),
           ],
@@ -836,6 +845,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getBrightness(),
         widget.repository.getDoubleTapAction(),
         widget.repository.getContinuousCount(),
+        widget.repository.getShowTopInfo(),
+        widget.repository.getShowBottomInfo(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -847,6 +858,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _brightness = values[5] as double;
         _doubleTapAction = values[6] as String;
         _continuousN = values[7] as int;
+        _showTopInfo = values[8] as bool;
+        _showBottomInfo = values[9] as bool;
       });
       if (_brightness >= 0) {
         unawaited(_setBrightness(_brightness));
@@ -1001,6 +1014,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     var doubleTapAction = _doubleTapAction;
     var continuousN = _continuousN;
     var hideTranslations = _hideTranslations;
+    var showTopInfo = _showTopInfo;
+    var showBottomInfo = _showBottomInfo;
     await _withToolbarPinned(() => showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1150,6 +1165,26 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   setSheetState(() => continuousN = next);
                   setState(() => _continuousN = next);
                   await widget.repository.setContinuousCount(next);
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('显示顶部信息（书名·章节）'),
+                value: showTopInfo,
+                onChanged: (value) async {
+                  setSheetState(() => showTopInfo = value);
+                  setState(() => _showTopInfo = value);
+                  await widget.repository.setShowTopInfo(value);
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('显示底部信息（进度）'),
+                value: showBottomInfo,
+                onChanged: (value) async {
+                  setSheetState(() => showBottomInfo = value);
+                  setState(() => _showBottomInfo = value);
+                  await widget.repository.setShowBottomInfo(value);
                 },
               ),
               SwitchListTile(
@@ -1369,7 +1404,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _chapterTitle = chapter.title;
     return ListView.builder(
       controller: _scroll,
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 80),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        MediaQuery.paddingOf(context).top + 40 + 8,
+        20,
+        80,
+      ),
       itemCount: chapter.blocks.length,
       itemBuilder: (context, index) {
         final block = chapter.blocks[index];
@@ -1660,7 +1700,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth - 40;
-        final height = constraints.maxHeight - 32;
+        final topInset = MediaQuery.paddingOf(context).top + 40 + 8;
+        final height = constraints.maxHeight - topInset - 26 - 8;
         _lastPagingWidth = width;
         _lastPagingHeight = height;
         final revision = Object.hash(
@@ -1748,7 +1789,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             return ClipRect(
               child: SingleChildScrollView(
                 physics: const NeverScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 26),
+                padding: EdgeInsets.fromLTRB(20, topInset, 20, 26),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

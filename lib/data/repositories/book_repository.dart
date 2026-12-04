@@ -34,6 +34,8 @@ class BookRepository {
   static const _gesturesKey = 'reader.gestures';
   static const _doubleTapKey = 'reader.double_tap_action';
   static const _continuousNKey = 'translation.continuous_n';
+  static const _showTopKey = 'reader.show_top_info';
+  static const _showBottomKey = 'reader.show_bottom_info';
   static const _themeKey = 'reader.theme';
   static const _brightnessKey = 'reader.brightness';
   static const _scrollInertiaKey = 'reader.scroll_inertia';
@@ -288,6 +290,18 @@ class BookRepository {
 
   Future<void> setVolumePaging(bool value) =>
       _db.setSetting(_volumePagingKey, value ? '1' : '0');
+
+  Future<bool> getShowTopInfo() async =>
+      await _db.setting(_showTopKey) != '0';
+
+  Future<void> setShowTopInfo(bool value) =>
+      _db.setSetting(_showTopKey, value ? '1' : '0');
+
+  Future<bool> getShowBottomInfo() async =>
+      await _db.setting(_showBottomKey) != '0';
+
+  Future<void> setShowBottomInfo(bool value) =>
+      _db.setSetting(_showBottomKey, value ? '1' : '0');
 
   Future<int> getContinuousCount() async {
     final raw = await _db.setting(_continuousNKey);
