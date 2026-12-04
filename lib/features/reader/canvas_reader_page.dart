@@ -673,6 +673,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _pagingRevision = -1;
     });
     await widget.repository.setVerticalScroll(_verticalScroll);
+    _syncVolumeKeys();
     if (_verticalScroll && mounted) {
       _lastScrollWidth = MediaQuery.sizeOf(context).width - 40;
       _pendingScrollStart =
@@ -924,6 +925,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   bool get _effectiveEdgePaging => !_verticalScroll && _edgePaging;
 
+  void _syncVolumeKeys() {
+    unawaited(
+      _keysChannel.invokeMethod('setVolumeEnabled', _effectiveVolumePaging),
+    );
+  }
+
   Future<void> _loadInteraction() async {
     try {
       final values = await Future.wait<Object?>([
@@ -958,7 +965,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (_brightness >= 0) {
         unawaited(_setBrightness(_brightness));
       }
-      await _keysChannel.invokeMethod('setVolumeEnabled', _volumePaging);
+      _syncVolumeKeys();
       _resetToolbarTimer();
       if (_translationMode) {
         unawaited(() async {
@@ -1211,7 +1218,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                     setSheetState(() => volumePaging = value);
                     setState(() => _volumePaging = value);
                     await widget.repository.setVolumePaging(value);
-                    await _keysChannel.invokeMethod('setVolumeEnabled', value);
+                    _syncVolumeKeys();
                   },
                 ),
               if (!_verticalScroll)
