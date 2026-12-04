@@ -663,6 +663,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 child: AppBar(
         automaticallyImplyLeading: false,
         toolbarHeight: 40,
+        leading: IconButton(
+          tooltip: '返回书架',
+          onPressed: () => unawaited(_exitReader()),
+          icon: const Icon(Icons.arrow_back),
+        ),
         actions: [
           IconButton(
             tooltip: '术语库',
@@ -697,8 +702,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       body: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTapUp: (details) {
-          _resetToolbarTimer();
-          if (!_toolbarVisible) _showToolbar();
+          final dy = details.globalPosition.dy;
+          final topLimit =
+              MediaQuery.paddingOf(context).top + kToolbarHeight;
+          final bottomLimit = MediaQuery.sizeOf(context).height -
+              (_bottomBarHeight + MediaQuery.paddingOf(context).bottom);
+          if (dy <= topLimit || dy >= bottomLimit) {
+            _resetToolbarTimer();
+            if (!_toolbarVisible) _showToolbar();
+            return;
+          }
+          if (_toolbarVisible) {
+            setState(() => _toolbarVisible = false);
+            return;
+          }
+          _showToolbar();
         },
         child: Stack(
           children: [
@@ -979,6 +997,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           _resetToolbarTimer();
         }
       case ReaderAction.prevPage:
+        if (_verticalScroll) return;
         if (_verticalScroll) {
           if (_scroll.hasClients) {
             _scroll.animateTo(
@@ -992,6 +1011,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           _turnPage(-1);
         }
       case ReaderAction.nextPage:
+        if (_verticalScroll) return;
         if (_verticalScroll) {
           if (_scroll.hasClients) {
             _scroll.animateTo(
@@ -1442,7 +1462,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       controller: _scroll,
       padding: EdgeInsets.fromLTRB(
         _horizontalPadding,
-        MediaQuery.paddingOf(context).top + 40 + 8 + _extraTopPadding,
+        MediaQuery.paddingOf(context).top + 48 + 8 + _extraTopPadding,
         _horizontalPadding,
         _bottomBarHeight +
             MediaQuery.paddingOf(context).bottom +
