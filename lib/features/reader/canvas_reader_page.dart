@@ -65,6 +65,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   double _brightness = -1;
   bool _toolbarVisible = true;
   bool _modalOpen = false;
+  int _lastParagraphTapMs = 0;
+  String? _lastParagraphKey;
   static const _brightnessChannel = MethodChannel('anchorreader/brightness');
   bool _gestureActive = false;
   bool _showEntryOverlay = true;
@@ -406,6 +408,27 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         .fold<int>(0, (sum, c) => sum + c.blocks.length);
     final total = doc.chapters.fold<int>(0, (sum, c) => sum + c.blocks.length);
     return total == 0 ? 0 : (done + locator.paragraph) / total;
+  }
+
+  void _handleParagraphTap(EpubLocator locator, String text) {
+    _resetToolbarTimer();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final key = locator.encode();
+    final isDouble =
+        _lastParagraphKey == key && now - _lastParagraphTapMs < 350;
+    _lastParagraphKey = isDouble ? null : key;
+    _lastParagraphTapMs = now;
+    if (isDouble) {
+      final action = _gestures.actionFor('doubleTap');
+      if (action == ReaderAction.translateParagraph ||
+          action == ReaderAction.none) {
+        unawaited(_toggleTranslation(locator, text));
+        return;
+      }
+      _performAction(action);
+      return;
+    }
+    _performAction(_gestures.actionFor('tapText'));
   }
 
   Future<void> _toggleTranslation(EpubLocator locator, String text) async {
@@ -1322,7 +1345,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             onTap: block.type == EpubBlockType.image ||
                     block.inlines.any((i) => i.href != null)
                 ? null
-                : () => _toggleTranslation(locator, block.text),
+                : () => _handleParagraphTap(locator, block.text),
             onLongPress: block.inlines.any((i) => i.href != null)
                 ? null
                 : null,

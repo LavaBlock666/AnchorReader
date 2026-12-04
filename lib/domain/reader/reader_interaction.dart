@@ -32,9 +32,9 @@ const gestureKeys = <String, String>{
 };
 
 const defaultGestureActions = <String, ReaderAction>{
-  'tapText': ReaderAction.translateParagraph,
+  'tapText': ReaderAction.toggleToolbar,
   'tapBlank': ReaderAction.toggleToolbar,
-  'doubleTap': ReaderAction.none,
+  'doubleTap': ReaderAction.translateParagraph,
   'longPress': ReaderAction.none,
   'leftZone': ReaderAction.prevPage,
   'rightZone': ReaderAction.nextPage,
