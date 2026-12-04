@@ -609,10 +609,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         ),
       ),
           ),
-          if (!_showEntryOverlay) ...[
+          if (!_toolbarVisible && !_showEntryOverlay)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: MediaQuery.paddingOf(context).top + kToolbarHeight,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: _showToolbar,
+              ),
+            ),
+          if (!_showEntryOverlay && !_toolbarVisible) ...[
             Positioned(
               left: 0,
-              top: 0,
+              top: MediaQuery.paddingOf(context).top + kToolbarHeight,
               bottom: 0,
               width: MediaQuery.sizeOf(context).width * _tapZonePercent / 100,
               child: GestureDetector(
@@ -622,7 +633,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             ),
             Positioned(
               right: 0,
-              top: 0,
+              top: MediaQuery.paddingOf(context).top + kToolbarHeight,
               bottom: 0,
               width: MediaQuery.sizeOf(context).width * _tapZonePercent / 100,
               child: GestureDetector(
