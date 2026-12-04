@@ -595,42 +595,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     }
   }
 
-  Future<void> _showFontDialog() async {
-    var value = _fontSize;
-    final saved = await _withToolbarPinned(() => showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('字号'),
-        content: StatefulBuilder(
-          builder: (context, setDialogState) => Slider(
-            value: value,
-            min: 14,
-            max: 26,
-            divisions: 12,
-            label: value.toStringAsFixed(0),
-            onChanged: (next) => setDialogState(() => value = next),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
-    ));
-    if (saved != true) return;
-    _pendingLocator = _captureLocator();
-    setState(() {
-      _fontSize = value;
-      _pagingRevision = -1;
-    });
-    await widget.repository.setFontSize(value);
-  }
+
 
   Future<void> _toggleFlow() async {
     final locator = _captureLocator();
@@ -679,15 +644,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             opacity: _toolbarVisible ? 1 : 0,
             duration: const Duration(milliseconds: 180),
             child: AppBar(
-        leading: IconButton(
-          tooltip: '返回书架',
-          onPressed: () => unawaited(_exitReader()),
-          icon: const Icon(Icons.arrow_back),
-        ),
-        title: Text(
-          widget.book.title,
-          overflow: TextOverflow.ellipsis,
-        ),
+        automaticallyImplyLeading: false,
+        toolbarHeight: 40,
         actions: [
           IconButton(
             tooltip: '术语库',
@@ -695,32 +653,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             icon: const Icon(Icons.account_tree_rounded),
           ),
           IconButton(
-            tooltip: '目录',
-            onPressed: doc == null
-                ? null
-                : () {
-                    _modalOpen = true;
-                    _toolbarTimer?.cancel();
-                    _scaffoldKey.currentState?.openDrawer();
-                  },
-            icon: const Icon(Icons.list),
-          ),
-          IconButton(
             tooltip: '连续翻译',
             onPressed: _translateContinuous,
-            icon: Icon(
-              _batchBusy ? Icons.stop : Icons.translate,
-            ),
-          ),
-          IconButton(
-            tooltip: _verticalScroll ? '左右翻页' : '上下滚动',
-            onPressed: _toggleFlow,
-            icon: Icon(_verticalScroll ? Icons.menu_book : Icons.swap_vert),
-          ),
-          IconButton(
-            tooltip: '字号',
-            onPressed: _showFontDialog,
-            icon: const Icon(Icons.format_size),
+            icon: Icon(_batchBusy ? Icons.stop : Icons.translate),
           ),
           IconButton(
             tooltip: '阅读设置',
@@ -751,16 +686,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   ? _buildScroll(doc, theme)
                   : _buildPaged(doc, theme),
       ),
-      bottomNavigationBar: _verticalScroll
-          ? IgnorePointer(
-              ignoring: !_toolbarVisible,
-              child: AnimatedOpacity(
-                opacity: _toolbarVisible ? 1 : 0,
-                duration: const Duration(milliseconds: 180),
-                child: _buildChapterBar(theme),
-              ),
-            )
-          : null,
+      bottomNavigationBar: IgnorePointer(
+        ignoring: !_toolbarVisible,
+        child: AnimatedOpacity(
+          opacity: _toolbarVisible ? 1 : 0,
+          duration: const Duration(milliseconds: 180),
+          child: _buildBottomBar(theme, doc),
+        ),
+      ),
           ),
           if (!_toolbarVisible && !_showEntryOverlay)
             Positioned(
@@ -797,7 +730,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           ],
           if (!_verticalScroll && !_showEntryOverlay) ...[
             Positioned(
-              top: MediaQuery.paddingOf(context).top + kToolbarHeight + 4,
+              top: MediaQuery.paddingOf(context).top + 4,
               left: 24,
               right: 24,
               child: IgnorePointer(
@@ -1182,6 +1115,30 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               ),
               const Divider(),
               const Divider(),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('上下滚动'),
+                value: _verticalScroll,
+                onChanged: (value) async {
+                  setSheetState(() {});
+                  await _toggleFlow();
+                  setSheetState(() {});
+                },
+              ),
+              Text('字号：${_fontSize.toStringAsFixed(0)}'),
+              Slider(
+                value: _fontSize,
+                min: 14,
+                max: 26,
+                divisions: 12,
+                onChanged: (value) async {
+                  setState(() {
+                    _fontSize = value;
+                    _pagingRevision = -1;
+                  });
+                  await widget.repository.setFontSize(value);
+                },
+              ),
               Text('连续翻译段落数（当前页之后）：$continuousN'),
               Slider(
                 value: continuousN.toDouble(),
@@ -1300,31 +1257,45 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
   }
 
-  Widget _buildChapterBar(ThemeData theme) {
-    final doc = _doc;
-    final count = doc?.chapters.length ?? 1;
+
+
+  Widget _buildBottomBar(ThemeData theme, EpubDocument? doc) {
+    void placeholder(String name) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$name 将在后续版本提供')),
+      );
+    }
+
     return SafeArea(
       top: false,
       child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           IconButton(
-            onPressed: _chapterIndex <= 0
+            tooltip: '目录',
+            onPressed: doc == null
                 ? null
-                : () => _jumpToBlock(_chapterIndex - 1, 0),
-            icon: const Icon(Icons.chevron_left),
-          ),
-          Expanded(
-            child: Text(
-              '第 ${_chapterIndex + 1} / $count 章',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall,
-            ),
+                : () {
+                    _modalOpen = true;
+                    _toolbarTimer?.cancel();
+                    _scaffoldKey.currentState?.openDrawer();
+                  },
+            icon: const Icon(Icons.list),
           ),
           IconButton(
-            onPressed: _chapterIndex >= count - 1
-                ? null
-                : () => _jumpToBlock(_chapterIndex + 1, 0),
-            icon: const Icon(Icons.chevron_right),
+            tooltip: '书签/笔记',
+            onPressed: () => placeholder('书签/笔记'),
+            icon: const Icon(Icons.bookmark_border),
+          ),
+          IconButton(
+            tooltip: '快速翻页',
+            onPressed: () => placeholder('快速翻页'),
+            icon: const Icon(Icons.swap_vert),
+          ),
+          IconButton(
+            tooltip: '搜索',
+            onPressed: () => placeholder('搜索'),
+            icon: const Icon(Icons.search),
           ),
         ],
       ),
@@ -1777,7 +1748,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             return ClipRect(
               child: SingleChildScrollView(
                 physics: const NeverScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(20, 26, 20, 26),
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 26),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
