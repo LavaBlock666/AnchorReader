@@ -1059,10 +1059,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         final locator = _pendingLocator!;
         _restoreBlock = locator.block;
         _segments = <_ScrollSegment>[];
-        _pendingScrollStart =
+        final target =
             _scrollOffsetFor(locator.chapter, locator.block) +
             locator.line * _fontSize * 1.7;
+        _pendingScrollStart = target;
         _pendingLocator = null;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !_scroll.hasClients) return;
+          _scroll.jumpTo(
+            target.clamp(0.0, _scroll.position.maxScrollExtent),
+          );
+        });
       }
       if (_translationMode) {
         unawaited(() async {
@@ -1831,6 +1838,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   Widget _buildScroll(EpubDocument doc, ThemeData theme) {
+    if (_pendingLocator != null) {
+      final locator = _pendingLocator!;
+      _restoreBlock = locator.block;
+      _chapterIndex = locator.chapter.clamp(0, doc.chapters.length - 1);
+      _segments = <_ScrollSegment>[];
+      _pendingScrollStart =
+          _scrollOffsetFor(locator.chapter, locator.block) +
+          locator.line * _fontSize * 1.7;
+      _pendingLocator = null;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _finishEntry();
     });
