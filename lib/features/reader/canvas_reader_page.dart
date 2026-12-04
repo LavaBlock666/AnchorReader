@@ -66,6 +66,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _crossChapterScroll = false;
   bool _chapterAdvancing = false;
   List<int> _flatWindow = <int>[];
+  final Map<String, double> _chapterHeightCache = <String, double>{};
   String _themeId = 'paper';
   String _doubleTapAction = 'translate';
   bool _showTopInfo = true;
@@ -338,17 +339,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           });
         }
       }
-      final locator = _captureLocator();
-      if (locator.chapter != _chapterIndex) {
-        setState(() => _chapterIndex = locator.chapter);
-        final doc2 = _doc;
-        if (doc2 != null) _trimFlatWindow(doc2, locator.chapter);
-      }
     }
     if (_saveThrottle != null) return;
     _saveThrottle = Timer(const Duration(milliseconds: 250), () {
       _saveThrottle = null;
-      if (mounted) unawaited(_savePosition());
+      if (!mounted) return;
+      if (_crossChapterScroll) {
+        final locator = _captureLocator();
+        if (locator.chapter != _chapterIndex) {
+          setState(() => _chapterIndex = locator.chapter);
+          final doc = _doc;
+          if (doc != null) _trimFlatWindow(doc, locator.chapter);
+        }
+      }
+      unawaited(_savePosition());
+      if (_translationMode) unawaited(_autoTranslateAhead());
     });
   }
 
@@ -1288,9 +1293,30 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   title: const Text('跨章节上下滚动'),
                   value: crossChapter,
                   onChanged: (value) async {
+                    final locator = _captureLocator();
                     setSheetState(() => crossChapter = value);
-                    setState(() => _crossChapterScroll = value);
+                    setState(() {
+                      _crossChapterScroll = value;
+                      _chapterIndex = locator.chapter;
+                      _flatWindow = <int>[];
+                      _chapterHeightCache.clear();
+                    });
                     await widget.repository.setCrossChapterScroll(value);
+                    final target = _scrollOffsetFor(
+                          locator.chapter,
+                          locator.block,
+                        ) +
+                        locator.line * _fontSize * 1.7;
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted && _scroll.hasClients) {
+                        _scroll.jumpTo(
+                          target.clamp(
+                            0.0,
+                            _scroll.position.maxScrollExtent,
+                          ),
+                        );
+                      }
+                    });
                   },
                 ),
               if (!_verticalScroll)
@@ -1658,17 +1684,34 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   double _chapterEstimatedHeight(EpubDocument doc, int chapter) {
-    final blocks = doc.chapters[chapter].blocks;
     final width = _lastScrollWidth.clamp(120, 2000).toDouble();
+    final cacheKey = '$chapter:${_fontSize.toStringAsFixed(1)}:${width.round()}';
+    final cached = _chapterHeightCache[cacheKey];
+    if (cached != null) return cached;
+    final blocks = doc.chapters[chapter].blocks;
     var height = 24.0;
     for (var i = 0; i < blocks.length; i++) {
       height += _blockHeight(blocks[i], width, chapter: chapter, index: i);
     }
+    _chapterHeightCache[cacheKey] = height;
     return height;
   }
 
   Widget _buildFlatScroll(EpubDocument doc, ThemeData theme) {
     _ensureFlatWindow(doc);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_crossChapterScroll || !_scroll.hasClients) return;
+      if (_scroll.offset > 1) return;
+      if (_flatWindow.isEmpty || _flatWindow.first == 0) return;
+      final prev = _flatWindow.first - 1;
+      final added = _chapterEstimatedHeight(doc, prev);
+      setState(() => _flatWindow.insert(0, prev));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scroll.hasClients) {
+          _scroll.jumpTo(added);
+        }
+      });
+    });
     final starts = <int>[];
     var total = 0;
     for (final ci in _flatWindow) {
