@@ -35,6 +35,7 @@ class BookRepository {
   static const _doubleTapKey = 'reader.double_tap_action';
   static const _continuousNKey = 'translation.continuous_n';
   static const _edgePagingKey = 'reader.edge_paging';
+  static const _edgeLeftNextKey = 'reader.edge_left_next';
   static const _showTopKey = 'reader.show_top_info';
   static const _showBottomKey = 'reader.show_bottom_info';
   static const _themeKey = 'reader.theme';
@@ -297,6 +298,12 @@ class BookRepository {
 
   Future<void> setEdgePaging(bool value) =>
       _db.setSetting(_edgePagingKey, value ? '1' : '0');
+
+  Future<bool> getEdgeLeftNext() async =>
+      await _db.setting(_edgeLeftNextKey) == '1';
+
+  Future<void> setEdgeLeftNext(bool value) =>
+      _db.setSetting(_edgeLeftNextKey, value ? '1' : '0');
 
   Future<bool> getShowTopInfo() async =>
       await _db.setting(_showTopKey) != '0';

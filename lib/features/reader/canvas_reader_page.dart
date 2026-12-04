@@ -62,6 +62,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   double _tapZonePercent = 15;
   bool _volumePaging = true;
   bool _edgePaging = true;
+  bool _edgeLeftNext = false;
   String _themeId = 'paper';
   String _doubleTapAction = 'translate';
   int _continuousN = 3;
@@ -812,7 +813,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               width: MediaQuery.sizeOf(context).width * _tapZonePercent / 100,
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
-                onTap: () => _performAction(_gestures.actionFor('leftZone')),
+                onTap: () => _performAction(
+                  _edgeLeftNext
+                      ? ReaderAction.nextPage
+                      : ReaderAction.prevPage,
+                ),
               ),
             ),
             Positioned(
@@ -822,7 +827,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               width: MediaQuery.sizeOf(context).width * _tapZonePercent / 100,
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
-                onTap: () => _performAction(_gestures.actionFor('rightZone')),
+                onTap: () => _performAction(ReaderAction.nextPage),
               ),
             ),
           ],
@@ -905,6 +910,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getShowTopInfo(),
         widget.repository.getShowBottomInfo(),
         widget.repository.getEdgePaging(),
+        widget.repository.getEdgeLeftNext(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -919,6 +925,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _showTopInfo = values[8] as bool;
         _showBottomInfo = values[9] as bool;
         _edgePaging = values[10] as bool;
+        _edgeLeftNext = values[11] as bool;
       });
       if (_brightness >= 0) {
         unawaited(_setBrightness(_brightness));
@@ -1078,6 +1085,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     var showTopInfo = _showTopInfo;
     var showBottomInfo = _showBottomInfo;
     var edgePaging = _edgePaging;
+    var leftNext = _edgeLeftNext;
+    var fontSize = _fontSize;
     await _withToolbarPinned(() => showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1169,12 +1178,23 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               if (!_verticalScroll)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('边缘翻页'),
+                  title: const Text('点击边缘翻页'),
                   value: edgePaging,
                   onChanged: (value) async {
                     setSheetState(() => edgePaging = value);
                     setState(() => _edgePaging = value);
                     await widget.repository.setEdgePaging(value);
+                  },
+                ),
+              if (!_verticalScroll && edgePaging)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('点击屏幕左侧进入下一页'),
+                  value: leftNext,
+                  onChanged: (value) async {
+                    setSheetState(() => leftNext = value);
+                    setState(() => _edgeLeftNext = value);
+                    await widget.repository.setEdgeLeftNext(value);
                   },
                 ),
               if (!_verticalScroll && edgePaging) ...[
@@ -1214,17 +1234,20 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 child: const Text('亮度跟随系统'),
               ),
               const Divider(),
-              Text('字号：${_fontSize.toStringAsFixed(0)}'),
+              Text('字号：${fontSize.toStringAsFixed(0)}'),
               Slider(
-                value: _fontSize,
+                value: fontSize,
                 min: 14,
                 max: 26,
                 divisions: 12,
-                onChanged: (value) async {
+                onChanged: (value) {
+                  setSheetState(() => fontSize = value);
                   setState(() {
                     _fontSize = value;
                     _pagingRevision = -1;
                   });
+                },
+                onChangeEnd: (value) async {
                   await widget.repository.setFontSize(value);
                 },
               ),
@@ -1480,7 +1503,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _chapterTitle = chapter.title;
     return Padding(
       padding: EdgeInsets.only(
-        top: MediaQuery.paddingOf(context).top + 48 + _extraTopPadding,
+        top: MediaQuery.paddingOf(context).top + 4 + _extraTopPadding,
       ),
       child: ListView.builder(
       controller: _scroll,
