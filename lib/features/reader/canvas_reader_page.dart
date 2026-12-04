@@ -694,7 +694,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             ),
             if (_showTopInfo && !_verticalScroll)
               Positioned(
-                top: MediaQuery.paddingOf(context).top + 6,
+                top: MediaQuery.paddingOf(context).top + 12,
                 left: 32,
                 right: 32,
                 child: IgnorePointer(
@@ -713,7 +713,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               ),
             if (_showBottomInfo && !_verticalScroll)
               Positioned(
-                bottom: 12,
+                bottom: 16,
                 left: 32,
                 right: 32,
                 child: IgnorePointer(
