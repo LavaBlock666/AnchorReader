@@ -1055,6 +1055,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       }
       _syncVolumeKeys();
       _resetToolbarTimer();
+      if (_verticalScroll && _pendingLocator != null) {
+        final locator = _pendingLocator!;
+        _restoreBlock = locator.block;
+        _segments = <_ScrollSegment>[];
+        _pendingScrollStart =
+            _scrollOffsetFor(locator.chapter, locator.block) +
+            locator.line * _fontSize * 1.7;
+        _pendingLocator = null;
+      }
       if (_translationMode) {
         unawaited(() async {
           for (var i = 0; i < 50; i++) {
@@ -1660,7 +1669,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   static const int _scrollChunk = 80;
-  static const int _scrollMaxBlocks = 640;
 
   void _initScrollSegments(EpubDocument doc, {int? block}) {
     final anchor = _chapterIndex.clamp(0, doc.chapters.length - 1);
@@ -1761,28 +1769,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return height;
   }
 
-  int get _segmentBlockCount =>
-      _segments.fold(0, (sum, segment) => sum + segment.end - segment.start);
-
   void _trimSegments(EpubDocument doc) {
-    var removed = 0.0;
+    if (_segments.isEmpty) return;
     var changed = false;
-    while (_segments.length > 1 && _segmentBlockCount > _scrollMaxBlocks) {
-      removed += _segmentHeight(doc, _segments.first);
-      _segments.removeAt(0);
+    while (_segments.length > 2 &&
+        _segments.last.chapter > _chapterIndex + 3) {
+      _segments.removeLast();
       changed = true;
     }
-    if (changed) {
-      final previous = _scroll.hasClients ? _scroll.offset : 0.0;
-      setState(() {});
-      if (removed > 0) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _scroll.hasClients) {
-            _scroll.jumpTo((previous - removed).clamp(0.0, double.infinity));
-          }
-        });
-      }
-    }
+    if (changed && mounted) setState(() {});
   }
 
   Widget _buildFlatScroll(EpubDocument doc, ThemeData theme) {
