@@ -324,8 +324,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (doc != null) {
         _ensureFlatWindow(doc);
         final nearBottom =
-            pos.maxScrollExtent > 0 && pos.pixels >= pos.maxScrollExtent - 500;
-        final nearTop = pos.pixels <= 300;
+            pos.maxScrollExtent > 0 && pos.pixels >= pos.maxScrollExtent - 700;
+        final nearTop = pos.pixels <= 1000;
         if (nearBottom && _flatWindow.last < doc.chapters.length - 1) {
           setState(() => _flatWindow.add(_flatWindow.last + 1));
         } else if (nearTop && _flatWindow.first > 0) {
@@ -1724,6 +1724,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       ),
       child: ListView.builder(
         controller: _scroll,
+        physics: const _ReaderScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
           _horizontalPadding,
           0,
@@ -1790,6 +1791,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       ),
       child: ListView.builder(
       controller: _scroll,
+      physics: const _ReaderScrollPhysics(),
       padding: EdgeInsets.fromLTRB(
         _horizontalPadding,
         0,
@@ -2805,5 +2807,25 @@ class _TranslationTextState extends State<_TranslationText> {
       },
       child: Text(widget.text, style: widget.style),
     );
+  }
+}
+
+
+class _ReaderScrollPhysics extends ClampingScrollPhysics {
+  const _ReaderScrollPhysics({super.parent});
+
+  @override
+  _ReaderScrollPhysics applyTo(ScrollPhysics? ancestor) {
+    return _ReaderScrollPhysics(parent: buildParent(ancestor));
+  }
+
+  @override
+  Simulation? createBallisticSimulation(
+    ScrollMetrics position,
+    double velocity,
+  ) {
+    const maxVelocity = 3600.0;
+    final clamped = velocity.clamp(-maxVelocity, maxVelocity);
+    return super.createBallisticSimulation(position, clamped);
   }
 }
