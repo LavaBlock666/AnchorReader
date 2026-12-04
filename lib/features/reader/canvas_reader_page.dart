@@ -341,6 +341,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       final locator = _captureLocator();
       if (locator.chapter != _chapterIndex) {
         setState(() => _chapterIndex = locator.chapter);
+        final doc2 = _doc;
+        if (doc2 != null) _trimFlatWindow(doc2, locator.chapter);
       }
     }
     if (_saveThrottle != null) return;
@@ -1627,6 +1629,32 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final start = (anchor - 1).clamp(0, doc.chapters.length - 1);
     final end = (anchor + 2).clamp(0, doc.chapters.length - 1);
     _flatWindow = [for (var i = start; i <= end; i++) i];
+  }
+
+  void _trimFlatWindow(EpubDocument doc, int anchor) {
+    if (_flatWindow.isEmpty) return;
+    var removed = 0.0;
+    var changed = false;
+    while (_flatWindow.length > 1 && _flatWindow.first < anchor - 1) {
+      removed += _chapterEstimatedHeight(doc, _flatWindow.first);
+      _flatWindow.removeAt(0);
+      changed = true;
+    }
+    while (_flatWindow.length > 1 && _flatWindow.last > anchor + 1) {
+      _flatWindow.removeLast();
+      changed = true;
+    }
+    if (changed) {
+      final previous = _scroll.hasClients ? _scroll.offset : 0.0;
+      setState(() {});
+      if (removed > 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _scroll.hasClients) {
+            _scroll.jumpTo((previous - removed).clamp(0.0, double.infinity));
+          }
+        });
+      }
+    }
   }
 
   double _chapterEstimatedHeight(EpubDocument doc, int chapter) {
