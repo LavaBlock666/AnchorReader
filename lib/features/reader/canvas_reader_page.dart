@@ -67,6 +67,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _chapterAdvancing = false;
   List<_ScrollSegment> _segments = <_ScrollSegment>[];
   int _restoreBlock = 0;
+  bool _readyToSave = false;
   final Map<String, double> _chapterHeightCache = <String, double>{};
   String _themeId = 'paper';
   String _doubleTapAction = 'translate';
@@ -320,6 +321,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   void _onScroll() {
     _resetToolbarTimer();
     if (!_verticalScroll) return;
+    _readyToSave = true;
     if (_crossChapterScroll && _scroll.hasClients) {
       final pos = _scroll.position;
       final doc = _doc;
@@ -480,6 +482,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   Future<void> _savePosition() async {
+    if (!_readyToSave) return;
     if (_verticalScroll && !_scroll.hasClients) return;
     final locator = _captureLocator();
     await widget.repository.saveProgress(
@@ -1055,7 +1058,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       }
       _syncVolumeKeys();
       _resetToolbarTimer();
-      if (_verticalScroll && _pendingLocator != null) {
+      if (_verticalScroll && _doc != null && _pendingLocator != null) {
         final locator = _pendingLocator!;
         _restoreBlock = locator.block;
         _segments = <_ScrollSegment>[];
@@ -1065,10 +1068,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _pendingScrollStart = target;
         _pendingLocator = null;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || !_scroll.hasClients) return;
-          _scroll.jumpTo(
-            target.clamp(0.0, _scroll.position.maxScrollExtent),
-          );
+          if (mounted) _settleScroll(target);
         });
       }
       if (_translationMode) {
@@ -1624,6 +1624,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   void _turnPage(int delta) {
     _resetToolbarTimer();
+    _readyToSave = true;
     final controller = _pageController;
     if (controller == null || !controller.hasClients) return;
     if (delta > 0) {
