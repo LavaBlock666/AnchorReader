@@ -685,9 +685,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           icon: const Icon(Icons.arrow_back),
         ),
         title: Text(
-          _verticalScroll
-              ? widget.book.title
-              : '${widget.book.title} · $_chapterTitle',
+          widget.book.title,
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
@@ -762,7 +760,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 child: _buildChapterBar(theme),
               ),
             )
-          : _buildPageBar(theme),
+          : null,
           ),
           if (!_toolbarVisible && !_showEntryOverlay)
             Positioned(
@@ -794,6 +792,42 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 onTap: () => _performAction(_gestures.actionFor('rightZone')),
+              ),
+            ),
+          ],
+          if (!_verticalScroll && !_showEntryOverlay) ...[
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + kToolbarHeight + 4,
+              left: 24,
+              right: 24,
+              child: IgnorePointer(
+                child: Text(
+                  '${widget.book.title} · $_chapterTitle',
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: 11,
+                    color: theme.colorScheme.onSurfaceVariant
+                        .withValues(alpha: 0.55),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              bottom: MediaQuery.paddingOf(context).bottom + 6,
+              left: 24,
+              right: 24,
+              child: IgnorePointer(
+                child: Text(
+                  _backgroundProgress(),
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: 11,
+                    color: theme.colorScheme.onSurfaceVariant
+                        .withValues(alpha: 0.55),
+                  ),
+                ),
               ),
             ),
           ],
@@ -1297,36 +1331,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
   }
 
-  Widget _buildPageBar(ThemeData theme) {
+  String _backgroundProgress() {
     final total = _totalPages <= 0 ? 1 : _totalPages;
     final percent = (_bookIndex + 1) / total * 100;
     final chapterPages = _currentChapterCount;
     final remaining = chapterPages == 0
         ? 0
         : (chapterPages - _pageIndex - 1).clamp(0, chapterPages);
-    return SafeArea(
-      top: false,
-      child: Row(
-        children: [
-          IconButton(
-            onPressed: () => _turnPage(-1),
-            icon: const Icon(Icons.chevron_left),
-          ),
-          Expanded(
-            child: Text(
-              '${percent.toStringAsFixed(1)}% · 本章剩余 $remaining 页',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall,
-            ),
-          ),
-          IconButton(
-            onPressed: () => _turnPage(1),
-            icon: const Icon(Icons.chevron_right),
-          ),
-        ],
-      ),
-    );
+    return '${percent.toStringAsFixed(1)}% · 本章剩余 $remaining 页';
   }
+
+
 
 
 
@@ -1762,7 +1777,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             return ClipRect(
               child: SingleChildScrollView(
                 physics: const NeverScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                padding: const EdgeInsets.fromLTRB(20, 26, 20, 26),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
