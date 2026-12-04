@@ -66,6 +66,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   double _brightness = -1;
   bool _toolbarVisible = true;
   bool _modalOpen = false;
+  Timer? _tapTimer;
   int _lastParagraphTapMs = 0;
   String? _lastParagraphKey;
   static const _brightnessChannel = MethodChannel('anchorreader/brightness');
@@ -134,6 +135,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     WidgetsBinding.instance.removeObserver(this);
     HardwareKeyboard.instance.removeHandler(_onKeyEvent);
     _toolbarTimer?.cancel();
+    _tapTimer?.cancel();
     unawaited(_restoreBrightness());
     _scrollSaveTimer?.cancel();
     _saveThrottle?.cancel();
@@ -421,21 +423,35 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return total == 0 ? 0 : (done + locator.paragraph) / total;
   }
 
-  void _handleParagraphTap(EpubLocator locator, String text) {
+
+
+  void _scheduleParagraphTap(EpubLocator locator, String text) {
     _resetToolbarTimer();
     final now = DateTime.now().millisecondsSinceEpoch;
     final key = locator.encode();
-    final isDouble =
-        _lastParagraphKey == key && now - _lastParagraphTapMs < 350;
-    _lastParagraphKey = isDouble ? null : key;
-    _lastParagraphTapMs = now;
-    final doubleIsTranslate = _doubleTapAction == 'translate';
-    final translate = isDouble ? doubleIsTranslate : !doubleIsTranslate;
-    if (translate) {
-      unawaited(_toggleTranslation(locator, text));
-    } else {
-      _performAction(ReaderAction.lookup);
+    if (_lastParagraphKey == key && now - _lastParagraphTapMs < 350) {
+      _tapTimer?.cancel();
+      _tapTimer = null;
+      _lastParagraphKey = null;
+      _lastParagraphTapMs = 0;
+      if (_doubleTapAction == 'translate') {
+        unawaited(_toggleTranslation(locator, text));
+      } else {
+        _performAction(ReaderAction.lookup);
+      }
+      return;
     }
+    _lastParagraphKey = key;
+    _lastParagraphTapMs = now;
+    _tapTimer?.cancel();
+    _tapTimer = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted) return;
+      if (_doubleTapAction == 'translate') {
+        _performAction(ReaderAction.lookup);
+      } else {
+        unawaited(_toggleTranslation(locator, text));
+      }
+    });
   }
 
   Future<void> _toggleTranslation(EpubLocator locator, String text) async {
@@ -1346,7 +1362,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             onTap: block.type == EpubBlockType.image ||
                     block.inlines.any((i) => i.href != null)
                 ? null
-                : () => _handleParagraphTap(locator, block.text),
+                : () => _scheduleParagraphTap(locator, block.text),
             onLongPress: block.inlines.any((i) => i.href != null)
                 ? null
                 : null,
