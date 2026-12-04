@@ -63,6 +63,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _volumePaging = true;
   bool _edgePaging = true;
   bool _edgeLeftNext = false;
+  bool _crossChapterScroll = false;
+  bool _chapterAdvancing = false;
   String _themeId = 'paper';
   String _doubleTapAction = 'translate';
   bool _showTopInfo = true;
@@ -314,6 +316,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   void _onScroll() {
     _resetToolbarTimer();
     if (!_verticalScroll) return;
+    if (_crossChapterScroll && _scroll.hasClients) {
+      final position = _scroll.position;
+      if (position.maxScrollExtent > 0 &&
+          position.pixels >= position.maxScrollExtent - 160) {
+        _advanceChapter();
+      }
+    }
     if (_saveThrottle != null) return;
     _saveThrottle = Timer(const Duration(milliseconds: 250), () {
       _saveThrottle = null;
@@ -946,6 +955,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getEdgePaging(),
         widget.repository.getEdgeLeftNext(),
         widget.repository.getTranslationMode(widget.book.id),
+        widget.repository.getCrossChapterScroll(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -961,6 +971,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _edgePaging = values[9] as bool;
         _edgeLeftNext = values[10] as bool;
         _translationMode = values[11] as bool;
+        _crossChapterScroll = values[12] as bool;
       });
       if (_brightness >= 0) {
         unawaited(_setBrightness(_brightness));
@@ -1132,6 +1143,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     var showBottomInfo = _showBottomInfo;
     var edgePaging = _edgePaging;
     var leftNext = _edgeLeftNext;
+    var crossChapter = _crossChapterScroll;
     var fontSize = _fontSize;
     await _withToolbarPinned(() => showModalBottomSheet<void>(
       context: context,
@@ -1209,6 +1221,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   setSheetState(() {});
                 },
               ),
+              if (_verticalScroll)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('跨章节上下滚动'),
+                  value: crossChapter,
+                  onChanged: (value) async {
+                    setSheetState(() => crossChapter = value);
+                    setState(() => _crossChapterScroll = value);
+                    await widget.repository.setCrossChapterScroll(value);
+                  },
+                ),
               if (!_verticalScroll)
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -1516,6 +1539,27 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     });
   }
 
+  void _advanceChapter() {
+    if (_chapterAdvancing) return;
+    final doc = _doc;
+    if (doc == null) return;
+    if (_chapterIndex + 1 >= doc.chapters.length) return;
+    _chapterAdvancing = true;
+    setState(() {
+      _chapterIndex++;
+      _pageIndex = 0;
+      _pagingRevision = -1;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+      unawaited(_savePosition());
+      Timer(const Duration(milliseconds: 500), () {
+        _chapterAdvancing = false;
+      });
+    });
+  }
+
   Widget _buildScroll(EpubDocument doc, ThemeData theme) {
     _lastScrollWidth = MediaQuery.sizeOf(context).width - 40;
     if (_pendingScrollStart != null) {
@@ -1549,8 +1593,38 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             16 +
             _extraBottomPadding,
       ),
-      itemCount: chapter.blocks.length,
+      itemCount: chapter.blocks.length + 1,
       itemBuilder: (context, index) {
+        if (index == chapter.blocks.length) {
+          final isLast =
+              _chapterIndex + 1 >= doc.chapters.length;
+          if (isLast) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 32),
+              child: Center(
+                child: Text(
+                  '已是最后一章',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            );
+          }
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 32),
+            child: Center(
+              child: _crossChapterScroll
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : FilledButton(
+                      onPressed: () => _advanceChapter(),
+                      child: const Text('下一章'),
+                    ),
+            ),
+          );
+        }
         final block = chapter.blocks[index];
         final key = _keys.putIfAbsent(
           _blockKey(chapter.index, index),

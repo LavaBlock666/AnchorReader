@@ -36,6 +36,7 @@ class BookRepository {
   static const _continuousNKey = 'translation.continuous_n';
   static const _edgePagingKey = 'reader.edge_paging';
   static const _edgeLeftNextKey = 'reader.edge_left_next';
+  static const _crossChapterKey = 'reader.cross_chapter_scroll';
   static const _showTopKey = 'reader.show_top_info';
   static const _showBottomKey = 'reader.show_bottom_info';
   static const _themeKey = 'reader.theme';
@@ -310,6 +311,12 @@ class BookRepository {
 
   Future<void> setTranslationMode(String bookId, bool value) =>
       _db.setSetting('translation.mode.$bookId', value ? '1' : '0');
+
+  Future<bool> getCrossChapterScroll() async =>
+      await _db.setting(_crossChapterKey) == '1';
+
+  Future<void> setCrossChapterScroll(bool value) =>
+      _db.setSetting(_crossChapterKey, value ? '1' : '0');
 
   Future<bool> getShowTopInfo() async =>
       await _db.setting(_showTopKey) != '0';
