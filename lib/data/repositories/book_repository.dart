@@ -32,6 +32,7 @@ class BookRepository {
   static const _tapZoneKey = 'reader.tap_zone_percent';
   static const _volumePagingKey = 'reader.volume_paging';
   static const _gesturesKey = 'reader.gestures';
+  static const _doubleTapKey = 'reader.double_tap_action';
   static const _themeKey = 'reader.theme';
   static const _brightnessKey = 'reader.brightness';
   static const _scrollInertiaKey = 'reader.scroll_inertia';
@@ -286,6 +287,12 @@ class BookRepository {
 
   Future<void> setVolumePaging(bool value) =>
       _db.setSetting(_volumePagingKey, value ? '1' : '0');
+
+  Future<String> getDoubleTapAction() async =>
+      await _db.setting(_doubleTapKey) ?? 'translate';
+
+  Future<void> setDoubleTapAction(String value) =>
+      _db.setSetting(_doubleTapKey, value);
 
   Future<String?> getGesturesRaw() => _db.setting(_gesturesKey);
 

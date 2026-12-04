@@ -62,6 +62,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   double _tapZonePercent = 15;
   bool _volumePaging = true;
   String _themeId = 'paper';
+  String _doubleTapAction = 'translate';
   double _brightness = -1;
   bool _toolbarVisible = true;
   bool _modalOpen = false;
@@ -428,17 +429,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _lastParagraphKey == key && now - _lastParagraphTapMs < 350;
     _lastParagraphKey = isDouble ? null : key;
     _lastParagraphTapMs = now;
-    if (isDouble) {
-      final action = _gestures.actionFor('doubleTap');
-      if (action == ReaderAction.translateParagraph ||
-          action == ReaderAction.none) {
-        unawaited(_toggleTranslation(locator, text));
-        return;
-      }
-      _performAction(action);
-      return;
+    final doubleIsTranslate = _doubleTapAction == 'translate';
+    final translate = isDouble ? doubleIsTranslate : !doubleIsTranslate;
+    if (translate) {
+      unawaited(_toggleTranslation(locator, text));
+    } else {
+      _performAction(ReaderAction.lookup);
     }
-    _performAction(_gestures.actionFor('tapText'));
   }
 
   Future<void> _toggleTranslation(EpubLocator locator, String text) async {
@@ -711,6 +708,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getGesturesRaw(),
         widget.repository.getThemeId(),
         widget.repository.getBrightness(),
+        widget.repository.getDoubleTapAction(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -720,6 +718,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _gestures = ReaderGestures.parse(values[3] as String?);
         _themeId = values[4] as String;
         _brightness = values[5] as double;
+        _doubleTapAction = values[6] as String;
       });
       if (_brightness >= 0) {
         unawaited(_setBrightness(_brightness));
@@ -831,6 +830,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           _turnPage(1);
         }
       case ReaderAction.lookup:
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('取词功能将在 P0.7 提供')),
+        );
       case ReaderAction.continuousTranslate:
       case ReaderAction.translateParagraph:
         _showToolbar();
@@ -867,8 +869,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     var volumePaging = _volumePaging;
     var themeId = _themeId;
     var brightness = _brightness;
-    var gestures = _gestures;
     var keepTogether = _keepTogether;
+    var doubleTapAction = _doubleTapAction;
     await _withToolbarPinned(() => showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -982,38 +984,31 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 child: const Text('亮度跟随系统'),
               ),
               const Divider(),
-              Text('手势映射'),
-              for (final entry in gestureKeys.entries.where(
-                (item) => !const {
-                  'volumeUp',
-                  'volumeDown',
-                  'leftZone',
-                  'rightZone',
-                }.contains(item.key),
-              ))
-                Row(
-                  children: [
-                    Expanded(child: Text(entry.value)),
-                    DropdownButton<ReaderAction>(
-                      value: gestures.actionFor(entry.key),
-                      items: [
-                        for (final action in ReaderAction.values)
-                          DropdownMenuItem(
-                            value: action,
-                            child: Text(readerActionLabels[action] ?? action.name),
-                          ),
-                      ],
-                      onChanged: (value) async {
-                        if (value == null) return;
-                        final next = gestures.copyWith(entry.key, value);
-                        setSheetState(() => gestures = next);
-                        setState(() => _gestures = next);
-                        _resetToolbarTimer();
-                        await widget.repository.setGesturesRaw(next.encode());
-                      },
-                    ),
-                  ],
+              const Divider(),
+              Text('双击正文触发'),
+              const SizedBox(height: 6),
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'lookup', label: Text('取词')),
+                  ButtonSegment(value: 'translate', label: Text('翻译')),
+                ],
+                selected: {doubleTapAction},
+                onSelectionChanged: (selection) async {
+                  final value = selection.first;
+                  setSheetState(() => doubleTapAction = value);
+                  setState(() => _doubleTapAction = value);
+                  await widget.repository.setDoubleTapAction(value);
+                },
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  doubleTapAction == 'translate'
+                      ? '双击翻译，单击取词'
+                      : '双击取词，单击翻译',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
+              ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('译文与段落同页'),
