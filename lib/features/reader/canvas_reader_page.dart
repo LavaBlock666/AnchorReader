@@ -805,11 +805,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 onTap: _showToolbar,
               ),
             ),
-          if (!_showEntryOverlay && !_toolbarVisible && _effectiveEdgePaging) ...[
+          if (!_showEntryOverlay && _effectiveEdgePaging) ...[
             Positioned(
               left: 0,
               top: MediaQuery.paddingOf(context).top + kToolbarHeight,
-              bottom: 0,
+              bottom: _bottomBarHeight + MediaQuery.paddingOf(context).bottom,
               width: MediaQuery.sizeOf(context).width * _tapZonePercent / 100,
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
@@ -823,7 +823,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             Positioned(
               right: 0,
               top: MediaQuery.paddingOf(context).top + kToolbarHeight,
-              bottom: 0,
+              bottom: _bottomBarHeight + MediaQuery.paddingOf(context).bottom,
               width: MediaQuery.sizeOf(context).width * _tapZonePercent / 100,
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
@@ -1503,7 +1503,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _chapterTitle = chapter.title;
     return Padding(
       padding: EdgeInsets.only(
-        top: MediaQuery.paddingOf(context).top + 4 + _extraTopPadding,
+        top: MediaQuery.paddingOf(context).top + _extraTopPadding,
       ),
       child: ListView.builder(
       controller: _scroll,
