@@ -317,10 +317,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _resetToolbarTimer();
     if (!_verticalScroll) return;
     if (_crossChapterScroll && _scroll.hasClients) {
-      final position = _scroll.position;
-      if (position.maxScrollExtent > 0 &&
-          position.pixels >= position.maxScrollExtent - 160) {
-        _advanceChapter();
+      final locator = _captureLocator();
+      if (locator.chapter != _chapterIndex) {
+        setState(() => _chapterIndex = locator.chapter);
       }
     }
     if (_saveThrottle != null) return;
@@ -342,8 +341,46 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           line: 0,
         );
       }
-      final chapter = doc.chapters[_chapterIndex.clamp(0, doc.chapters.length - 1)];
       final current = _scroll.hasClients ? _scroll.offset : 0.0;
+      if (_crossChapterScroll) {
+        var accumulated = 12.0;
+        for (var ci = 0; ci < doc.chapters.length; ci++) {
+          final chapter = doc.chapters[ci];
+          if (ci > 0) accumulated += 24;
+          for (var i = 0; i < chapter.blocks.length; i++) {
+            final height = _blockHeight(
+              chapter.blocks[i],
+              _lastScrollWidth,
+              chapter: ci,
+              index: i,
+            );
+            if (current < accumulated + height) {
+              final lineHeight = _fontSize * 1.7;
+              final line = lineHeight <= 0
+                  ? 0
+                  : ((current - accumulated) / lineHeight)
+                      .floor()
+                      .clamp(0, 500);
+              return _ReadingLocator(
+                mode: 's',
+                chapter: ci,
+                block: i,
+                offset: 0,
+                line: line,
+              );
+            }
+            accumulated += height;
+          }
+        }
+        return _ReadingLocator(
+          mode: 's',
+          chapter: doc.chapters.length - 1,
+          block: doc.chapters.last.blocks.length - 1,
+          offset: 0,
+          line: 0,
+        );
+      }
+      final chapter = doc.chapters[_chapterIndex.clamp(0, doc.chapters.length - 1)];
       var accumulated = 12.0;
       var block = 0;
       var line = 0;
@@ -1560,7 +1597,57 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     });
   }
 
+  Widget _buildFlatScroll(EpubDocument doc, ThemeData theme) {
+    final starts = <int>[];
+    var total = 0;
+    for (final chapter in doc.chapters) {
+      starts.add(total);
+      total += chapter.blocks.length;
+    }
+    return Padding(
+      padding: EdgeInsets.only(
+        top: MediaQuery.paddingOf(context).top + _extraTopPadding,
+      ),
+      child: ListView.builder(
+        controller: _scroll,
+        padding: EdgeInsets.fromLTRB(
+          _horizontalPadding,
+          0,
+          _horizontalPadding,
+          _bottomBarHeight +
+              MediaQuery.paddingOf(context).bottom +
+              16 +
+              _extraBottomPadding,
+        ),
+        itemCount: total,
+        itemBuilder: (context, globalIndex) {
+          var ci = 0;
+          while (ci + 1 < starts.length && starts[ci + 1] <= globalIndex) {
+            ci++;
+          }
+          final chapter = doc.chapters[ci];
+          final index = globalIndex - starts[ci];
+          final block = chapter.blocks[index];
+          final key = _keys.putIfAbsent(
+            _blockKey(chapter.index, index),
+            GlobalKey.new,
+          );
+          return Padding(
+            padding: EdgeInsets.only(top: index == 0 && ci > 0 ? 24 : 0),
+            child: KeyedSubtree(
+              key: key,
+              child: _blockView(chapter, block, index, theme),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildScroll(EpubDocument doc, ThemeData theme) {
+    if (_crossChapterScroll) {
+      return _buildFlatScroll(doc, theme);
+    }
     _lastScrollWidth = MediaQuery.sizeOf(context).width - 40;
     if (_pendingScrollStart != null) {
       final start = _pendingScrollStart!;
@@ -1603,7 +1690,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               padding: const EdgeInsets.symmetric(vertical: 32),
               child: Center(
                 child: Text(
-                  '已是最后一章',
+                  '全书完',
                   style: theme.textTheme.bodySmall,
                 ),
               ),
@@ -2254,9 +2341,23 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   double _scrollOffsetFor(int chapter, int block) {
     final doc = _doc;
     if (doc == null || chapter >= doc.chapters.length) return 0;
-    final blocks = doc.chapters[chapter].blocks;
     final width = _lastScrollWidth.clamp(120, 2000).toDouble();
     var offset = 12.0;
+    if (_crossChapterScroll) {
+      for (var c = 0; c < chapter; c++) {
+        final previous = doc.chapters[c].blocks;
+        for (var i = 0; i < previous.length; i++) {
+          offset += _blockHeight(previous[i], width, chapter: c, index: i);
+        }
+        offset += 24;
+      }
+      final blocks = doc.chapters[chapter].blocks;
+      for (var i = 0; i < blocks.length && i < block; i++) {
+        offset += _blockHeight(blocks[i], width, chapter: chapter, index: i);
+      }
+      return offset;
+    }
+    final blocks = doc.chapters[chapter].blocks;
     for (var i = 0; i < blocks.length && i < block; i++) {
       offset += _blockHeight(blocks[i], width, chapter: chapter, index: i);
     }
