@@ -985,29 +985,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               ),
               const Divider(),
               const Divider(),
-              Text('双击正文触发'),
-              const SizedBox(height: 6),
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: 'lookup', label: Text('取词')),
-                  ButtonSegment(value: 'translate', label: Text('翻译')),
-                ],
-                selected: {doubleTapAction},
-                onSelectionChanged: (selection) async {
-                  final value = selection.first;
-                  setSheetState(() => doubleTapAction = value);
-                  setState(() => _doubleTapAction = value);
-                  await widget.repository.setDoubleTapAction(value);
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('双击翻译段落'),
+                value: doubleTapAction == 'translate',
+                onChanged: (value) async {
+                  final action = value ? 'translate' : 'lookup';
+                  setSheetState(() => doubleTapAction = action);
+                  setState(() => _doubleTapAction = action);
+                  await widget.repository.setDoubleTapAction(action);
                 },
-              ),
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  doubleTapAction == 'translate'
-                      ? '双击翻译，单击取词'
-                      : '双击取词，单击翻译',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
