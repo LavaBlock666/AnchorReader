@@ -71,6 +71,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _translationMode = false;
   bool _autoScheduled = false;
   final Set<String> _autoInFlight = <String>{};
+  final Set<String> _retranslateBusy = <String>{};
+  Timer? _autoRepaginateTimer;
+  bool _autoRecheck = false;
   double _brightness = -1;
   bool _toolbarVisible = true;
   bool _modalOpen = false;
@@ -152,6 +155,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     HardwareKeyboard.instance.removeHandler(_onKeyEvent);
     _toolbarTimer?.cancel();
     _tapTimer?.cancel();
+    _autoRepaginateTimer?.cancel();
     unawaited(_restoreBrightness());
     _scrollSaveTimer?.cancel();
     _saveThrottle?.cancel();
@@ -499,8 +503,24 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return page.firstBlock.clamp(0, blocks.length - 1);
   }
 
+  void _scheduleAutoRepaginate() {
+    if (_verticalScroll) return;
+    _autoRepaginateTimer?.cancel();
+    _autoRepaginateTimer = Timer(const Duration(milliseconds: 60), () {
+      if (!mounted) return;
+      final current = _doc;
+      if (current != null) {
+        unawaited(_repaginateCurrentChapter(current, Theme.of(context)));
+      }
+    });
+  }
+
   Future<void> _autoTranslateAhead() async {
-    if (!_translationMode || _autoScheduled) return;
+    if (!_translationMode) return;
+    if (_autoScheduled) {
+      _autoRecheck = true;
+      return;
+    }
     final doc = _doc;
     if (doc == null) return;
     _autoScheduled = true;
@@ -508,13 +528,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       final chapter =
           doc.chapters[_chapterIndex.clamp(0, doc.chapters.length - 1)];
       final blocks = chapter.blocks;
-      final start = _visibleParagraphBlock();
 
       Future<void> translateOne(int index) async {
         if (!_translationMode) return;
         final key = 'canvas:${chapter.index}:$index';
         if (_translations.containsKey(key) ||
             _busy.contains(key) ||
+            _retranslateBusy.contains(key) ||
             _autoInFlight.contains(key)) {
           return;
         }
@@ -531,13 +551,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           final result = results.isEmpty ? null : results.first;
           if (result != null && result.targetText.isNotEmpty && mounted) {
             setState(() => _translations[key] = result.targetText);
-            if (!_verticalScroll) {
-              final current = _doc;
-              if (current != null) {
-                await _repaginateCurrentChapter(current, Theme.of(context));
-              }
-            }
-            await Future<void>.delayed(const Duration(milliseconds: 20));
+            _scheduleAutoRepaginate();
           }
         } catch (_) {} finally {
           _autoInFlight.remove(key);
@@ -545,24 +559,38 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         }
       }
 
-      var found = 0;
-      for (var i = start; i < blocks.length && found < 6; i++) {
-        if (!_translationMode) break;
+      final start = _visibleParagraphBlock();
+      final targets = <int>[];
+      for (var i = start; i < blocks.length && targets.length < 12; i++) {
         if (!_isTranslatableParagraph(blocks[i])) continue;
-        found++;
-        await translateOne(i);
+        targets.add(i);
+      }
+
+      const concurrency = 3;
+      for (var i = 0; i < targets.length; i += concurrency) {
+        if (!_translationMode) break;
+        final anchor = _visibleParagraphBlock();
+        final chunk = targets
+            .skip(i)
+            .take(concurrency)
+            .where((index) => (index - anchor).abs() <= 40)
+            .toList();
+        if (chunk.isEmpty) continue;
+        await Future.wait(chunk.map(translateOne));
       }
     } finally {
       _autoScheduled = false;
+      if (_autoRecheck && _translationMode) {
+        _autoRecheck = false;
+        unawaited(_autoTranslateAhead());
+      }
     }
   }
-
-
 
   Future<void> _retranslate(EpubLocator locator, String text) async {
     final key = locator.encode();
     if (text.trim().isEmpty) return;
-    setState(() => _busy.add(key));
+    setState(() => _retranslateBusy.add(key));
     try {
       final results = await widget.translationService.translateBlocks(
         bookId: widget.book.id,
@@ -582,7 +610,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         }
       }
     } catch (_) {} finally {
-      if (mounted) setState(() => _busy.remove(key));
+      if (mounted) setState(() => _retranslateBusy.remove(key));
     }
   }
 
@@ -1666,16 +1694,26 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   left: BorderSide(width: 3, color: theme.colorScheme.primary),
                 ),
               ),
-              child: _TranslationText(
-                text: translation,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  height: 1.6,
-                  color: _translationColor,
-                ),
-                onTap: () => unawaited(_retranslate(locator, block.text)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _TranslationText(
+                    text: translation,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      height: 1.6,
+                      color: _translationColor,
+                    ),
+                    onTap: () => unawaited(_retranslate(locator, block.text)),
+                  ),
+                  if (_retranslateBusy.contains(locator.encode()))
+                    const Padding(
+                      padding: EdgeInsets.only(top: 6),
+                      child: LinearProgressIndicator(minHeight: 2),
+                    ),
+                ],
               ),
             ),
-          if (busy && showBusy)
+          if (busy && showBusy && translation == null)
             const Padding(
               padding: EdgeInsets.only(top: 6),
               child: LinearProgressIndicator(minHeight: 2),
@@ -2241,7 +2279,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 ),
               ),
             ),
-            if (_busy.contains('canvas:${chapter.index}:${entry.index}'))
+            if (_retranslateBusy.contains('canvas:${chapter.index}:${entry.index}'))
               const Padding(
                 padding: EdgeInsets.only(top: 6),
                 child: LinearProgressIndicator(minHeight: 2),
@@ -2398,11 +2436,13 @@ class _TranslationText extends StatefulWidget {
 class _TranslationTextState extends State<_TranslationText> {
   late final TextEditingController _controller =
       TextEditingController(text: widget.text);
+  final FocusNode _focusNode = FocusNode();
   bool _editing = false;
 
   @override
   void dispose() {
     _controller.dispose();
+    _focusNode.dispose();
     super.dispose();
   }
 
@@ -2411,8 +2451,10 @@ class _TranslationTextState extends State<_TranslationText> {
     if (_editing) {
       return TextField(
         controller: _controller,
+        focusNode: _focusNode,
         readOnly: true,
         autofocus: true,
+        enableInteractiveSelection: true,
         maxLines: null,
         style: widget.style,
         decoration: const InputDecoration(
@@ -2427,11 +2469,15 @@ class _TranslationTextState extends State<_TranslationText> {
       onTap: widget.onTap,
       onLongPress: () {
         _controller.text = widget.text;
-        _controller.selection = TextSelection(
-          baseOffset: 0,
-          extentOffset: widget.text.length,
-        );
         setState(() => _editing = true);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _focusNode.requestFocus();
+          _controller.selection = TextSelection(
+            baseOffset: 0,
+            extentOffset: _controller.text.length,
+          );
+        });
       },
       child: Text(widget.text, style: widget.style),
     );
