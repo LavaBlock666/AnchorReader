@@ -561,24 +561,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             onPressed: _showFontDialog,
             icon: const Icon(Icons.format_size),
           ),
-          PopupMenuButton<String>(
-            tooltip: '更多',
-            onSelected: (value) {
-              if (value == 'keep') {
-                unawaited(_toggleKeepTogether());
-              } else if (value == 'settings') {
-                unawaited(_showReaderSettings());
-              }
-            },
-            itemBuilder: (context) => [
-              const PopupMenuItem(value: 'settings', child: Text('阅读设置')),
-              PopupMenuItem(
-                value: 'keep',
-                child: Text(
-                  _keepTogether ? '译文与段落同页：开' : '译文与段落同页：关',
-                ),
-              ),
-            ],
+          IconButton(
+            tooltip: '阅读设置',
+            onPressed: () => unawaited(_showReaderSettings()),
+            icon: const Icon(Icons.tune),
           ),
         ],
             ),
@@ -669,12 +655,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     } catch (_) {}
   }
 
-  Future<void> _toggleKeepTogether() async {
-    setState(() {
-      _keepTogether = !_keepTogether;
-    });
-    await widget.repository.setKeepTranslationTogether(_keepTogether);
-  }
+
 
   Future<void> _loadInteraction() async {
     try {
@@ -822,17 +803,40 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     var themeId = _themeId;
     var brightness = _brightness;
     var gestures = _gestures;
+    var keepTogether = _keepTogether;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      isDismissible: true,
       builder: (context) => StatefulBuilder(
-        builder: (context, setSheetState) => SafeArea(
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        builder: (context, setSheetState) => SizedBox(
+          height: MediaQuery.sizeOf(context).height * 0.7,
+          child: SafeArea(
+          child: Column(
             children: [
-              Text('阅读设置', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 8, 0),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '阅读设置',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '返回',
+                      onPressed: () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+            children: [
+              const SizedBox(height: 4),
               Text('主题'),
               Wrap(
                 spacing: 8,
@@ -933,10 +937,24 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                     ),
                   ],
                 ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('译文与段落同页'),
+                value: keepTogether,
+                onChanged: (value) async {
+                  setSheetState(() => keepTogether = value);
+                  setState(() => _keepTogether = value);
+                  await widget.repository.setKeepTranslationTogether(value);
+                },
+              ),
+            ],
+                ),
+              ),
             ],
           ),
         ),
       ),
+    ),
     );
   }
 
