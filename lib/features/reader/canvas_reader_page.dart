@@ -531,6 +531,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           final result = results.isEmpty ? null : results.first;
           if (result != null && result.targetText.isNotEmpty && mounted) {
             setState(() => _translations[key] = result.targetText);
+            if (!_verticalScroll) {
+              final current = _doc;
+              if (current != null) {
+                await _repaginateCurrentChapter(current, Theme.of(context));
+              }
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 20));
           }
         } catch (_) {} finally {
           _autoInFlight.remove(key);
@@ -545,59 +552,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         found++;
         await translateOne(i);
       }
-      if (mounted && !_verticalScroll) {
-        final current = _doc;
-        if (current != null) {
-          unawaited(_repaginateCurrentChapter(current, Theme.of(context)));
-        }
-      }
     } finally {
       _autoScheduled = false;
     }
   }
 
-  Future<void> _showTranslationSelection(String text) async {
-    final controller = TextEditingController(text: text)
-      ..selection = TextSelection(
-        baseOffset: 0,
-        extentOffset: text.length,
-      );
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('译文'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: TextField(
-            controller: controller,
-            readOnly: true,
-            autofocus: true,
-            maxLines: null,
-            minLines: 4,
-            decoration: const InputDecoration(border: InputBorder.none),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: text));
-              if (context.mounted) Navigator.of(context).pop();
-            },
-            child: const Text('复制全部'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('关闭'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-  }
+
 
   Future<void> _retranslate(EpubLocator locator, String text) async {
     final key = locator.encode();
     if (text.trim().isEmpty) return;
+    setState(() => _busy.add(key));
     try {
       final results = await widget.translationService.translateBlocks(
         bookId: widget.book.id,
@@ -613,10 +578,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (!_verticalScroll) {
         final doc = _doc;
         if (doc != null) {
-          unawaited(_repaginateCurrentChapter(doc, Theme.of(context)));
+          await _repaginateCurrentChapter(doc, Theme.of(context));
         }
       }
-    } catch (_) {}
+    } catch (_) {} finally {
+      if (mounted) setState(() => _busy.remove(key));
+    }
   }
 
   Future<void> _toggleTranslation(EpubLocator locator, String text) async {
@@ -1689,28 +1656,23 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             child: content,
           ),
           if (translation != null && showTranslation && !_hideTranslations)
-            GestureDetector(
-              onTap: () => unawaited(_retranslate(locator, block.text)),
-              onLongPress: () => unawaited(
-                _showTranslationSelection(translation),
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest,
+                border: Border(
+                  left: BorderSide(width: 3, color: theme.colorScheme.primary),
+                ),
               ),
-              child: Container(
-                width: double.infinity,
-                margin: const EdgeInsets.only(top: 6),
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest,
-                  border: Border(
-                    left: BorderSide(width: 3, color: theme.colorScheme.primary),
-                  ),
+              child: _TranslationText(
+                text: translation,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  height: 1.6,
+                  color: _translationColor,
                 ),
-                child: Text(
-                  translation,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    height: 1.6,
-                    color: _translationColor,
-                  ),
-                ),
+                onTap: () => unawaited(_retranslate(locator, block.text)),
               ),
             ),
           if (busy && showBusy)
@@ -2253,33 +2215,38 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Widget _pagedEntry(EpubChapter chapter, PagedEntry entry, ThemeData theme) {
     if (entry.translation) {
       if (_hideTranslations) return const SizedBox.shrink();
-      return GestureDetector(
-        onTap: () => unawaited(
-          _retranslate(
-            EpubLocator(chapter: chapter.index, paragraph: entry.index),
-            entry.block.text,
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 4, bottom: 10),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerHighest,
+          border: Border(
+            left: BorderSide(width: 3, color: theme.colorScheme.primary),
           ),
         ),
-        onLongPress: () => unawaited(
-          _showTranslationSelection(entry.text),
-        ),
-        child: Container(
-          width: double.infinity,
-          margin: const EdgeInsets.only(top: 4, bottom: 10),
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerHighest,
-            border: Border(
-              left: BorderSide(width: 3, color: theme.colorScheme.primary),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _TranslationText(
+              text: entry.text,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                height: 1.6,
+                color: _translationColor,
+              ),
+              onTap: () => unawaited(
+                _retranslate(
+                  EpubLocator(chapter: chapter.index, paragraph: entry.index),
+                  entry.block.text,
+                ),
+              ),
             ),
-          ),
-          child: Text(
-            entry.text,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              height: 1.6,
-              color: _translationColor,
-            ),
-          ),
+            if (_busy.contains('canvas:${chapter.index}:${entry.index}'))
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: LinearProgressIndicator(minHeight: 2),
+              ),
+          ],
         ),
       );
     }
@@ -2408,6 +2375,65 @@ class _EntryOverlay extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+
+class _TranslationText extends StatefulWidget {
+  const _TranslationText({
+    required this.text,
+    required this.style,
+    required this.onTap,
+  });
+
+  final String text;
+  final TextStyle? style;
+  final VoidCallback onTap;
+
+  @override
+  State<_TranslationText> createState() => _TranslationTextState();
+}
+
+class _TranslationTextState extends State<_TranslationText> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.text);
+  bool _editing = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_editing) {
+      return TextField(
+        controller: _controller,
+        readOnly: true,
+        autofocus: true,
+        maxLines: null,
+        style: widget.style,
+        decoration: const InputDecoration(
+          isDense: true,
+          border: InputBorder.none,
+          contentPadding: EdgeInsets.zero,
+        ),
+        onTapOutside: (_) => setState(() => _editing = false),
+      );
+    }
+    return GestureDetector(
+      onTap: widget.onTap,
+      onLongPress: () {
+        _controller.text = widget.text;
+        _controller.selection = TextSelection(
+          baseOffset: 0,
+          extentOffset: widget.text.length,
+        );
+        setState(() => _editing = true);
+      },
+      child: Text(widget.text, style: widget.style),
     );
   }
 }
