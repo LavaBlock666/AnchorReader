@@ -63,6 +63,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _volumePaging = true;
   String _themeId = 'paper';
   String _doubleTapAction = 'translate';
+  int _continuousN = 3;
+  bool _hideTranslations = false;
+  bool _batchBusy = false;
+  bool _batchCancelled = false;
+  int _batchDone = 0;
+  int _batchTotal = 0;
   double _brightness = -1;
   bool _toolbarVisible = true;
   bool _modalOpen = false;
@@ -454,6 +460,100 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     });
   }
 
+  Future<void> _translateContinuous() async {
+    if (_batchBusy) {
+      setState(() => _batchCancelled = true);
+      return;
+    }
+    final doc = _doc;
+    if (doc == null) return;
+    final chapter = doc.chapters[_chapterIndex.clamp(0, doc.chapters.length - 1)];
+    final blocks = chapter.blocks;
+    int start;
+    int end;
+    if (_verticalScroll) {
+      start = _captureLocator().block.clamp(0, blocks.length - 1);
+      end = (start + _continuousN).clamp(0, blocks.length - 1);
+    } else {
+      final pages = _pageCache[_chapterIndex] ?? const <ChapterPage>[];
+      if (pages.isEmpty) return;
+      final page = pages[_pageIndex.clamp(0, pages.length - 1)];
+      start = page.firstBlock.clamp(0, blocks.length - 1);
+      var last = start;
+      for (final entry in page.entries) {
+        if (!entry.translation && entry.index > last) last = entry.index;
+      }
+      end = (last + _continuousN).clamp(0, blocks.length - 1);
+    }
+    final targets = <int>[];
+    for (var i = start; i <= end; i++) {
+      if (blocks[i].text.trim().isEmpty) continue;
+      if (_translations.containsKey('canvas:$_chapterIndex:$i')) continue;
+      targets.add(i);
+    }
+    if (targets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('当前范围没有需要翻译的段落')),
+      );
+      return;
+    }
+    setState(() {
+      _batchBusy = true;
+      _batchCancelled = false;
+      _batchDone = 0;
+      _batchTotal = targets.length;
+    });
+    for (var n = 0; n < targets.length; n++) {
+      if (!mounted || _batchCancelled) break;
+      final index = targets[n];
+      final text = blocks[index].text.trim();
+      final key = 'canvas:$_chapterIndex:$index';
+      try {
+        final results = await widget.translationService.translateBlocks(
+          bookId: widget.book.id,
+          blocks: [text],
+          cfiStart: key,
+        );
+        final result = results.isEmpty ? null : results.first;
+        if (result != null && result.targetText.isNotEmpty && mounted) {
+          setState(() => _translations[key] = result.targetText);
+        }
+      } catch (_) {}
+      if (mounted) setState(() => _batchDone = n + 1);
+    }
+    if (mounted) setState(() => _batchBusy = false);
+    if (!_verticalScroll && mounted) {
+      final current = _doc;
+      if (current != null) {
+        unawaited(_repaginateCurrentChapter(current, Theme.of(context)));
+      }
+    }
+  }
+
+  Future<void> _retranslate(EpubLocator locator, String text) async {
+    final key = locator.encode();
+    if (text.trim().isEmpty) return;
+    try {
+      final results = await widget.translationService.translateBlocks(
+        bookId: widget.book.id,
+        blocks: [text],
+        cfiStart: key,
+        force: true,
+      );
+      final result = results.isEmpty ? null : results.first;
+      if (!mounted || result == null) return;
+      setState(() {
+        if (result.targetText.isNotEmpty) _translations[key] = result.targetText;
+      });
+      if (!_verticalScroll) {
+        final doc = _doc;
+        if (doc != null) {
+          unawaited(_repaginateCurrentChapter(doc, Theme.of(context)));
+        }
+      }
+    } catch (_) {}
+  }
+
   Future<void> _toggleTranslation(EpubLocator locator, String text) async {
     final key = locator.encode();
     _resetToolbarTimer();
@@ -606,6 +706,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             icon: const Icon(Icons.list),
           ),
           IconButton(
+            tooltip: '连续翻译',
+            onPressed: _translateContinuous,
+            icon: Icon(
+              _batchBusy ? Icons.stop : Icons.translate,
+            ),
+          ),
+          IconButton(
             tooltip: _verticalScroll ? '左右翻页' : '上下滚动',
             onPressed: _toggleFlow,
             icon: Icon(_verticalScroll ? Icons.menu_book : Icons.swap_vert),
@@ -686,6 +793,38 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               ),
             ),
           ],
+          if (_batchBusy)
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + 8,
+              left: 16,
+              right: 16,
+              child: Center(
+                child: Material(
+                  elevation: 4,
+                  borderRadius: BorderRadius.circular(20),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        const SizedBox(width: 10),
+                        Text('连续翻译 $_batchDone/$_batchTotal'),
+                        TextButton(
+                          onPressed: () =>
+                              setState(() => _batchCancelled = true),
+                          child: const Text('取消'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (!_overlayRemoved)
           Positioned.fill(
             child: AnimatedOpacity(
@@ -725,6 +864,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getThemeId(),
         widget.repository.getBrightness(),
         widget.repository.getDoubleTapAction(),
+        widget.repository.getContinuousCount(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -735,6 +875,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _themeId = values[4] as String;
         _brightness = values[5] as double;
         _doubleTapAction = values[6] as String;
+        _continuousN = values[7] as int;
       });
       if (_brightness >= 0) {
         unawaited(_setBrightness(_brightness));
@@ -887,6 +1028,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     var brightness = _brightness;
     var keepTogether = _keepTogether;
     var doubleTapAction = _doubleTapAction;
+    var continuousN = _continuousN;
+    var hideTranslations = _hideTranslations;
     await _withToolbarPinned(() => showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1001,6 +1144,36 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               ),
               const Divider(),
               const Divider(),
+              Text('连续翻译段落数（当前页之后）：$continuousN'),
+              Slider(
+                value: continuousN.toDouble(),
+                min: 0,
+                max: 20,
+                divisions: 20,
+                onChanged: (value) async {
+                  final next = value.round();
+                  setSheetState(() => continuousN = next);
+                  setState(() => _continuousN = next);
+                  await widget.repository.setContinuousCount(next);
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('隐藏译文'),
+                value: hideTranslations,
+                onChanged: (value) async {
+                  setSheetState(() => hideTranslations = value);
+                  setState(() {
+                    _hideTranslations = value;
+                  });
+                  if (!_verticalScroll) {
+                    final doc = _doc;
+                    if (doc != null) {
+                      await _repaginateCurrentChapter(doc, Theme.of(context));
+                    }
+                  }
+                },
+              ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('双击翻译段落'),
@@ -1368,22 +1541,27 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 : null,
             child: content,
           ),
-          if (translation != null && showTranslation)
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.only(top: 6),
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest,
-                border: Border(
-                  left: BorderSide(width: 3, color: theme.colorScheme.primary),
-                ),
+          if (translation != null && showTranslation && !_hideTranslations)
+            GestureDetector(
+              onLongPress: () => unawaited(
+                _retranslate(locator, block.text),
               ),
-              child: Text(
-                translation,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  height: 1.6,
-                  color: _translationColor,
+              child: Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(top: 6),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  border: Border(
+                    left: BorderSide(width: 3, color: theme.colorScheme.primary),
+                  ),
+                ),
+                child: Text(
+                  translation,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    height: 1.6,
+                    color: _translationColor,
+                  ),
                 ),
               ),
             ),
@@ -1715,10 +1893,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     double height,
   ) {
     final translations = <int, String>{};
-    for (final entry in _translations.entries) {
-      final locator = EpubLocator.parse(entry.key);
-      if (locator != null && locator.chapter == chapter.index) {
-        translations[locator.paragraph] = entry.value;
+    if (!_hideTranslations) {
+      for (final entry in _translations.entries) {
+        final locator = EpubLocator.parse(entry.key);
+        if (locator != null && locator.chapter == chapter.index) {
+          translations[locator.paragraph] = entry.value;
+        }
       }
     }
     final base = theme.textTheme.bodyLarge!.copyWith(
@@ -1891,7 +2071,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       maxLines: null,
     )..layout(maxWidth: width);
     var height = painter.height + 14 + block.marginTopEm * _fontSize;
-    if (chapter != null && index != null) {
+    if (!_hideTranslations && chapter != null && index != null) {
       final translated = _translations['canvas:$chapter:$index'];
       if (translated != null) {
         final style = Theme.of(context).textTheme.bodyMedium!.copyWith(
@@ -1910,6 +2090,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   Widget _pagedEntry(EpubChapter chapter, PagedEntry entry, ThemeData theme) {
     if (entry.translation) {
+      if (_hideTranslations) return const SizedBox.shrink();
       return Container(
         width: double.infinity,
         margin: const EdgeInsets.only(top: 4, bottom: 10),
