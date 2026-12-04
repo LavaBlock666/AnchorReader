@@ -68,6 +68,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   int _lastParagraphTapMs = 0;
   String? _lastParagraphKey;
   static const _brightnessChannel = MethodChannel('anchorreader/brightness');
+  static const _keysChannel = MethodChannel('anchorreader/keys');
   bool _gestureActive = false;
   bool _showEntryOverlay = true;
   bool _entryFinished = false;
@@ -107,6 +108,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     });
     unawaited(_loadInteraction());
     HardwareKeyboard.instance.addHandler(_onKeyEvent);
+    _keysChannel.setMethodCallHandler((call) async {
+      if (call.method == 'volume' && mounted) {
+        final direction = call.arguments?.toString();
+        _performAction(
+          _gestures.actionFor(direction == 'up' ? 'volumeUp' : 'volumeDown'),
+        );
+      }
+      return null;
+    });
     _resetToolbarTimer();
     unawaited(_loadKeepTogether());
   }
@@ -714,6 +724,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (_brightness >= 0) {
         unawaited(_setBrightness(_brightness));
       }
+      await _keysChannel.invokeMethod('setVolumeEnabled', _volumePaging);
       _resetToolbarTimer();
     } catch (_) {}
   }
@@ -945,6 +956,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   setSheetState(() => volumePaging = value);
                   setState(() => _volumePaging = value);
                   await widget.repository.setVolumePaging(value);
+                  await _keysChannel.invokeMethod('setVolumeEnabled', value);
                 },
               ),
               Text('亮度：${brightness < 0 ? '跟随系统' : (brightness * 100).round().toString()}'),
@@ -971,7 +983,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               ),
               const Divider(),
               Text('手势映射'),
-              for (final entry in gestureKeys.entries)
+              for (final entry in gestureKeys.entries.where(
+                (item) => !const {
+                  'volumeUp',
+                  'volumeDown',
+                  'leftZone',
+                  'rightZone',
+                }.contains(item.key),
+              ))
                 Row(
                   children: [
                     Expanded(child: Text(entry.value)),

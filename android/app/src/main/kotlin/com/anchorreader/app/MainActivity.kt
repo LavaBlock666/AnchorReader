@@ -7,9 +7,24 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val channelName = "anchorreader/brightness"
+    private val keysChannelName = "anchorreader/keys"
+    private var volumePagingEnabled = true
+    private var keysChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        keysChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            keysChannelName,
+        )
+        keysChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "setVolumeEnabled") {
+                volumePagingEnabled = call.arguments as? Boolean ?: true
+                result.success(true)
+            } else {
+                result.notImplemented()
+            }
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             channelName,
@@ -31,6 +46,45 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (volumePagingEnabled &&
+            (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP ||
+                keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            keysChannel?.invokeMethod(
+                "volume",
+                if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) "up" else "down",
+            )
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (volumePagingEnabled &&
+            (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP ||
+                keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (volumePagingEnabled &&
+            (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP ||
+                event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                val direction =
+                    if (event.keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) "up" else "down"
+                keysChannel?.invokeMethod("volume", direction)
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onPause() {
