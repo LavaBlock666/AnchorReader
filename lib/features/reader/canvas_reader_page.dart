@@ -685,7 +685,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           icon: const Icon(Icons.arrow_back),
         ),
         title: Text(
-          widget.book.title,
+          _verticalScroll
+              ? widget.book.title
+              : '${widget.book.title} · $_chapterTitle',
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
@@ -751,14 +753,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   ? _buildScroll(doc, theme)
                   : _buildPaged(doc, theme),
       ),
-      bottomNavigationBar: IgnorePointer(
-        ignoring: !_toolbarVisible,
-        child: AnimatedOpacity(
-          opacity: _toolbarVisible ? 1 : 0,
-          duration: const Duration(milliseconds: 180),
-          child: _verticalScroll ? _buildChapterBar(theme) : _buildPageBar(theme),
-        ),
-      ),
+      bottomNavigationBar: _verticalScroll
+          ? IgnorePointer(
+              ignoring: !_toolbarVisible,
+              child: AnimatedOpacity(
+                opacity: _toolbarVisible ? 1 : 0,
+                duration: const Duration(milliseconds: 180),
+                child: _buildChapterBar(theme),
+              ),
+            )
+          : _buildPageBar(theme),
           ),
           if (!_toolbarVisible && !_showEntryOverlay)
             Positioned(
