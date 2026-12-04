@@ -64,6 +64,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   String _themeId = 'paper';
   double _brightness = -1;
   bool _toolbarVisible = true;
+  bool _modalOpen = false;
   static const _brightnessChannel = MethodChannel('anchorreader/brightness');
   bool _gestureActive = false;
   bool _showEntryOverlay = true;
@@ -450,7 +451,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   Future<void> _showFontDialog() async {
     var value = _fontSize;
-    final saved = await showDialog<bool>(
+    final saved = await _withToolbarPinned(() => showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('字号'),
@@ -475,7 +476,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           ),
         ],
       ),
-    );
+    ));
     if (saved != true) return;
     _pendingLocator = _captureLocator();
     setState(() {
@@ -548,7 +549,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             tooltip: '目录',
             onPressed: doc == null
                 ? null
-                : () => _scaffoldKey.currentState?.openDrawer(),
+                : () {
+                    _modalOpen = true;
+                    _toolbarTimer?.cancel();
+                    _scaffoldKey.currentState?.openDrawer();
+                  },
             icon: const Icon(Icons.list),
           ),
           IconButton(
@@ -573,6 +578,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       ),
       drawer: doc == null ? null : _buildToc(doc, theme),
       onDrawerChanged: (open) {
+        if (!open) {
+          _modalOpen = false;
+          _resetToolbarTimer();
+        }
         if (!open && _tocOpen) setState(() => _tocOpen = false);
       },
       body: GestureDetector(
@@ -685,6 +694,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   void _resetToolbarTimer() {
     _toolbarTimer?.cancel();
+    if (_modalOpen) return;
     if (_toolbarHideSeconds <= 0) return;
     _toolbarTimer = Timer(
       Duration(milliseconds: (_toolbarHideSeconds * 1000).round()),
@@ -699,6 +709,18 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   void _showToolbar() {
     if (!_toolbarVisible) setState(() => _toolbarVisible = true);
     _resetToolbarTimer();
+  }
+
+  Future<T?> _withToolbarPinned<T>(Future<T?> Function() action) async {
+    _modalOpen = true;
+    _toolbarTimer?.cancel();
+    if (!_toolbarVisible && mounted) setState(() => _toolbarVisible = true);
+    try {
+      return await action();
+    } finally {
+      _modalOpen = false;
+      if (mounted) _resetToolbarTimer();
+    }
   }
 
   Future<void> _setBrightness(double value) async {
@@ -804,7 +826,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     var brightness = _brightness;
     var gestures = _gestures;
     var keepTogether = _keepTogether;
-    await showModalBottomSheet<void>(
+    await _withToolbarPinned(() => showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       isDismissible: true,
@@ -854,7 +876,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 ],
               ),
               const SizedBox(height: 12),
-              Text('工具栏自动隐藏：${toolbarSeconds.toStringAsFixed(1)} 秒'),
+              Text(
+                toolbarSeconds <= 0
+                    ? '工具栏自动隐藏：禁用'
+                    : '工具栏自动隐藏：${toolbarSeconds.toStringAsFixed(1)} 秒',
+              ),
               Slider(
                 value: toolbarSeconds,
                 min: 0,
@@ -955,11 +981,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         ),
       ),
     ),
-    );
+    ));
   }
 
-  void _openGlossary() {
-    Navigator.of(context).push(
+  Future<void> _openGlossary() async {
+    await _withToolbarPinned(() => Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => GlossaryPage(
           bookId: widget.book.id,
@@ -968,7 +994,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           collectionName: widget.book.collectionName,
         ),
       ),
-    );
+    ));
   }
 
   Widget _buildToc(EpubDocument doc, ThemeData theme) {
