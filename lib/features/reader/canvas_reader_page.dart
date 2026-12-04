@@ -65,7 +65,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _edgeLeftNext = false;
   bool _crossChapterScroll = false;
   bool _chapterAdvancing = false;
-  List<int> _flatWindow = <int>[];
+  List<_ScrollSegment> _segments = <_ScrollSegment>[];
   final Map<String, double> _chapterHeightCache = <String, double>{};
   String _themeId = 'paper';
   String _doubleTapAction = 'translate';
@@ -322,21 +322,25 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       final pos = _scroll.position;
       final doc = _doc;
       if (doc != null) {
-        _ensureFlatWindow(doc);
+        _ensureScrollSegments(doc);
         final nearBottom =
             pos.maxScrollExtent > 0 && pos.pixels >= pos.maxScrollExtent - 700;
         final nearTop = pos.pixels <= 1000;
-        if (nearBottom && _flatWindow.last < doc.chapters.length - 1) {
-          setState(() => _flatWindow.add(_flatWindow.last + 1));
-        } else if (nearTop && _flatWindow.first > 0) {
-          final prev = _flatWindow.first - 1;
-          final added = _chapterEstimatedHeight(doc, prev);
-          setState(() => _flatWindow.insert(0, prev));
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && _scroll.hasClients) {
-              _scroll.jumpTo(pos.pixels + added);
-            }
-          });
+        if (nearBottom) {
+          final before = _segments.length;
+          _appendSegment(doc);
+          if (_segments.length != before) setState(() {});
+        } else if (nearTop) {
+          final previous = pos.pixels;
+          if (_prependSegment(doc)) {
+            final added = _segmentHeight(doc, _segments.first);
+            setState(() {});
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _scroll.hasClients) {
+                _scroll.jumpTo(previous + added);
+              }
+            });
+          }
         }
       }
     }
@@ -349,7 +353,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         if (locator.chapter != _chapterIndex) {
           setState(() => _chapterIndex = locator.chapter);
           final doc = _doc;
-          if (doc != null) _trimFlatWindow(doc, locator.chapter);
+          if (doc != null) _trimSegments(doc);
         }
       }
       unawaited(_savePosition());
@@ -371,17 +375,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       }
       final current = _scroll.hasClients ? _scroll.offset : 0.0;
       if (_crossChapterScroll) {
-        _ensureFlatWindow(doc);
-        var accumulated = 12.0;
-        for (final ci in _flatWindow) {
-          final chapter = doc.chapters[ci];
-          if (ci > 0) accumulated += 24;
-          for (var i = 0; i < chapter.blocks.length; i++) {
-            final height = _blockHeight(
-              chapter.blocks[i],
-              _lastScrollWidth,
-              chapter: ci,
-              index: i,
+        _ensureScrollSegments(doc);
+        var accumulated = 0.0;
+        for (final segment in _segments) {
+          final chapter = doc.chapters[segment.chapter];
+          for (var i = segment.start; i < segment.end; i++) {
+            final cacheKey =
+                '${segment.chapter}:$i:${_fontSize.toStringAsFixed(1)}:${_lastScrollWidth.round()}';
+            final height = _chapterHeightCache.putIfAbsent(
+              cacheKey,
+              () => _blockHeight(
+                chapter.blocks[i],
+                _lastScrollWidth,
+                chapter: segment.chapter,
+                index: i,
+              ),
             );
             if (current < accumulated + height) {
               final lineHeight = _fontSize * 1.7;
@@ -392,7 +400,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                       .clamp(0, 500);
               return _ReadingLocator(
                 mode: 's',
-                chapter: ci,
+                chapter: segment.chapter,
                 block: i,
                 offset: 0,
                 line: line,
@@ -401,10 +409,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             accumulated += height;
           }
         }
+        final last = _segments.last;
         return _ReadingLocator(
           mode: 's',
-          chapter: doc.chapters.length - 1,
-          block: doc.chapters.last.blocks.length - 1,
+          chapter: last.chapter,
+          block: last.end > last.start ? last.end - 1 : last.start,
           offset: 0,
           line: 0,
         );
@@ -1298,7 +1307,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                     setState(() {
                       _crossChapterScroll = value;
                       _chapterIndex = locator.chapter;
-                      _flatWindow = <int>[];
+                      _segments = <_ScrollSegment>[];
                       _chapterHeightCache.clear();
                     });
                     await widget.repository.setCrossChapterScroll(value);
@@ -1647,27 +1656,119 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     });
   }
 
-  void _ensureFlatWindow(EpubDocument doc) {
+  static const int _scrollChunk = 80;
+  static const int _scrollMaxBlocks = 320;
+
+  void _initScrollSegments(EpubDocument doc) {
     final anchor = _chapterIndex.clamp(0, doc.chapters.length - 1);
-    if (_flatWindow.contains(anchor) && _flatWindow.isNotEmpty) {
-      return;
-    }
-    final start = (anchor - 1).clamp(0, doc.chapters.length - 1);
-    final end = (anchor + 2).clamp(0, doc.chapters.length - 1);
-    _flatWindow = [for (var i = start; i <= end; i++) i];
+    final chapter = doc.chapters[anchor];
+    final block = (_pendingLocator != null &&
+            _pendingLocator!.chapter == anchor)
+        ? _pendingLocator!.block
+        : 0;
+    final startBlock = (block - 30).clamp(0, chapter.blocks.length);
+    final endBlock =
+        (startBlock + _scrollChunk).clamp(0, chapter.blocks.length);
+    _segments = [_ScrollSegment(anchor, startBlock, endBlock)];
+    _appendSegment(doc);
+    _appendSegment(doc);
   }
 
-  void _trimFlatWindow(EpubDocument doc, int anchor) {
-    if (_flatWindow.isEmpty) return;
+  void _ensureScrollSegments(EpubDocument doc) {
+    if (_segments.isEmpty) {
+      _initScrollSegments(doc);
+      return;
+    }
+    final anchor = _chapterIndex;
+    final inside = _segments.any(
+      (s) =>
+          s.chapter == anchor &&
+          s.end > (_pendingLocator?.block ?? 0),
+    );
+    if (!inside) _initScrollSegments(doc);
+  }
+
+  void _appendSegment(EpubDocument doc) {
+    if (_segments.isEmpty) return;
+    final last = _segments.last;
+    final chapter = doc.chapters[last.chapter];
+    if (last.end < chapter.blocks.length) {
+      _segments.add(
+        _ScrollSegment(
+          last.chapter,
+          last.end,
+          (last.end + _scrollChunk).clamp(0, chapter.blocks.length),
+        ),
+      );
+      return;
+    }
+    if (last.chapter + 1 >= doc.chapters.length) return;
+    final next = doc.chapters[last.chapter + 1];
+    _segments.add(
+      _ScrollSegment(
+        last.chapter + 1,
+        0,
+        _scrollChunk.clamp(0, next.blocks.length),
+      ),
+    );
+  }
+
+  bool _prependSegment(EpubDocument doc) {
+    if (_segments.isEmpty) return false;
+    final first = _segments.first;
+    if (first.start > 0) {
+      _segments.insert(
+        0,
+        _ScrollSegment(
+          first.chapter,
+          (first.start - _scrollChunk).clamp(0, first.start),
+          first.start,
+        ),
+      );
+      return true;
+    }
+    if (first.chapter == 0) return false;
+    final prev = doc.chapters[first.chapter - 1];
+    _segments.insert(
+      0,
+      _ScrollSegment(
+        first.chapter - 1,
+        (prev.blocks.length - _scrollChunk).clamp(0, prev.blocks.length),
+        prev.blocks.length,
+      ),
+    );
+    return true;
+  }
+
+  double _segmentHeight(EpubDocument doc, _ScrollSegment segment) {
+    final chapter = doc.chapters[segment.chapter];
+    final width = _lastScrollWidth.clamp(120, 2000).toDouble();
+    var height = 0.0;
+    for (var i = segment.start; i < segment.end; i++) {
+      final cacheKey =
+          '${segment.chapter}:$i:${_fontSize.toStringAsFixed(1)}:${width.round()}';
+      final cached = _chapterHeightCache[cacheKey];
+      if (cached != null) {
+        height += cached;
+      } else {
+        final value =
+            _blockHeight(chapter.blocks[i], width, chapter: segment.chapter, index: i);
+        _chapterHeightCache[cacheKey] = value;
+        height += value;
+      }
+    }
+    return height;
+  }
+
+  int get _segmentBlockCount =>
+      _segments.fold(0, (sum, segment) => sum + segment.end - segment.start);
+
+  void _trimSegments(EpubDocument doc) {
     var removed = 0.0;
     var changed = false;
-    while (_flatWindow.length > 1 && _flatWindow.first < anchor - 1) {
-      removed += _chapterEstimatedHeight(doc, _flatWindow.first);
-      _flatWindow.removeAt(0);
-      changed = true;
-    }
-    while (_flatWindow.length > 1 && _flatWindow.last > anchor + 1) {
-      _flatWindow.removeLast();
+    while (_segments.length > 1 && _segmentBlockCount > _scrollMaxBlocks) {
+      removed += _segmentHeight(doc, _segments.first);
+      _segments.removeAt(0);
       changed = true;
     }
     if (changed) {
@@ -1683,40 +1784,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     }
   }
 
-  double _chapterEstimatedHeight(EpubDocument doc, int chapter) {
-    final width = _lastScrollWidth.clamp(120, 2000).toDouble();
-    final cacheKey = '$chapter:${_fontSize.toStringAsFixed(1)}:${width.round()}';
-    final cached = _chapterHeightCache[cacheKey];
-    if (cached != null) return cached;
-    final blocks = doc.chapters[chapter].blocks;
-    var height = 24.0;
-    for (var i = 0; i < blocks.length; i++) {
-      height += _blockHeight(blocks[i], width, chapter: chapter, index: i);
-    }
-    _chapterHeightCache[cacheKey] = height;
-    return height;
-  }
-
   Widget _buildFlatScroll(EpubDocument doc, ThemeData theme) {
-    _ensureFlatWindow(doc);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_crossChapterScroll || !_scroll.hasClients) return;
-      if (_scroll.offset > 1) return;
-      if (_flatWindow.isEmpty || _flatWindow.first == 0) return;
-      final prev = _flatWindow.first - 1;
-      final added = _chapterEstimatedHeight(doc, prev);
-      setState(() => _flatWindow.insert(0, prev));
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _scroll.hasClients) {
-          _scroll.jumpTo(added);
-        }
-      });
-    });
+    _ensureScrollSegments(doc);
     final starts = <int>[];
     var total = 0;
-    for (final ci in _flatWindow) {
+    for (final segment in _segments) {
       starts.add(total);
-      total += doc.chapters[ci].blocks.length;
+      total += segment.end - segment.start;
     }
     return Padding(
       padding: EdgeInsets.only(
@@ -1736,21 +1810,20 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         ),
         itemCount: total,
         itemBuilder: (context, globalIndex) {
-          var ci = 0;
-          while (ci + 1 < starts.length && starts[ci + 1] <= globalIndex) {
-            ci++;
+          var si = 0;
+          while (si + 1 < starts.length && starts[si + 1] <= globalIndex) {
+            si++;
           }
-          final chapter = doc.chapters[_flatWindow[ci]];
-          final index = globalIndex - starts[ci];
+          final segment = _segments[si];
+          final chapter = doc.chapters[segment.chapter];
+          final index = segment.start + (globalIndex - starts[si]);
           final block = chapter.blocks[index];
           final key = _keys.putIfAbsent(
             _blockKey(chapter.index, index),
             GlobalKey.new,
           );
           return Padding(
-            padding: EdgeInsets.only(
-              top: index == 0 && ci > 0 ? 24 : 0,
-            ),
+            padding: EdgeInsets.only(top: si > 0 && index == segment.start ? 24 : 0),
             child: KeyedSubtree(
               key: key,
               child: _blockView(chapter, block, index, theme),
@@ -2465,18 +2538,28 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final width = _lastScrollWidth.clamp(120, 2000).toDouble();
     var offset = 12.0;
     if (_crossChapterScroll) {
-      _ensureFlatWindow(doc);
-      for (final c in _flatWindow) {
-        if (c >= chapter) break;
-        final previous = doc.chapters[c].blocks;
-        for (var i = 0; i < previous.length; i++) {
-          offset += _blockHeight(previous[i], width, chapter: c, index: i);
+      _ensureScrollSegments(doc);
+      var offset = 0.0;
+      for (final segment in _segments) {
+        if (segment.chapter < chapter ||
+            (segment.chapter == chapter && segment.end <= block)) {
+          offset += _segmentHeight(doc, segment);
+          continue;
         }
-        offset += 24;
-      }
-      final blocks = doc.chapters[chapter].blocks;
-      for (var i = 0; i < blocks.length && i < block; i++) {
-        offset += _blockHeight(blocks[i], width, chapter: chapter, index: i);
+        if (segment.chapter == chapter &&
+            segment.start <= block &&
+            block < segment.end) {
+          final chapterBlocks = doc.chapters[chapter].blocks;
+          for (var i = segment.start; i < block; i++) {
+            offset += _blockHeight(
+              chapterBlocks[i],
+              width,
+              chapter: chapter,
+              index: i,
+            );
+          }
+        }
+        break;
       }
       return offset;
     }
@@ -2828,4 +2911,13 @@ class _ReaderScrollPhysics extends ClampingScrollPhysics {
     final clamped = velocity.clamp(-maxVelocity, maxVelocity);
     return super.createBallisticSimulation(position, clamped);
   }
+}
+
+
+class _ScrollSegment {
+  _ScrollSegment(this.chapter, this.start, this.end);
+
+  final int chapter;
+  final int start;
+  final int end;
 }
