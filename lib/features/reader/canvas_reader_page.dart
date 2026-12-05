@@ -69,8 +69,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _interactionLoaded = false;
   bool _progressLoaded = false;
   bool _scrollWindowDirty = true;
-  bool _entryPrependDone = false;
-  bool _allowEntryPrepend = true;
+  bool _prefilledPrevious = false;
   final GlobalKey _listViewKey = GlobalKey();
   final Map<String, double> _chapterHeightCache = <String, double>{};
   final Map<String, double> _measuredHeights = <String, double>{};
@@ -188,7 +187,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (locator != null) {
         _pendingLocator = locator;
         _restoreBlock = locator.block;
-        _allowEntryPrepend = false;
         _scrollWindowDirty = true;
         _chapterIndex = locator.chapter.clamp(0, doc.chapters.length - 1);
       } else {
@@ -244,8 +242,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _restoreBlock = locator.block;
     _segments = <_ScrollSegment>[];
     _scrollWindowDirty = true;
-    _entryPrependDone = false;
-    _allowEntryPrepend = false;
+    _prefilledPrevious = false;
     _pendingLocator = locator;
     _pendingScrollStart = null;
     if (mounted) setState(() {});
@@ -350,6 +347,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _ensureScrollSegments(doc);
         final nearBottom =
             pos.maxScrollExtent > 0 && pos.pixels >= pos.maxScrollExtent - 700;
+        final nearTop = pos.pixels <= 1200;
+        if (nearTop &&
+            pos.userScrollDirection == ScrollDirection.reverse) {
+          _prependForUpwardScroll();
+        }
         if (nearBottom) {
           final before = _segments.length;
           _appendSegment(doc);
@@ -832,8 +834,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _chapterIndex = locator.chapter;
     _segments = <_ScrollSegment>[];
     _scrollWindowDirty = true;
-    _entryPrependDone = false;
-    _allowEntryPrepend = false;
     setState(() {
       _verticalScroll = !_verticalScroll;
       _pageIndex = 0;
@@ -1820,18 +1820,38 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     });
   }
 
+  void _prefillPreviousIfNeeded() {
+    if (_prefilledPrevious || !mounted) return;
+    if (_segments.isEmpty) return;
+    _prefilledPrevious = true;
+    final anchor = _visibleBlockFromKeys();
+    final doc = _doc;
+    if (doc == null) return;
+    final first = _segments.first;
+    if (first.start == 0 && first.chapter == 0) return;
+    if (!_prependSegment(doc)) return;
+    setState(() {});
+    if (anchor != null) {
+      _preserveAnchorAfterChange(anchor);
+      return;
+    }
+    final previous = _scroll.hasClients ? _scroll.offset : 0.0;
+    final added = _segmentHeight(doc, _segments.first);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients) {
+        _scroll.jumpTo(previous + added);
+      }
+    });
+  }
+
   Widget _buildFlatScroll(EpubDocument doc, ThemeData theme) {
     _ensureScrollSegments(doc);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
       if (_scroll.offset > 1) return;
       if (_segments.isEmpty) return;
-      final first = _segments.first;
-      if (_allowEntryPrepend &&
-          !_entryPrependDone &&
-          (first.start > 0 || first.chapter > 0)) {
-        _entryPrependDone = true;
-        _prependForUpwardScroll();
+      if (!_prefilledPrevious) {
+        _prefillPreviousIfNeeded();
       }
     });
     final starts = <int>[];
@@ -1855,6 +1875,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         child: ListView.builder(
         key: _listViewKey,
         controller: _scroll,
+        scrollCacheExtent: const ScrollCacheExtent.pixels(6000),
         physics: const _ReaderScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
           _horizontalPadding,
