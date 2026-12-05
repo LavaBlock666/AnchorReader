@@ -172,8 +172,11 @@ class DictionaryService {
     }
   }
 
-  String _fixNewlines(String value) =>
+  /// ECDICT 的 CSV 用字面量 \\n 表示换行；展示前还原成真实换行。
+  static String normalizeDictionaryText(String value) =>
       value.replaceAll('\\n', '\n').replaceAll('\\t', '  ');
+
+  String _fixNewlines(String value) => normalizeDictionaryText(value);
 
   String _normalize(String value) => value
       .trim()
