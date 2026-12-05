@@ -68,6 +68,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   List<_ScrollSegment> _segments = <_ScrollSegment>[];
   int _restoreBlock = 0;
   bool _readyToSave = false;
+  bool _interactionLoaded = false;
+  bool _entryPrependDone = false;
   final Map<String, double> _chapterHeightCache = <String, double>{};
   String _themeId = 'paper';
   String _doubleTapAction = 'translate';
@@ -875,7 +877,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             Positioned.fill(
               child: _error != null
                   ? Center(child: Text('解析失败：${_error ?? ''}'))
-                  : doc == null
+                  : doc == null || !_interactionLoaded
                       ? const _LoadingIndicator()
                       : _verticalScroll
                           ? _buildScroll(doc, theme)
@@ -1052,6 +1054,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _edgeLeftNext = values[10] as bool;
         _translationMode = values[11] as bool;
         _crossChapterScroll = values[12] as bool;
+        _interactionLoaded = true;
       });
       if (_brightness >= 0) {
         unawaited(_setBrightness(_brightness));
@@ -1062,14 +1065,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         final locator = _pendingLocator!;
         _restoreBlock = locator.block;
         _segments = <_ScrollSegment>[];
-        final target =
+        _pendingScrollStart =
             _scrollOffsetFor(locator.chapter, locator.block) +
             locator.line * _fontSize * 1.7;
-        _pendingScrollStart = target;
         _pendingLocator = null;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _settleScroll(target);
-        });
       }
       if (_translationMode) {
         unawaited(() async {
@@ -1327,6 +1326,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                       _chapterIndex = locator.chapter;
                       _segments = <_ScrollSegment>[];
                       _chapterHeightCache.clear();
+                      _entryPrependDone = false;
                     });
                     await widget.repository.setCrossChapterScroll(value);
                     final target = _scrollOffsetFor(
@@ -1788,8 +1788,33 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (changed && mounted) setState(() {});
   }
 
+  void _prependForUpwardScroll() {
+    if (!_crossChapterScroll) return;
+    final doc = _doc;
+    if (doc == null) return;
+    final previous = _scroll.hasClients ? _scroll.offset : 0.0;
+    if (!_prependSegment(doc)) return;
+    final added = _segmentHeight(doc, _segments.first);
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients) {
+        _scroll.jumpTo(previous + added);
+      }
+    });
+  }
+
   Widget _buildFlatScroll(EpubDocument doc, ThemeData theme) {
     _ensureScrollSegments(doc);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_crossChapterScroll || !_scroll.hasClients) return;
+      if (_scroll.offset > 1) return;
+      if (_segments.isEmpty) return;
+      final first = _segments.first;
+      if (!_entryPrependDone && first.start == 0 && first.chapter > 0) {
+        _entryPrependDone = true;
+        _prependForUpwardScroll();
+      }
+    });
     final starts = <int>[];
     var total = 0;
     for (final segment in _segments) {
@@ -1800,7 +1825,18 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       padding: EdgeInsets.only(
         top: MediaQuery.paddingOf(context).top + _extraTopPadding,
       ),
-      child: ListView.builder(
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (notification is OverscrollNotification &&
+              notification.overscroll < 0) {
+            _prependForUpwardScroll();
+          } else if (notification is ScrollStartNotification &&
+              notification.metrics.pixels <= 0) {
+            _prependForUpwardScroll();
+          }
+          return false;
+        },
+        child: ListView.builder(
         controller: _scroll,
         physics: const _ReaderScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
@@ -1834,6 +1870,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             ),
           );
         },
+      ),
       ),
     );
   }
