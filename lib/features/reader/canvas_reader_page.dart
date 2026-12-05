@@ -658,8 +658,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         break;
       }
     }
+    // “同时命中”要求术语库原词与词典词条一致（按术语的大小写规则比较），
+    // 仅仅在点击词上同时命中不算。
+    final bothMatched = found != null &&
+        glossaryTerm != null &&
+        (glossaryTerm.caseSensitive
+            ? glossaryTerm.source == entry.word
+            : glossaryTerm.source.toLowerCase() ==
+                entry.word.toLowerCase());
     var headerWord = entry.word;
-    if (glossaryTerm != null && found != null) {
+    if (bothMatched) {
       headerWord = glossaryTerm.caseSensitive ? word : glossaryTerm.source;
     } else if (found == null) {
       headerWord = word;
