@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/db/app_database.dart';
 import '../../data/repositories/word_favorites_repository.dart';
+import 'word_note_page.dart';
 
 class WordFavoritesPage extends StatefulWidget {
   const WordFavoritesPage({super.key, required this.repository, this.bookId});
@@ -81,12 +82,43 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      trailing: IconButton(
-                        tooltip: '删除',
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: () async {
-                          await widget.repository.remove(row.id);
-                        },
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: '编辑笔记',
+                            icon: const Icon(Icons.edit_note),
+                            onPressed: () async {
+                              final note = await widget.repository.getNote(
+                                row.word,
+                                bookId: widget.bookId,
+                              );
+                              if (!context.mounted) return;
+                              final result =
+                                  await Navigator.of(context).push<String>(
+                                MaterialPageRoute<String>(
+                                  builder: (_) => WordNotePage(
+                                    word: row.word,
+                                    initialNote: note,
+                                  ),
+                                ),
+                              );
+                              if (result == null) return;
+                              await widget.repository.setNote(
+                                row.word,
+                                result,
+                                bookId: widget.bookId,
+                              );
+                            },
+                          ),
+                          IconButton(
+                            tooltip: '删除',
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () async {
+                              await widget.repository.remove(row.id);
+                            },
+                          ),
+                        ],
                       ),
                     );
                   },

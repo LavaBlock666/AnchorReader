@@ -15,6 +15,7 @@ import '../../data/services/dictionary_service.dart';
 import '../../data/services/translation_service.dart';
 import '../../data/repositories/word_favorites_repository.dart';
 import '../favorites/word_favorites_page.dart';
+import '../favorites/word_note_page.dart';
 import '../../data/services/translation_queue.dart';
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/reader_interaction.dart';
@@ -500,6 +501,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     String text, {
     String? word,
     List<Rect>? highlight,
+    Offset? tapPosition,
   }) {
     _resetToolbarTimer();
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -512,7 +514,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (_doubleTapAction == 'translate') {
         unawaited(_toggleTranslation(locator, text));
       } else if (word != null) {
-        unawaited(_lookupWord(word, highlight: highlight));
+        unawaited(_lookupWord(word, highlight: highlight, tapPosition: tapPosition));
       }
       return;
     }
@@ -523,7 +525,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (!mounted) return;
       if (_doubleTapAction == 'translate') {
         if (word != null) {
-          unawaited(_lookupWord(word, highlight: highlight));
+          unawaited(_lookupWord(
+            word,
+            highlight: highlight,
+            tapPosition: tapPosition,
+          ));
         }
       } else {
         unawaited(_toggleTranslation(locator, text));
@@ -621,6 +627,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Future<void> _lookupWord(
     String raw, {
     List<Rect>? highlight,
+    Offset? tapPosition,
   }) async {
     final word = raw.trim();
     if (word.isEmpty) return;
@@ -640,6 +647,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         entry.word,
         bookId: widget.book.id,
       );
+      final note = await widget.favoritesRepository.getNote(
+        entry.word,
+        bookId: widget.book.id,
+      );
       if (!mounted) return;
       await showGeneralDialog<void>(
         context: context,
@@ -650,8 +661,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         pageBuilder: (context, animation, secondaryAnimation) => _WordPopup(
           entry: entry,
           initiallyFavorite: favorite,
+          initialNote: note,
+          tapPosition: tapPosition ?? MediaQuery.sizeOf(context).center(Offset.zero),
           onToggleFavorite: (currentlyFavorite) =>
               _toggleFavorite(entry, currentlyFavorite),
+          onEditNote: (currentNote) => _editWordNote(entry, currentNote),
         ),
       );
     } catch (error) {
@@ -664,6 +678,27 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         setState(() => _wordHighlightRects = const <Rect>[]);
       }
     }
+  }
+
+  Future<String> _editWordNote(
+    DictionaryEntry entry,
+    String currentNote,
+  ) async {
+    final result = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        builder: (_) => WordNotePage(
+          word: entry.word,
+          initialNote: currentNote,
+        ),
+      ),
+    );
+    if (result == null) return currentNote;
+    await widget.favoritesRepository.setNote(
+      entry.word,
+      result,
+      bookId: widget.book.id,
+    );
+    return result;
   }
 
   Future<bool> _toggleFavorite(
@@ -2007,6 +2042,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                         block.text,
                         word: selection?.word,
                         highlight: selection?.rects,
+                        tapPosition: details.globalPosition,
                       );
                     },
               onLongPress: block.inlines.any((i) => i.href != null)
@@ -2881,16 +2917,50 @@ class _ReaderScrollPhysics extends ClampingScrollPhysics {
 }
 
 
+class _DictLine {
+  const _DictLine(this.depth, this.text, this.number);
+
+  final int depth;
+  final String text;
+  final int? number;
+}
+
+List<_DictLine> _parseDictLines(List<String> raw) {
+  final result = <_DictLine>[];
+  var topNumber = 0;
+  for (final source in raw) {
+    var depth = 0;
+    var text = source;
+    while (text.startsWith('\t')) {
+      depth++;
+      text = text.substring(1);
+    }
+    text = text.trim();
+    if (text.isEmpty) continue;
+    if (depth == 0) topNumber++;
+    result.add(
+      _DictLine(depth, text, depth == 0 ? topNumber : null),
+    );
+  }
+  return result;
+}
+
 class _WordPopup extends StatefulWidget {
   const _WordPopup({
     required this.entry,
     required this.initiallyFavorite,
+    required this.initialNote,
+    required this.tapPosition,
     required this.onToggleFavorite,
+    required this.onEditNote,
   });
 
   final DictionaryEntry entry;
   final bool initiallyFavorite;
+  final String initialNote;
+  final Offset tapPosition;
   final Future<bool> Function(bool currentlyFavorite) onToggleFavorite;
+  final Future<String> Function(String currentNote) onEditNote;
 
   @override
   State<_WordPopup> createState() => _WordPopupState();
@@ -2898,144 +2968,322 @@ class _WordPopup extends StatefulWidget {
 
 class _WordPopupState extends State<_WordPopup> {
   late bool _saved = widget.initiallyFavorite;
-  Offset _offset = const Offset(24, 160);
+  late String _note = widget.initialNote;
+  Offset? _offset;
   Offset _dragStart = Offset.zero;
   Offset _offsetAtDragStart = Offset.zero;
+  Size _size = const Size(340, 320);
+  final Map<String, bool> _expanded = <String, bool>{};
+
+  @override
+  void initState() {
+    super.initState();
+    if (_note.trim().isNotEmpty) _expanded['笔记'] = true;
+  }
+
+  List<_DictLine> get _chinese => _parseDictLines(
+        widget.entry.translation
+            .split('\n')
+            .where((line) => !line.trim().startsWith('['))
+            .toList(),
+      );
+
+  List<_DictLine> get _english =>
+      _parseDictLines(widget.entry.definition.split('\n'));
+
+  List<_DictLine> get _professional => _parseDictLines(
+        widget.entry.translation
+            .split('\n')
+            .where((line) => line.trim().startsWith('['))
+            .toList(),
+      );
+
+  Widget _linesWidget(List<_DictLine> lines, ThemeData theme) {
+    final numberStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final line in lines)
+          Padding(
+            padding: EdgeInsets.only(
+              left: 4 + line.depth * 16,
+              bottom: 5,
+            ),
+            child: line.depth == 0
+                ? Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: '${line.number}. ',
+                          style: numberStyle,
+                        ),
+                        TextSpan(
+                          text: line.text,
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                      ],
+                    ),
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('•  ', style: numberStyle),
+                      Expanded(
+                        child: Text(
+                          line.text,
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                      ),
+                    ],
+                  ),
+          ),
+      ],
+    );
+  }
+
+  Widget _section({
+    required String title,
+    required List<_DictLine> lines,
+    required ThemeData theme,
+    Widget? customBody,
+    bool alwaysShow = false,
+  }) {
+    if (!alwaysShow && lines.isEmpty && customBody == null) {
+      return const SizedBox.shrink();
+    }
+    final expanded = _expanded[title] ?? false;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          onTap: () => setState(() => _expanded[title] = !expanded),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                Icon(
+                  expanded ? Icons.expand_less : Icons.expand_more,
+                  size: 20,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (expanded)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: customBody ?? _linesWidget(lines, theme),
+          ),
+        const Divider(height: 1),
+      ],
+    );
+  }
+
+  Future<void> _editNote() async {
+    final next = await widget.onEditNote(_note);
+    if (!mounted) return;
+    setState(() {
+      _note = next;
+      if (_note.trim().isNotEmpty) _expanded['笔记'] = true;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final entry = widget.entry;
-    final lines = [
-      ...entry.translation.split('\n'),
-      ...entry.definition.split('\n'),
-    ].where((line) => line.trim().isNotEmpty).toList();
-    final numberStyle = theme.textTheme.bodyMedium?.copyWith(
-      color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
-    );
-
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = (constraints.maxWidth - 32).clamp(240.0, 360.0);
-        final maxX = constraints.maxWidth - width - 8;
-        final maxY = constraints.maxHeight - 260;
+        final maxWidth = constraints.maxWidth;
+        final maxHeight = constraints.maxHeight;
+        final width = _size.width.clamp(240.0, (maxWidth - 16).clamp(240.0, 420.0));
+        final height = _size.height.clamp(140.0, maxHeight * 0.5);
+        final maxX = maxWidth - width - 8;
+        final maxY = maxHeight - height - 8;
+        final initial = _offset ??
+            () {
+              final estimate = height.clamp(220.0, maxHeight * 0.6);
+              final top = widget.tapPosition.dy < maxHeight / 2
+                  ? widget.tapPosition.dy + 24
+                  : widget.tapPosition.dy - estimate - 24;
+              final left = widget.tapPosition.dx - width / 2;
+              return Offset(
+                left.clamp(8.0, maxX < 8 ? 8.0 : maxX),
+                top.clamp(8.0, maxY < 8 ? 8.0 : maxY),
+              );
+            }();
+        _offset ??= initial;
         final offset = Offset(
-          _offset.dx.clamp(8.0, maxX < 8 ? 8.0 : maxX),
-          _offset.dy.clamp(8.0, maxY < 8 ? 8.0 : maxY),
+          _offset!.dx.clamp(8.0, maxX < 8 ? 8.0 : maxX),
+          _offset!.dy.clamp(8.0, maxY < 8 ? 8.0 : maxY),
         );
+
         return Stack(
           children: [
             Positioned(
               left: offset.dx,
               top: offset.dy,
-              child: GestureDetector(
-                onPanStart: (details) {
-                  _dragStart = details.globalPosition;
-                  _offsetAtDragStart = offset;
-                },
-                onPanUpdate: (details) {
-                  final next = _offsetAtDragStart +
-                      (details.globalPosition - _dragStart);
-                  setState(() => _offset = next);
-                },
-                child: Container(
-                  width: width,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: theme.colorScheme.outlineVariant),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.10),
-                        blurRadius: 6,
-                      ),
-                    ],
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 8, 12),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                entry.word,
-                                style: theme.textTheme.titleLarge,
-                              ),
-                            ),
-                            if (entry.phonetic.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(right: 8),
-                                child: Text(
-                                  '/${entry.phonetic}/',
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
+              width: width,
+              height: height,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: theme.colorScheme.outlineVariant),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.10),
+                      blurRadius: 6,
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Stack(
+                    children: [
+                      Column(
+                        children: [
+                          GestureDetector(
+                            onPanStart: (details) {
+                              _dragStart = details.globalPosition;
+                              _offsetAtDragStart = offset;
+                            },
+                            onPanUpdate: (details) {
+                              final next = _offsetAtDragStart +
+                                  (details.globalPosition - _dragStart);
+                              setState(() => _offset = next);
+                            },
+                            child: Container(
+                              color: theme.colorScheme.surfaceContainerHighest,
+                              padding:
+                                  const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      entry.word,
+                                      style: theme.textTheme.titleLarge,
+                                    ),
                                   ),
-                                ),
-                              ),
-                            IconButton(
-                              tooltip: _saved ? '取消收藏' : '加入生词本',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: () async {
-                                final next =
-                                    await widget.onToggleFavorite(_saved);
-                                if (mounted) setState(() => _saved = next);
-                              },
-                              icon: Icon(
-                                _saved
-                                    ? Icons.bookmark
-                                    : Icons.bookmark_border,
-                              ),
-                            ),
-                          ],
-                        ),
-                        if (entry.matchedFrom != null)
-                          Padding(
-                            padding: const EdgeInsets.only(left: 4, top: 2),
-                            child: Text(
-                              '由「${entry.matchedFrom}」还原',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
+                                  if (entry.phonetic.isNotEmpty)
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 6),
+                                      child: Text(
+                                        '/${entry.phonetic}/',
+                                        style:
+                                            theme.textTheme.bodySmall?.copyWith(
+                                          color: theme
+                                              .colorScheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  IconButton(
+                                    tooltip:
+                                        _saved ? '取消收藏' : '加入生词本',
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () async {
+                                      final next = await widget
+                                          .onToggleFavorite(_saved);
+                                      if (mounted) {
+                                        setState(() => _saved = next);
+                                      }
+                                    },
+                                    icon: Icon(
+                                      _saved
+                                          ? Icons.bookmark
+                                          : Icons.bookmark_border,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
-                        const SizedBox(height: 6),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxHeight: 300),
-                          child: SingleChildScrollView(
-                            physics: const NeverScrollableScrollPhysics(),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                          Expanded(
+                            child: ListView(
+                              padding:
+                                  const EdgeInsets.fromLTRB(10, 0, 10, 8),
                               children: [
-                                for (var i = 0; i < lines.length; i++)
-                                  Padding(
-                                    padding: const EdgeInsets.only(
-                                      left: 4,
-                                      bottom: 6,
-                                    ),
-                                    child: Text.rich(
-                                      TextSpan(
-                                        children: [
-                                          TextSpan(
-                                            text: '${i + 1}. ',
-                                            style: numberStyle,
-                                          ),
-                                          TextSpan(
-                                            text: lines[i],
-                                            style: theme.textTheme.bodyMedium,
-                                          ),
-                                        ],
+                                _section(
+                                  title: '汉语释义',
+                                  lines: _chinese,
+                                  theme: theme,
+                                ),
+                                _section(
+                                  title: '英语释义',
+                                  lines: _english,
+                                  theme: theme,
+                                ),
+                                _section(
+                                  title: '专业释义',
+                                  lines: _professional,
+                                  theme: theme,
+                                ),
+                                _section(
+                                  title: '笔记',
+                                  lines: const [],
+                                  theme: theme,
+                                  alwaysShow: true,
+                                  customBody: InkWell(
+                                    onTap: _editNote,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 4,
+                                        vertical: 4,
+                                      ),
+                                      child: Text(
+                                        _note.trim().isEmpty
+                                            ? '点击编辑'
+                                            : _note,
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                          color: _note.trim().isEmpty
+                                              ? theme.colorScheme.primary
+                                              : null,
+                                        ),
                                       ),
                                     ),
                                   ),
+                                ),
                               ],
                             ),
                           ),
+                        ],
+                      ),
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onPanUpdate: (details) {
+                            setState(() {
+                              _size = Size(
+                                (_size.width + details.delta.dx)
+                                    .clamp(240.0, 420.0),
+                                (_size.height + details.delta.dy)
+                                    .clamp(140.0, maxHeight * 0.5),
+                              );
+                            });
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: Icon(
+                              Icons.open_in_full,
+                              size: 16,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),

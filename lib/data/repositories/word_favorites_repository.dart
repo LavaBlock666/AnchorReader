@@ -63,6 +63,18 @@ class WordFavoritesRepository {
     );
   }
 
+  String _noteKey(String word, String? bookId) =>
+      'word.note.${bookId ?? 'global'}.${word.toLowerCase()}';
+
+  Future<String> getNote(String word, {String? bookId}) async {
+    final value = await _db.setting(_noteKey(word, bookId));
+    return value ?? '';
+  }
+
+  Future<void> setNote(String word, String note, {String? bookId}) async {
+    await _db.setSetting(_noteKey(word, bookId), note);
+  }
+
   Future<void> remove(int id) async {
     await (_db.delete(_db.wordFavorites)..where((t) => t.id.equals(id))).go();
   }
