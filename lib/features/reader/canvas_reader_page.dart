@@ -71,6 +71,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _readyToSave = false;
   bool _interactionLoaded = false;
   bool _entryPrependDone = false;
+  bool _allowEntryPrepend = true;
+  final GlobalKey _listViewKey = GlobalKey();
   final Map<String, double> _chapterHeightCache = <String, double>{};
   final Map<String, double> _measuredHeights = <String, double>{};
   String _themeId = 'paper';
@@ -188,6 +190,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (locator != null) {
         _pendingLocator = locator;
         _restoreBlock = locator.block;
+        _allowEntryPrepend = false;
         _chapterIndex = locator.chapter.clamp(0, doc.chapters.length - 1);
       } else {
         // Legacy epubcfi/canvas data: start from the first page.
@@ -372,12 +375,69 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return (length * fraction.clamp(0.0, 1.0)).round().clamp(0, length);
   }
 
+  ({int chapter, int block, int pixel, double height})?
+  _visibleBlockFromKeys() {
+    final listBox = _listViewKey.currentContext?.findRenderObject();
+    if (listBox is! RenderBox || !listBox.hasSize) return null;
+    final viewportTop = listBox.localToGlobal(Offset.zero).dy;
+    ({int chapter, int block, int pixel, double height})? best;
+    var bestTop = double.infinity;
+    for (final entry in _keys.entries) {
+      final parts = entry.key.split(':');
+      if (parts.length != 3 || parts[0] != 'b') continue;
+      final chapter = int.tryParse(parts[1]);
+      final block = int.tryParse(parts[2]);
+      if (chapter == null || block == null) continue;
+      final box = entry.value.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) continue;
+      final top = box.localToGlobal(Offset.zero).dy;
+      final bottom = top + box.size.height;
+      if (top <= viewportTop + 1 && bottom > viewportTop + 1) {
+        final pixel = (viewportTop - top).clamp(0.0, box.size.height);
+        return (
+          chapter: chapter,
+          block: block,
+          pixel: pixel.round(),
+          height: box.size.height,
+        );
+      }
+      if (top > viewportTop && top < bestTop) {
+        bestTop = top;
+        best = (
+          chapter: chapter,
+          block: block,
+          pixel: 0,
+          height: box.size.height,
+        );
+      }
+    }
+    return best;
+  }
+
   _ReadingLocator _captureLocator() {
     final doc = _doc;
     if (doc == null) {
       return const _ReadingLocator(chapter: 0, block: 0, offset: 0);
     }
     if (_verticalScroll) {
+      final visible = _visibleBlockFromKeys();
+      if (visible != null) {
+        final chapter = doc.chapters[visible.chapter];
+        if (visible.block >= 0 && visible.block < chapter.blocks.length) {
+          final fraction = visible.height <= 0
+              ? 0.0
+              : (visible.pixel / visible.height).clamp(0.0, 1.0);
+          return _ReadingLocator(
+            chapter: visible.chapter,
+            block: visible.block,
+            offset: _charOffsetForFraction(
+              chapter.blocks[visible.block],
+              fraction,
+            ),
+            pixel: visible.pixel,
+          );
+        }
+      }
       final current = _scroll.hasClients ? _scroll.offset : 0.0;
       var accumulated = 0.0;
       if (_crossChapterScroll) {
@@ -767,6 +827,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _chapterIndex = locator.chapter;
     _segments = <_ScrollSegment>[];
     _entryPrependDone = false;
+    _allowEntryPrepend = false;
     setState(() {
       _verticalScroll = !_verticalScroll;
       _pageIndex = 0;
@@ -1822,7 +1883,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (_scroll.offset > 1) return;
       if (_segments.isEmpty) return;
       final first = _segments.first;
-      if (!_entryPrependDone &&
+      if (_allowEntryPrepend &&
+          !_entryPrependDone &&
           (first.start > 0 || first.chapter > 0)) {
         _entryPrependDone = true;
         _prependForUpwardScroll();
@@ -1850,6 +1912,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           return false;
         },
         child: ListView.builder(
+        key: _listViewKey,
         controller: _scroll,
         physics: const _ReaderScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
@@ -1933,6 +1996,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         top: MediaQuery.paddingOf(context).top + _extraTopPadding,
       ),
       child: ListView.builder(
+      key: _listViewKey,
       controller: _scroll,
       physics: const _ReaderScrollPhysics(),
       padding: EdgeInsets.fromLTRB(
