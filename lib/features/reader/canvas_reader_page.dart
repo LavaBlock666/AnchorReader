@@ -120,6 +120,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   double _lastPagingHeight = 0;
   int _bookIndex = 0;
   _ReadingLocator? _pendingLocator;
+  _ReadingLocator? _fontRestoreLocator;
   bool _keepTogether = true;
 
   @override
@@ -1324,6 +1325,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   final next = value.roundToDouble();
                   final locator = _captureLocator();
                   _pendingLocator = locator;
+                  _fontRestoreLocator = locator;
                   unawaited(_savePosition());
                   setState(() {
                     _fontSize = next;
@@ -1897,6 +1899,37 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
   }
 
+  void _scheduleFontRestore() {
+    final locator = _fontRestoreLocator;
+    if (locator == null) return;
+    Future<void> attempt(int remaining) async {
+      if (!mounted || _fontRestoreLocator != locator || remaining <= 0) return;
+      final pages = _pageCache[locator.chapter];
+      if (pages != null && pages.isNotEmpty && _totalPages > 0) {
+        final page = _pageForOffset(
+          locator.chapter,
+          locator.block,
+          locator.offset,
+        );
+        final global = _globalIndex(locator.chapter, page);
+        _pageController?.jumpToPage(global.clamp(0, _totalPages - 1));
+        _fontRestoreLocator = null;
+        if (mounted) {
+          setState(() {
+            _bookIndex = global;
+            _pageIndex = page;
+            _chapterIndex = locator.chapter;
+          });
+        }
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      await attempt(remaining - 1);
+    }
+
+    unawaited(attempt(8));
+  }
+
   Widget _buildPaged(EpubDocument doc, ThemeData theme) {
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1975,6 +2008,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         }
         _bookIndex = _bookIndex.clamp(0, _totalPages - 1);
         _pageController ??= PageController(initialPage: _bookIndex);
+        if (_fontRestoreLocator != null) _scheduleFontRestore();
         WidgetsBinding.instance.addPostFrameCallback((_) => _finishEntry());
         return NotificationListener<ScrollNotification>(
           onNotification: (notification) {
