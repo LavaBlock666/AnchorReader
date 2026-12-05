@@ -213,16 +213,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       }
       if (mounted && _verticalScroll && _pendingLocator != null) {
         _lastScrollWidth = MediaQuery.sizeOf(context).width - 40;
-        _pendingScrollStart =
-            _scrollOffsetFor(
-              _pendingLocator!.chapter,
-              _pendingLocator!.block,
-            ) +
-            _withinBlockOffsetPx(
-              _pendingLocator!.chapter,
-              _pendingLocator!.block,
-              _pendingLocator!.offset,
-            );
+        _pendingScrollStart = _restoreScrollOffset(
+          _pendingLocator!.chapter,
+          _pendingLocator!.block,
+          _pendingLocator!.offset,
+          _pendingLocator!.pixel,
+        );
         _pendingLocator = null;
       }
     } catch (error) {
@@ -407,6 +403,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 chapter: segment.chapter,
                 block: i,
                 offset: _charOffsetForFraction(chapter.blocks[i], fraction),
+                pixel: (height * fraction).round(),
               );
             }
             accumulated += height;
@@ -433,6 +430,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             chapter: chapter.index,
             block: i,
             offset: _charOffsetForFraction(chapter.blocks[i], fraction),
+            pixel: (height * fraction).round(),
           );
         }
         accumulated += height;
@@ -462,6 +460,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       offset: entry.translation ? 0 : entry.startOffset,
       translation: entry.translation,
     );
+  }
+
+  double _restoreScrollOffset(
+    int chapter,
+    int block,
+    int charOffset,
+    int pixel,
+  ) {
+    if (pixel > 0) return pixel.toDouble();
+    return _withinBlockOffsetPx(chapter, block, charOffset);
   }
 
   double _withinBlockOffsetPx(int chapter, int block, int charOffset) {
@@ -755,6 +763,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Future<void> _toggleFlow() async {
     final locator = _captureLocator();
     _pendingLocator = locator;
+    _restoreBlock = locator.block;
+    _chapterIndex = locator.chapter;
+    _segments = <_ScrollSegment>[];
+    _entryPrependDone = false;
     setState(() {
       _verticalScroll = !_verticalScroll;
       _pageIndex = 0;
@@ -765,9 +777,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _syncVolumeKeys();
     if (_verticalScroll && mounted) {
       _lastScrollWidth = MediaQuery.sizeOf(context).width - 40;
-      _pendingScrollStart =
-          _scrollOffsetFor(locator.chapter, locator.block) +
-          _withinBlockOffsetPx(locator.chapter, locator.block, locator.offset);
+      _pendingScrollStart = _restoreScrollOffset(
+        locator.chapter,
+        locator.block,
+        locator.offset,
+        locator.pixel,
+      );
       setState(() {});
     }
   }
@@ -1680,8 +1695,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final anchor = _chapterIndex.clamp(0, doc.chapters.length - 1);
     final chapter = doc.chapters[anchor];
     final startBlockValue = block ?? _restoreBlock;
-    final startBlock =
-        (startBlockValue - 30).clamp(0, chapter.blocks.length);
+    final startBlock = startBlockValue.clamp(0, chapter.blocks.length);
     final endBlock =
         (startBlock + _scrollChunk).clamp(0, chapter.blocks.length);
     _segments = [_ScrollSegment(anchor, startBlock, endBlock)];
@@ -1808,7 +1822,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (_scroll.offset > 1) return;
       if (_segments.isEmpty) return;
       final first = _segments.first;
-      if (!_entryPrependDone && first.start == 0 && first.chapter > 0) {
+      if (!_entryPrependDone &&
+          (first.start > 0 || first.chapter > 0)) {
         _entryPrependDone = true;
         _prependForUpwardScroll();
       }
@@ -2785,6 +2800,7 @@ class _ReadingLocator {
     required this.chapter,
     required this.block,
     this.offset = 0,
+    this.pixel = 0,
     this.translation = false,
   });
 
@@ -2793,24 +2809,41 @@ class _ReadingLocator {
 
   /// Character offset inside [block] (0..text.length).
   final int offset;
+
+  /// Pixel offset inside [block], measured with the current font metrics.
+  final int pixel;
   final bool translation;
 
-  String encode() => 'arpos:2:$chapter:$block:$offset';
+  String encode() => 'arpos:3:$chapter:$block:$offset:$pixel';
 
-  /// Parses both the unified v2 format and legacy v1/epubcfi strings.
   static _ReadingLocator? parse(String? raw) {
     if (raw == null || raw.isEmpty) return null;
+    if (raw.startsWith('arpos:3:')) {
+      final parts = raw.split(':');
+      if (parts.length < 6) return null;
+      final chapter = int.tryParse(parts[2]);
+      final block = int.tryParse(parts[3]);
+      final offset = int.tryParse(parts[4]);
+      final pixel = int.tryParse(parts[5]);
+      if (chapter == null || block == null) return null;
+      return _ReadingLocator(
+        chapter: chapter,
+        block: block,
+        offset: (offset ?? 0).clamp(0, 1 << 30),
+        pixel: (pixel ?? 0).clamp(0, 1 << 30),
+      );
+    }
     if (raw.startsWith('arpos:2:')) {
       final parts = raw.split(':');
       if (parts.length < 5) return null;
       final chapter = int.tryParse(parts[2]);
       final block = int.tryParse(parts[3]);
       final offset = int.tryParse(parts[4]);
-      if (chapter == null || block == null || offset == null) return null;
+      if (chapter == null || block == null) return null;
       return _ReadingLocator(
         chapter: chapter,
         block: block,
-        offset: offset < 0 ? 0 : offset,
+        offset: (offset ?? 0).clamp(0, 1 << 30),
       );
     }
     if (raw.startsWith('arpos:1:')) {
