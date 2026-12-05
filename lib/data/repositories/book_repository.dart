@@ -39,6 +39,7 @@ class BookRepository {
   static const _showBottomKey = 'reader.show_bottom_info';
   static const _themeKey = 'reader.theme';
   static const _lookupMenusKey = 'reader.lookup_menus';
+  static const _lookupSizeKey = 'reader.lookup_size';
   static const _brightnessKey = 'reader.brightness';
   static const _scrollInertiaKey = 'reader.scroll_inertia';
 
@@ -340,6 +341,11 @@ class BookRepository {
 
   Future<void> setLookupMenusRaw(String raw) =>
       _db.setSetting(_lookupMenusKey, raw);
+
+  Future<String?> getLookupSizeRaw() => _db.setting(_lookupSizeKey);
+
+  Future<void> setLookupSizeRaw(String raw) =>
+      _db.setSetting(_lookupSizeKey, raw);
 
   Future<double> getBrightness() async {
     final raw = await _db.setting(_brightnessKey);

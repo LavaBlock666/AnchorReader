@@ -102,6 +102,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   final GlobalKey _stackKey = GlobalKey();
   List<Rect> _wordHighlightRects = const <Rect>[];
   LookupMenuConfig _lookupMenus = LookupMenuConfig.initial();
+  Size _lookupSize = const Size(340, 320);
   double _brightness = -1;
   bool _toolbarVisible = true;
   bool _modalOpen = false;
@@ -688,6 +689,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           dictionaryFound: found != null,
           glossaryTerm: glossaryTerm,
           fontSize: _fontSize,
+          initialSize: _lookupSize,
+          onSizeChanged: (size) {
+            _lookupSize = size;
+            unawaited(
+              widget.repository.setLookupSizeRaw(
+                '${size.width.toStringAsFixed(1)},${size.height.toStringAsFixed(1)}',
+              ),
+            );
+          },
           onToggleFavorite: (currentlyFavorite) =>
               _toggleFavorite(entry, currentlyFavorite),
           onEditNote: (currentNote) => _editWordNote(entry, currentNote),
@@ -1258,6 +1268,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
   }
 
+  Size _parseLookupSize(String? raw) {
+    if (raw == null || raw.isEmpty) return const Size(340, 320);
+    final parts = raw.split(',');
+    final w = double.tryParse(parts.first);
+    final h = parts.length > 1 ? double.tryParse(parts[1]) : null;
+    if (w == null || h == null) return const Size(340, 320);
+    return Size(w.clamp(240.0, 420.0), h.clamp(140.0, 800.0));
+  }
+
   Future<void> _loadInteraction() async {
     try {
       final values = await Future.wait<Object?>([
@@ -1274,6 +1293,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getEdgeLeftNext(),
         widget.repository.getTranslationMode(widget.book.id),
         widget.repository.getLookupMenusRaw(),
+        widget.repository.getLookupSizeRaw(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -1290,6 +1310,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _edgeLeftNext = values[10] as bool;
         _translationMode = values[11] as bool;
         _lookupMenus = LookupMenuConfig.parse(values[12] as String?);
+        _lookupSize = _parseLookupSize(values[13] as String?);
         _interactionLoaded = true;
       });
       if (_brightness >= 0) {
@@ -3027,6 +3048,8 @@ class _WordPopup extends StatefulWidget {
     required this.onEditNote,
     required this.onTranslateWord,
     required this.onAddGlossary,
+    required this.initialSize,
+    required this.onSizeChanged,
   });
 
   final DictionaryEntry entry;
@@ -3041,6 +3064,8 @@ class _WordPopup extends StatefulWidget {
   final Future<String> Function(String currentNote) onEditNote;
   final Future<String> Function() onTranslateWord;
   final Future<void> Function() onAddGlossary;
+  final Size initialSize;
+  final ValueChanged<Size> onSizeChanged;
 
   @override
   State<_WordPopup> createState() => _WordPopupState();
@@ -3052,7 +3077,7 @@ class _WordPopupState extends State<_WordPopup> {
   Offset? _offset;
   Offset _dragStart = Offset.zero;
   Offset _offsetAtDragStart = Offset.zero;
-  Size _size = const Size(340, 320);
+  late Size _size = widget.initialSize;
   final Map<String, bool> _expanded = <String, bool>{};
   String _translation = '';
   bool _translating = false;
@@ -3330,10 +3355,11 @@ class _WordPopupState extends State<_WordPopup> {
                 ? Text.rich(
                     TextSpan(
                       children: [
-                        TextSpan(
-                          text: '${line.number}. ',
-                          style: numberStyle,
-                        ),
+                        if (line.number != null)
+                          TextSpan(
+                            text: '${line.number}. ',
+                            style: numberStyle,
+                          ),
                         TextSpan(
                           text: line.text,
                           style: theme.textTheme.bodyMedium,
@@ -3547,6 +3573,7 @@ class _WordPopupState extends State<_WordPopup> {
                               );
                             });
                           },
+                          onPanEnd: (_) => widget.onSizeChanged(_size),
                           child: Padding(
                             padding: const EdgeInsets.all(6),
                             child: Icon(
