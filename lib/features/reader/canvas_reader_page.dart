@@ -1965,6 +1965,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           controller: _pageController,
           itemCount: _totalPages,
           onPageChanged: (index) {
+            _readyToSave = true;
             final location = _locate(index);
             if (location == null) return;
             setState(() {
