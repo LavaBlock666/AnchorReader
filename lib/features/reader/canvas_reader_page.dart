@@ -360,13 +360,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _saveThrottle = Timer(const Duration(milliseconds: 250), () {
       _saveThrottle = null;
       if (!mounted) return;
-      {
-        final locator = _captureLocator();
-        if (locator.chapter != _chapterIndex) {
-          setState(() => _chapterIndex = locator.chapter);
-          final doc = _doc;
-          if (doc != null) _trimSegments(doc);
-        }
+      final locator = _captureLocator();
+      if (locator.chapter != _chapterIndex) {
+        setState(() => _chapterIndex = locator.chapter);
       }
       if (_translationMode) unawaited(_autoTranslateAhead());
     });
@@ -1803,16 +1799,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return height;
   }
 
-  void _trimSegments(EpubDocument doc) {
-    if (_segments.isEmpty) return;
-    var changed = false;
-    while (_segments.length > 2 &&
-        _segments.last.chapter > _chapterIndex + 3) {
-      _segments.removeLast();
-      changed = true;
-    }
-    if (changed && mounted) setState(() {});
-  }
+
 
   void _prependForUpwardScroll() {
     final doc = _doc;
