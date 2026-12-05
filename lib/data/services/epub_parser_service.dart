@@ -37,8 +37,7 @@ class EpubParserService {
       final entry = files[path];
       if (entry == null) return null;
       try {
-        final content = entry.content;
-        return content is Uint8List ? content : Uint8List.fromList(content);
+        return entry.content;
       } catch (_) {
         return null;
       }
