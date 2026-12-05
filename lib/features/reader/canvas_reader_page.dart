@@ -1720,17 +1720,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   void _ensureScrollSegments(EpubDocument doc) {
-    if (_segments.isEmpty) {
-      _initScrollSegments(doc);
-      return;
-    }
-    final anchor = _chapterIndex;
-    final inside = _segments.any(
-      (s) =>
-          s.chapter == anchor &&
-          s.end > (_pendingLocator?.block ?? 0),
-    );
-    if (!inside) _initScrollSegments(doc);
+    if (_segments.isEmpty) _initScrollSegments(doc);
   }
 
   void _appendSegment(EpubDocument doc) {
@@ -1858,9 +1848,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         onNotification: (notification) {
           if (notification is OverscrollNotification &&
               notification.overscroll < 0) {
-            _prependForUpwardScroll();
-          } else if (notification is ScrollStartNotification &&
-              notification.metrics.pixels <= 0) {
             _prependForUpwardScroll();
           }
           return false;
