@@ -3014,10 +3014,32 @@ class _DictLine {
   final int? number;
 }
 
-List<_DictLine> _parseDictLines(List<String> raw) {
+List<_DictLine> _parseDictText(String raw) {
+  // 规则：'\n' 后紧跟非空白字符才是新的一条；
+  // '\n' 后跟空格视为上一条自动换行，合并回去。
+  // 特例：'\n\t' 仍视为带缩进的子条目（保留层级）。
+  final lines = <String>[];
+  final buffer = StringBuffer();
+  for (var i = 0; i < raw.length; i++) {
+    final ch = raw[i];
+    if (ch == '\n') {
+      final next = i + 1 < raw.length ? raw[i + 1] : '';
+      final newLine = next.isNotEmpty && (next.trim().isNotEmpty || next == '\t');
+      if (newLine) {
+        lines.add(buffer.toString());
+        buffer.clear();
+      } else if (buffer.isNotEmpty && !buffer.toString().endsWith(' ')) {
+        buffer.write(' ');
+      }
+    } else {
+      buffer.write(ch);
+    }
+  }
+  if (buffer.isNotEmpty) lines.add(buffer.toString());
+
   final result = <_DictLine>[];
   var topNumber = 0;
-  for (final source in raw) {
+  for (final source in lines) {
     var depth = 0;
     var text = source;
     while (text.startsWith('\t')) {
@@ -3027,9 +3049,7 @@ List<_DictLine> _parseDictLines(List<String> raw) {
     text = text.trim();
     if (text.isEmpty) continue;
     if (depth == 0) topNumber++;
-    result.add(
-      _DictLine(depth, text, depth == 0 ? topNumber : null),
-    );
+    result.add(_DictLine(depth, text, depth == 0 ? topNumber : null));
   }
   return result;
 }
@@ -3201,7 +3221,7 @@ class _WordPopupState extends State<_WordPopup> {
       lines.add('$label：$form');
     }
     return _linesWidget(
-      [for (final line in lines) _DictLine(0, line, null)],
+      [for (var i = 0; i < lines.length; i++) _DictLine(0, lines[i], i + 1)],
       theme,
     );
   }
@@ -3229,7 +3249,7 @@ class _WordPopupState extends State<_WordPopup> {
       if (entry.frq > 0) '当代词频：第 ${entry.frq} 位',
     ];
     return _linesWidget(
-      [for (final row in rows) _DictLine(0, row, null)],
+      [for (var i = 0; i < rows.length; i++) _DictLine(0, rows[i], i + 1)],
       theme,
     );
   }
@@ -3321,21 +3341,21 @@ class _WordPopupState extends State<_WordPopup> {
     return sections;
   }
 
-  List<_DictLine> get _chinese => _parseDictLines(
+  List<_DictLine> get _chinese => _parseDictText(
         widget.entry.translation
             .split('\n')
             .where((line) => !line.trim().startsWith('['))
-            .toList(),
+            .join('\n'),
       );
 
   List<_DictLine> get _english =>
-      _parseDictLines(widget.entry.definition.split('\n'));
+      _parseDictText(widget.entry.definition);
 
-  List<_DictLine> get _professional => _parseDictLines(
+  List<_DictLine> get _professional => _parseDictText(
         widget.entry.translation
             .split('\n')
             .where((line) => line.trim().startsWith('['))
-            .toList(),
+            .join('\n'),
       );
 
   Widget _linesWidget(List<_DictLine> lines, ThemeData theme) {
@@ -3348,24 +3368,27 @@ class _WordPopupState extends State<_WordPopup> {
         for (final line in lines)
           Padding(
             padding: EdgeInsets.only(
-              left: 4 + line.depth * 16,
+              left: line.depth * 16,
               bottom: 5,
             ),
             child: line.depth == 0
-                ? Text.rich(
-                    TextSpan(
-                      children: [
-                        if (line.number != null)
-                          TextSpan(
-                            text: '${line.number}. ',
-                            style: numberStyle,
-                          ),
-                        TextSpan(
-                          text: line.text,
+                ? Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 26,
+                        child: Text(
+                          '${line.number ?? 1}.',
+                          style: numberStyle,
+                        ),
+                      ),
+                      Expanded(
+                        child: Text(
+                          line.text,
                           style: theme.textTheme.bodyMedium,
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   )
                 : Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -3401,7 +3424,7 @@ class _WordPopupState extends State<_WordPopup> {
         InkWell(
           onTap: () => setState(() => _expanded[title] = !expanded),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+            padding: const EdgeInsets.symmetric(vertical: 9),
             child: Row(
               children: [
                 Expanded(
