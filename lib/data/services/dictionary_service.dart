@@ -95,8 +95,8 @@ class DictionaryService {
           (row) => DictionaryEntry(
             word: row['word'] as String,
             phonetic: (row['phonetic'] as String?) ?? '',
-            translation: (row['translation'] as String?) ?? '',
-            definition: (row['definition'] as String?) ?? '',
+            translation: _fixNewlines((row['translation'] as String?) ?? ''),
+            definition: _fixNewlines((row['definition'] as String?) ?? ''),
             exchange: (row['exchange'] as String?) ?? '',
           ),
         )
@@ -114,8 +114,8 @@ class DictionaryService {
     return DictionaryEntry(
       word: row['word'] as String,
       phonetic: (row['phonetic'] as String?) ?? '',
-      translation: (row['translation'] as String?) ?? '',
-      definition: (row['definition'] as String?) ?? '',
+      translation: _fixNewlines((row['translation'] as String?) ?? ''),
+      definition: _fixNewlines((row['definition'] as String?) ?? ''),
       exchange: (row['exchange'] as String?) ?? '',
     );
   }
@@ -131,8 +131,8 @@ class DictionaryService {
     return DictionaryEntry(
       word: row['word'] as String,
       phonetic: (row['phonetic'] as String?) ?? '',
-      translation: (row['translation'] as String?) ?? '',
-      definition: (row['definition'] as String?) ?? '',
+      translation: _fixNewlines((row['translation'] as String?) ?? ''),
+      definition: _fixNewlines((row['definition'] as String?) ?? ''),
       exchange: (row['exchange'] as String?) ?? '',
       matchedFrom: word,
     );
@@ -171,6 +171,9 @@ class DictionaryService {
       yield word.substring(0, word.length - 3);
     }
   }
+
+  String _fixNewlines(String value) =>
+      value.replaceAll('\\n', '\n').replaceAll('\\t', '  ');
 
   String _normalize(String value) => value
       .trim()
