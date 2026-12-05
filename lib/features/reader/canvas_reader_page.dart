@@ -375,12 +375,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return (length * fraction.clamp(0.0, 1.0)).round().clamp(0, length);
   }
 
-  ({int chapter, int block, int pixel, double height})?
+  ({int chapter, int block, int pixel, double height, double top})?
   _visibleBlockFromKeys() {
     final listBox = _listViewKey.currentContext?.findRenderObject();
     if (listBox is! RenderBox || !listBox.hasSize) return null;
     final viewportTop = listBox.localToGlobal(Offset.zero).dy;
-    ({int chapter, int block, int pixel, double height})? best;
+    ({int chapter, int block, int pixel, double height, double top})? best;
     var bestTop = double.infinity;
     for (final entry in _keys.entries) {
       final parts = entry.key.split(':');
@@ -399,6 +399,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           block: block,
           pixel: pixel.round(),
           height: box.size.height,
+          top: top,
         );
       }
       if (top > viewportTop && top < bestTop) {
@@ -408,10 +409,32 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           block: block,
           pixel: 0,
           height: box.size.height,
+          top: top,
         );
       }
     }
     return best;
+  }
+
+  void _preserveAnchorAfterChange(
+    ({int chapter, int block, int pixel, double height, double top})? anchor,
+  ) {
+    if (anchor == null || !_verticalScroll) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final box = _keys['b:${anchor.chapter}:${anchor.block}']
+          ?.currentContext
+          ?.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) return;
+      final newTop = box.localToGlobal(Offset.zero).dy;
+      final delta = newTop - anchor.top;
+      if (delta.abs() < 1) return;
+      final target = (_scroll.offset + delta).clamp(
+        0.0,
+        _scroll.position.maxScrollExtent,
+      );
+      _scroll.jumpTo(target);
+    });
   }
 
   _ReadingLocator _captureLocator() {
@@ -713,7 +736,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           );
           final result = results.isEmpty ? null : results.first;
           if (result != null && result.targetText.isNotEmpty && mounted) {
+            final anchor = _verticalScroll ? _visibleBlockFromKeys() : null;
             setState(() => _translations[key] = result.targetText);
+            _preserveAnchorAfterChange(anchor);
             _scheduleAutoRepaginate();
           }
         } catch (_) {} finally {
@@ -763,9 +788,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       );
       final result = results.isEmpty ? null : results.first;
       if (!mounted || result == null) return;
+      final anchor = _verticalScroll ? _visibleBlockFromKeys() : null;
       setState(() {
         if (result.targetText.isNotEmpty) _translations[key] = result.targetText;
       });
+      _preserveAnchorAfterChange(anchor);
       if (!_verticalScroll) {
         final doc = _doc;
         if (doc != null) {
@@ -796,12 +823,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       final result = results.isEmpty ? null : results.first;
       _pending.remove(key);
       if (!mounted) return;
+      final anchor = _verticalScroll ? _visibleBlockFromKeys() : null;
       setState(() {
         _busy.remove(key);
         if (result != null && result.targetText.isNotEmpty) {
           _translations[key] = result.targetText;
         }
       });
+      _preserveAnchorAfterChange(anchor);
       if (mounted && !_verticalScroll) {
         final doc = _doc;
         if (doc != null) {
@@ -834,7 +863,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _pagingRevision = -1;
     });
     await widget.repository.setVerticalScroll(_verticalScroll);
-    unawaited(_savePosition());
+    await widget.repository.saveProgress(
+      bookId: widget.book.id,
+      cfi: locator.encode(),
+      progress: _progress(
+        EpubLocator(chapter: locator.chapter, paragraph: locator.block),
+      ),
+      chapterTitle: _chapterTitle,
+    );
     _syncVolumeKeys();
     if (_verticalScroll && mounted) {
       _lastScrollWidth = MediaQuery.sizeOf(context).width - 40;
