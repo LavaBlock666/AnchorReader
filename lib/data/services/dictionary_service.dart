@@ -11,6 +11,9 @@ class DictionaryEntry {
     required this.translation,
     required this.definition,
     required this.exchange,
+    this.tag = '',
+    this.bnc = 0,
+    this.frq = 0,
     this.matchedFrom,
   });
 
@@ -19,6 +22,9 @@ class DictionaryEntry {
   final String translation;
   final String definition;
   final String exchange;
+  final String tag;
+  final int bnc;
+  final int frq;
 
   /// 若查询的是变形词，这里记录原始输入（如 gave 命中 give）。
   final String? matchedFrom;
@@ -86,7 +92,7 @@ class DictionaryService {
     final clean = _normalize(prefix);
     if (clean.isEmpty) return const [];
     final rows = _db!.select(
-      'SELECT word, phonetic, translation, definition, exchange '
+      'SELECT word, phonetic, translation, definition, exchange, tag, bnc, frq '
       'FROM entries WHERE word LIKE ? COLLATE NOCASE ORDER BY word LIMIT ?',
       ['$clean%', limit],
     );
@@ -98,6 +104,9 @@ class DictionaryService {
             translation: _fixNewlines((row['translation'] as String?) ?? ''),
             definition: _fixNewlines((row['definition'] as String?) ?? ''),
             exchange: (row['exchange'] as String?) ?? '',
+            tag: (row['tag'] as String?) ?? '',
+            bnc: (row['bnc'] as int?) ?? 0,
+            frq: (row['frq'] as int?) ?? 0,
           ),
         )
         .toList();
@@ -105,7 +114,7 @@ class DictionaryService {
 
   DictionaryEntry? _query(String word) {
     final rows = _db!.select(
-      'SELECT word, phonetic, translation, definition, exchange '
+      'SELECT word, phonetic, translation, definition, exchange, tag, bnc, frq '
       'FROM entries WHERE word = ? COLLATE NOCASE LIMIT 1',
       [word],
     );
@@ -117,6 +126,9 @@ class DictionaryService {
       translation: _fixNewlines((row['translation'] as String?) ?? ''),
       definition: _fixNewlines((row['definition'] as String?) ?? ''),
       exchange: (row['exchange'] as String?) ?? '',
+      tag: (row['tag'] as String?) ?? '',
+      bnc: (row['bnc'] as int?) ?? 0,
+      frq: (row['frq'] as int?) ?? 0,
     );
   }
 
@@ -124,7 +136,7 @@ class DictionaryService {
     // exchange 格式为 type:word/type:word，必须按完整 token 匹配，
     // 否则 had 会命中 haddock、has 会命中 hash。
     final rows = _db!.select(
-      'SELECT word, phonetic, translation, definition, exchange '
+      'SELECT word, phonetic, translation, definition, exchange, tag, bnc, frq '
       'FROM entries WHERE exchange LIKE ? COLLATE NOCASE '
       'OR exchange LIKE ? COLLATE NOCASE LIMIT 1',
       ['%:$word/%', '%:$word'],
@@ -137,6 +149,9 @@ class DictionaryService {
       translation: _fixNewlines((row['translation'] as String?) ?? ''),
       definition: _fixNewlines((row['definition'] as String?) ?? ''),
       exchange: (row['exchange'] as String?) ?? '',
+      tag: (row['tag'] as String?) ?? '',
+      bnc: (row['bnc'] as int?) ?? 0,
+      frq: (row['frq'] as int?) ?? 0,
       matchedFrom: word,
     );
   }

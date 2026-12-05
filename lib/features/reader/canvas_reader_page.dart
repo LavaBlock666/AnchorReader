@@ -645,7 +645,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       final found = await widget.dictionaryService.lookup(word);
       final entry = found ??
           DictionaryEntry(
-            word: word.toLowerCase(),
+            word: word,
             phonetic: '',
             translation: '',
             definition: '',
@@ -687,6 +687,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           config: _lookupMenus,
           dictionaryFound: found != null,
           glossaryTerm: glossaryTerm,
+          fontSize: _fontSize,
           onToggleFavorite: (currentlyFavorite) =>
               _toggleFavorite(entry, currentlyFavorite),
           onEditNote: (currentNote) => _editWordNote(entry, currentNote),
@@ -3021,6 +3022,7 @@ class _WordPopup extends StatefulWidget {
     required this.config,
     required this.dictionaryFound,
     required this.glossaryTerm,
+    required this.fontSize,
     required this.onToggleFavorite,
     required this.onEditNote,
     required this.onTranslateWord,
@@ -3034,6 +3036,7 @@ class _WordPopup extends StatefulWidget {
   final LookupMenuConfig config;
   final bool dictionaryFound;
   final GlossaryTerm? glossaryTerm;
+  final double fontSize;
   final Future<bool> Function(bool currentlyFavorite) onToggleFavorite;
   final Future<String> Function(String currentNote) onEditNote;
   final Future<String> Function() onTranslateWord;
@@ -3066,6 +3069,12 @@ class _WordPopupState extends State<_WordPopup> {
       shown++;
     }
     if (_note.trim().isNotEmpty) _expanded['笔记'] = true;
+    if (!widget.dictionaryFound) {
+      _expanded['翻译'] = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _translate();
+      });
+    }
   }
 
   Future<void> _translate() async {
@@ -3075,7 +3084,7 @@ class _WordPopupState extends State<_WordPopup> {
     setState(() {
       _translating = false;
       _translation = result;
-      _expanded['自定义'] = true;
+      _expanded['翻译'] = true;
     });
   }
 
@@ -3101,37 +3110,102 @@ class _WordPopupState extends State<_WordPopup> {
             ),
           const SizedBox(height: 8),
         ],
-        if (!widget.dictionaryFound) ...[
-          Row(
-            children: [
-              FilledButton.tonalIcon(
-                onPressed: _translating ? null : _translate,
-                icon: _translating
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.translate, size: 18),
-                label: Text(_translating ? '翻译中…' : '翻译'),
-              ),
-              const SizedBox(width: 8),
-              TextButton(
-                onPressed: widget.onAddGlossary,
-                child: const Text('加入术语库'),
-              ),
-            ],
-          ),
-          if (_translation.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                _translation,
-                style: theme.textTheme.bodyMedium,
-              ),
+        if (term == null)
+          Text(
+            '术语库暂无该词',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
             ),
-        ],
+          ),
       ],
+    );
+  }
+
+  Widget _translateBody(ThemeData theme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_translating)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: 8),
+                Text('翻译中…'),
+              ],
+            ),
+          )
+        else
+          Text(
+            _translation.isEmpty ? '暂无译文' : _translation,
+            style: theme.textTheme.bodyMedium,
+          ),
+        const SizedBox(height: 6),
+        TextButton(
+          onPressed: widget.onAddGlossary,
+          child: const Text('加入术语库'),
+        ),
+      ],
+    );
+  }
+
+  Widget _inflectionBody(ThemeData theme) {
+    const labels = <String, String>{
+      'p': '过去式',
+      'd': '过去分词',
+      'i': '现在分词',
+      '3': '第三人称单数',
+      'r': '比较级',
+      't': '最高级',
+      's': '复数',
+      '0': '原形',
+    };
+    final lines = <String>[];
+    for (final part in widget.entry.exchange.split('/')) {
+      final idx = part.indexOf(':');
+      if (idx <= 0) continue;
+      final type = part.substring(0, idx);
+      final form = part.substring(idx + 1);
+      final label = labels[type];
+      if (label == null) continue;
+      lines.add('$label：$form');
+    }
+    return _linesWidget(
+      [for (final line in lines) _DictLine(0, line, null)],
+      theme,
+    );
+  }
+
+  Widget _difficultyBody(ThemeData theme) {
+    final entry = widget.entry;
+    const tagLabels = <String, String>{
+      'zk': '中考',
+      'gk': '高考',
+      'cet4': '四级',
+      'cet6': '六级',
+      'ky': '考研',
+      'toefl': '托福',
+      'ielts': '雅思',
+      'gre': 'GRE',
+    };
+    final tags = entry.tag
+        .split(' ')
+        .where((tag) => tag.trim().isNotEmpty)
+        .map((tag) => tagLabels[tag] ?? tag)
+        .toList();
+    final rows = <String>[
+      if (tags.isNotEmpty) '考试标签：${tags.join(' / ')}',
+      if (entry.bnc > 0) 'BNC 词频：第 ${entry.bnc} 位',
+      if (entry.frq > 0) '当代词频：第 ${entry.frq} 位',
+    ];
+    return _linesWidget(
+      [for (final row in rows) _DictLine(0, row, null)],
+      theme,
     );
   }
 
@@ -3159,8 +3233,7 @@ class _WordPopupState extends State<_WordPopup> {
             theme: theme,
           ));
         case 'custom':
-          final show = widget.glossaryTerm != null || !widget.dictionaryFound;
-          if (show) {
+          if (widget.glossaryTerm != null) {
             sections.add(_section(
               title: option.title,
               lines: const [],
@@ -3169,7 +3242,38 @@ class _WordPopupState extends State<_WordPopup> {
               customBody: _customBody(theme),
             ));
           }
+        case 'inflection':
+          if (widget.entry.exchange.trim().isNotEmpty) {
+            sections.add(_section(
+              title: option.title,
+              lines: const [],
+              theme: theme,
+              alwaysShow: true,
+              customBody: _inflectionBody(theme),
+            ));
+          }
+        case 'difficulty':
+          if (widget.entry.tag.trim().isNotEmpty ||
+              widget.entry.bnc > 0 ||
+              widget.entry.frq > 0) {
+            sections.add(_section(
+              title: option.title,
+              lines: const [],
+              theme: theme,
+              alwaysShow: true,
+              customBody: _difficultyBody(theme),
+            ));
+          }
       }
+    }
+    if (!widget.dictionaryFound) {
+      sections.add(_section(
+        title: '翻译',
+        lines: const [],
+        theme: theme,
+        alwaysShow: true,
+        customBody: _translateBody(theme),
+      ));
     }
     sections.add(_section(
       title: '笔记',
@@ -3277,7 +3381,7 @@ class _WordPopupState extends State<_WordPopup> {
                 Expanded(
                   child: Text(
                     title,
-                    style: theme.textTheme.titleSmall,
+                    style: theme.textTheme.titleMedium,
                   ),
                 ),
                 Icon(
@@ -3320,12 +3424,13 @@ class _WordPopupState extends State<_WordPopup> {
         final height = _size.height.clamp(140.0, maxHeight * 0.4);
         final maxX = maxWidth - width - 8;
         final maxY = maxHeight - height - 8;
+        final gap = (widget.fontSize * 2.5).clamp(40.0, 120.0);
         final initial = _offset ??
             () {
               final estimate = height.clamp(220.0, maxHeight * 0.6);
               final top = widget.tapPosition.dy < maxHeight / 2
-                  ? widget.tapPosition.dy + 24
-                  : widget.tapPosition.dy - estimate - 24;
+                  ? widget.tapPosition.dy + gap
+                  : widget.tapPosition.dy - estimate - gap;
               final left = widget.tapPosition.dx - width / 2;
               return Offset(
                 left.clamp(8.0, maxX < 8 ? 8.0 : maxX),

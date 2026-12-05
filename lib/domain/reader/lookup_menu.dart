@@ -44,6 +44,8 @@ class LookupMenuConfig {
     LookupMenuOption(key: 'chinese', title: '汉语释义'),
     LookupMenuOption(key: 'english', title: '英语释义'),
     LookupMenuOption(key: 'professional', title: '专业释义'),
+    LookupMenuOption(key: 'inflection', title: '词形变换'),
+    LookupMenuOption(key: 'difficulty', title: '难度'),
     LookupMenuOption(key: 'custom', title: '自定义'),
   ];
 
@@ -79,7 +81,7 @@ class LookupMenuConfig {
       return LookupMenuConfig(
         options: options,
         defaultExpanded:
-            (decoded['defaultExpanded'] as num?)?.toInt().clamp(0, 4) ?? 0,
+            (decoded['defaultExpanded'] as num?)?.toInt().clamp(0, 6) ?? 0,
       );
     } catch (_) {
       return LookupMenuConfig.initial();
