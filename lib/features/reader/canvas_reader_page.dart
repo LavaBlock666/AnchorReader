@@ -414,6 +414,22 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
 
 
+  int? _pageStartingAt(int chapter, int block) {
+    final pages = _pageCache[chapter] ?? const <ChapterPage>[];
+    for (var i = 0; i < pages.length; i++) {
+      PagedEntry? first;
+      for (final entry in pages[i].entries) {
+        if (entry.translation) continue;
+        first = entry;
+        break;
+      }
+      if (first != null && first.index == block && first.startOffset <= 0) {
+        return i;
+      }
+    }
+    return null;
+  }
+
   int _pageForOffset(int chapter, int block, int offset) {
     final pages = _pageCache[chapter] ?? const <ChapterPage>[];
     for (var i = 0; i < pages.length; i++) {
@@ -1527,7 +1543,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         if (_jumpIndex == jump) _jumpIndex = null;
       }
     });
-    return NotificationListener<ScrollNotification>(
+    return Padding(
+      padding: EdgeInsets.only(
+        top: MediaQuery.paddingOf(context).top + _extraTopPadding,
+        bottom: _bottomBarHeight +
+            MediaQuery.paddingOf(context).bottom +
+            16 +
+            _extraBottomPadding,
+      ),
+      child: NotificationListener<ScrollNotification>(
       onNotification: (notification) {
         _onScroll();
         return false;
@@ -1538,15 +1562,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       initialAlignment: 0.0,
       itemScrollController: _itemScrollController,
       itemPositionsListener: _itemPositionsListener,
-      padding: EdgeInsets.fromLTRB(
-        _horizontalPadding,
-        MediaQuery.paddingOf(context).top + _extraTopPadding,
-        _horizontalPadding,
-        _bottomBarHeight +
-            MediaQuery.paddingOf(context).bottom +
-            16 +
-            _extraBottomPadding,
-      ),
+      padding: EdgeInsets.symmetric(horizontal: _horizontalPadding),
       physics: const _ReaderScrollPhysics(),
       itemBuilder: (context, globalIndex) {
         if (globalIndex >= _totalBlocks) {
@@ -1567,6 +1583,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           child: _blockView(chapter, block, blockIndex, theme),
         );
       },
+      ),
       ),
     );
   }
@@ -1879,11 +1896,35 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           _ensureChapter(doc, theme, _chapterIndex);
           final pending = _pendingLocator;
           if (pending != null && pending.chapter == _chapterIndex) {
-            _pageIndex = _pageForOffset(
+            final starting = _pageStartingAt(
               pending.chapter,
               pending.block,
-              pending.offset,
             );
+            if (starting != null) {
+              _pageIndex = starting;
+            } else {
+              final pages = _pageCache[pending.chapter] ?? const <ChapterPage>[];
+              var page = _pageForOffset(
+                pending.chapter,
+                pending.block,
+                pending.offset,
+              );
+              // 目标段落从上一页延续进来时，前进一页，避免切回翻页后先看到已读内容。
+              PagedEntry? firstEntry;
+              if (page >= 0 && page < pages.length) {
+                for (final entry in pages[page].entries) {
+                  if (entry.translation) continue;
+                  firstEntry = entry;
+                  break;
+                }
+              }
+              if (firstEntry != null &&
+                  firstEntry.index != pending.block &&
+                  page + 1 < pages.length) {
+                page++;
+              }
+              _pageIndex = page;
+            }
             _pendingLocator = null;
           }
           _bookIndex = _globalIndex(_chapterIndex, _pageIndex);
