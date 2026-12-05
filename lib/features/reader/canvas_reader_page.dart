@@ -2851,7 +2851,8 @@ class _WordLookupSheetState extends State<_WordLookupSheet> {
                 ),
               ),
             const SizedBox(height: 12),
-            Flexible(
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280),
               child: SingleChildScrollView(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
