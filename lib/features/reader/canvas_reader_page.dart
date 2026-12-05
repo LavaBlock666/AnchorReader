@@ -1312,14 +1312,18 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               Text('字号：${fontSize.round()}'),
               Slider(
                 value: fontSize,
-                min: 14,
-                max: 26,
-                divisions: 12,
+                min: BookRepository.minFontSize,
+                max: BookRepository.maxFontSize,
+                divisions: (BookRepository.maxFontSize -
+                        BookRepository.minFontSize)
+                    .round(),
                 onChanged: (value) {
                   setSheetState(() => fontSize = value.roundToDouble());
                 },
                 onChangeEnd: (value) async {
                   final next = value.roundToDouble();
+                  final locator = _captureLocator();
+                  _pendingLocator = locator;
                   unawaited(_savePosition());
                   setState(() {
                     _fontSize = next;
