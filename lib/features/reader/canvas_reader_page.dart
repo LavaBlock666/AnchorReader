@@ -794,10 +794,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       await widget.favoritesRepository.removeWord(entry.word);
       return false;
     }
+    var translation = entry.translation;
+    if (translation.trim().isEmpty) {
+      // 词典未收录：收藏时调用模型翻译并保存结果。
+      translation = await _translateWord(entry.word);
+    }
     await widget.favoritesRepository.add(
       entry.word,
       phonetic: entry.phonetic,
-      translation: entry.translation,
+      translation: translation,
       bookId: widget.book.id,
     );
     return true;
@@ -3336,7 +3341,7 @@ class _WordPopupState extends State<_WordPopup> {
   Widget _customBody(ThemeData theme) {
     final term = glossaryTerm;
     if (term == null) return const SizedBox.shrink();
-    final numberStyle = theme.textTheme.bodyMedium?.copyWith(
+    final numberStyle = theme.textTheme.bodyLarge?.copyWith(
       color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
     );
     return Column(
@@ -3387,7 +3392,7 @@ class _WordPopupState extends State<_WordPopup> {
                 width: 26,
                 child: Text(
                   '1.',
-                  style: theme.textTheme.bodyMedium?.copyWith(
+                  style: theme.textTheme.bodyLarge?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant
                         .withValues(alpha: 0.55),
                   ),
@@ -3573,7 +3578,7 @@ class _WordPopupState extends State<_WordPopup> {
 
   Widget _linesWidget(List<_DictLine> lines, ThemeData theme) {
     final bodyStyle = theme.textTheme.bodyLarge;
-    final numberStyle = theme.textTheme.bodyMedium?.copyWith(
+    final numberStyle = theme.textTheme.bodyLarge?.copyWith(
       color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
     );
     return Column(
