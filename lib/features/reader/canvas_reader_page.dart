@@ -3015,41 +3015,49 @@ class _DictLine {
 }
 
 List<_DictLine> _parseDictText(String raw) {
-  // 规则：'\n' 后紧跟非空白字符才是新的一条；
-  // '\n' 后跟空格视为上一条自动换行，合并回去。
-  // 特例：'\n\t' 仍视为带缩进的子条目（保留层级）。
+  // ECDICT 只有几种换行：\n\n、\n\r、以及 \n + 若干空格。
+  // - 空行（\n\n / \n\r）视为新条目；
+  // - 换行后跟空格/制表符视为自动换行，交给排版，合并回上一条。
+  final source = raw.replaceAll('\r', '').replaceAll('\t', '');
   final lines = <String>[];
   final buffer = StringBuffer();
-  for (var i = 0; i < raw.length; i++) {
-    final ch = raw[i];
-    if (ch == '\n') {
-      final next = i + 1 < raw.length ? raw[i + 1] : '';
-      final newLine = next.isNotEmpty && (next.trim().isNotEmpty || next == '\t');
-      if (newLine) {
-        lines.add(buffer.toString());
-        buffer.clear();
-      } else if (buffer.isNotEmpty && !buffer.toString().endsWith(' ')) {
+  for (var i = 0; i < source.length; i++) {
+    final ch = source[i];
+    if (ch != '\n') {
+      buffer.write(ch);
+      continue;
+    }
+    var j = i + 1;
+    while (j < source.length && (source[j] == ' ' || source[j] == '\t')) {
+      j++;
+    }
+    if (j < source.length && source[j] == '\n') {
+      // 空行：结束当前条目，并跳过第二个换行。
+      lines.add(buffer.toString());
+      buffer.clear();
+      i = j;
+      continue;
+    }
+    if (j > i + 1) {
+      // 换行 + 空格：自动换行，合并并保留词间空格。
+      if (buffer.isNotEmpty && !buffer.toString().endsWith(' ')) {
         buffer.write(' ');
       }
-    } else {
-      buffer.write(ch);
+      i = j - 1;
+      continue;
     }
+    lines.add(buffer.toString());
+    buffer.clear();
   }
   if (buffer.isNotEmpty) lines.add(buffer.toString());
 
   final result = <_DictLine>[];
-  var topNumber = 0;
-  for (final source in lines) {
-    var depth = 0;
-    var text = source;
-    while (text.startsWith('\t')) {
-      depth++;
-      text = text.substring(1);
-    }
-    text = text.trim();
+  var number = 0;
+  for (final line in lines) {
+    final text = line.trim();
     if (text.isEmpty) continue;
-    if (depth == 0) topNumber++;
-    result.add(_DictLine(depth, text, depth == 0 ? topNumber : null));
+    number++;
+    result.add(_DictLine(0, text, number));
   }
   return result;
 }
@@ -3102,19 +3110,47 @@ class _WordPopupState extends State<_WordPopup> {
   String _translation = '';
   bool _translating = false;
 
+  List<String> _visibleSectionTitles() {
+    final titles = <String>[];
+    for (final option in widget.config.options) {
+      if (!option.visible) continue;
+      switch (option.key) {
+        case 'chinese':
+          if (_chinese.isNotEmpty) titles.add(option.title);
+        case 'english':
+          if (_english.isNotEmpty) titles.add(option.title);
+        case 'professional':
+          if (_professional.isNotEmpty) titles.add(option.title);
+        case 'custom':
+          if (widget.glossaryTerm != null) titles.add(option.title);
+        case 'inflection':
+          if (widget.entry.exchange.trim().isNotEmpty) titles.add(option.title);
+        case 'difficulty':
+          if (widget.entry.tag.trim().isNotEmpty ||
+              widget.entry.bnc > 0 ||
+              widget.entry.frq > 0) {
+            titles.add(option.title);
+          }
+      }
+    }
+    if (!widget.dictionaryFound && widget.glossaryTerm == null) {
+      titles.add('翻译');
+    }
+    titles.add('笔记');
+    return titles;
+  }
+
   @override
   void initState() {
     super.initState();
-    var shown = 0;
-    for (final option in widget.config.options) {
-      if (!option.visible) continue;
-      if (shown < widget.config.defaultExpanded) {
-        _expanded[option.title] = true;
+    final titles = _visibleSectionTitles();
+    for (var i = 0; i < titles.length; i++) {
+      if (i < widget.config.defaultExpanded) {
+        _expanded[titles[i]] = true;
       }
-      shown++;
     }
     if (_note.trim().isNotEmpty) _expanded['笔记'] = true;
-    if (!widget.dictionaryFound) {
+    if (!widget.dictionaryFound && widget.glossaryTerm == null) {
       _expanded['翻译'] = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _translate();
@@ -3135,33 +3171,16 @@ class _WordPopupState extends State<_WordPopup> {
 
   Widget _customBody(ThemeData theme) {
     final term = widget.glossaryTerm;
+    if (term == null) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (term != null) ...[
-          Text(
-            '${term.source} → ${term.target}',
-            style: theme.textTheme.bodyMedium,
-          ),
-          if (term.note.trim().isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                term.note,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          const SizedBox(height: 8),
-        ],
-        if (term == null)
-          Text(
-            '术语库暂无该词',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
+        Text(term.target, style: theme.textTheme.bodyMedium),
+        const SizedBox(height: 6),
+        TextButton(
+          onPressed: widget.onAddGlossary,
+          child: const Text('修改当前术语条目'),
+        ),
       ],
     );
   }
@@ -3173,16 +3192,10 @@ class _WordPopupState extends State<_WordPopup> {
         if (_translating)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 4),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-                SizedBox(width: 8),
-                Text('翻译中…'),
-              ],
+            child: SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
             ),
           )
         else
@@ -3311,7 +3324,7 @@ class _WordPopupState extends State<_WordPopup> {
           }
       }
     }
-    if (!widget.dictionaryFound) {
+    if (!widget.dictionaryFound && widget.glossaryTerm == null) {
       sections.add(_section(
         title: '翻译',
         lines: const [],
