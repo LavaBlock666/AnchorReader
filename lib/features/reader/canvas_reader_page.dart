@@ -1232,17 +1232,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 ),
               ),
             ),
-          if (!_toolbarVisible && !_showEntryOverlay)
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: MediaQuery.paddingOf(context).top + kToolbarHeight,
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onTap: _showToolbar,
-              ),
-            ),
           if (!_showEntryOverlay && _effectiveEdgePaging) ...[
             Positioned(
               left: 0,
