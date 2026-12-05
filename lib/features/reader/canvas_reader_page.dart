@@ -674,10 +674,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         }
       }
       var headerWord = entry.word;
-      if (found != null &&
-          glossaryTerm != null &&
-          !glossaryTerm.caseSensitive) {
-        headerWord = glossaryTerm.source;
+      if (glossaryTerm != null && found != null) {
+        headerWord = glossaryTerm.caseSensitive
+            ? word
+            : glossaryTerm.source;
+      } else if (found == null) {
+        headerWord = word;
       }
       final note = await widget.favoritesRepository.getNote(
         entry.word,
@@ -3185,14 +3187,31 @@ class _WordPopupState extends State<_WordPopup> {
   Widget _customBody(ThemeData theme) {
     final term = widget.glossaryTerm;
     if (term == null) return const SizedBox.shrink();
+    final numberStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(term.target, style: theme.textTheme.bodyMedium),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 26,
+              child: Text('1.', style: numberStyle),
+            ),
+            Expanded(
+              child: Text(term.target, style: theme.textTheme.bodyMedium),
+            ),
+          ],
+        ),
         const SizedBox(height: 6),
-        TextButton(
-          onPressed: widget.onAddGlossary,
-          child: const Text('修改当前术语条目'),
+        Padding(
+          padding: const EdgeInsets.only(left: 26),
+          child: TextButton(
+            onPressed: widget.onAddGlossary,
+            child: const Text('修改当前术语条目'),
+          ),
         ),
       ],
     );
@@ -3212,9 +3231,26 @@ class _WordPopupState extends State<_WordPopup> {
             ),
           )
         else
-          Text(
-            _translation.isEmpty ? '暂无译文' : _translation,
-            style: theme.textTheme.bodyMedium,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 26,
+                child: Text(
+                  '1.',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant
+                        .withValues(alpha: 0.55),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  _translation.isEmpty ? '暂无译文' : _translation,
+                  style: theme.textTheme.bodyMedium,
+                ),
+              ),
+            ],
           ),
         const SizedBox(height: 6),
         TextButton(
@@ -3452,7 +3488,7 @@ class _WordPopupState extends State<_WordPopup> {
           child: InkWell(
             onTap: () => setState(() => _expanded[title] = !expanded),
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 14),
               child: Row(
                 children: [
                   Expanded(
@@ -3473,7 +3509,7 @@ class _WordPopupState extends State<_WordPopup> {
         ),
         if (expanded)
           Padding(
-            padding: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
             child: customBody ?? _linesWidget(lines, theme),
           ),
         const Divider(height: 1),
@@ -3605,8 +3641,7 @@ class _WordPopupState extends State<_WordPopup> {
                           ),
                           Expanded(
                             child: ListView(
-                              padding:
-                                  const EdgeInsets.fromLTRB(10, 0, 10, 8),
+                              padding: const EdgeInsets.only(bottom: 8),
                               children: _buildSections(theme),
                             ),
                           ),
