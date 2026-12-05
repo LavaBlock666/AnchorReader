@@ -3152,18 +3152,28 @@ class _WordPopupState extends State<_WordPopup> {
   String _translation = '';
   bool _translating = false;
   final Map<String, TapGestureRecognizer> _wordRecognizers = {};
+  final ScrollController _listScroll = ScrollController();
 
   @override
   void dispose() {
     for (final recognizer in _wordRecognizers.values) {
       recognizer.dispose();
     }
+    _listScroll.dispose();
     super.dispose();
   }
 
   TapGestureRecognizer _recognizerFor(String word) {
     return _wordRecognizers.putIfAbsent(word, () {
       return TapGestureRecognizer()..onTap = () => _drillWord(word);
+    });
+  }
+
+  void _scrollToTop() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _listScroll.hasClients) {
+        _listScroll.jumpTo(0);
+      }
     });
   }
 
@@ -3182,6 +3192,7 @@ class _WordPopupState extends State<_WordPopup> {
       _note = next.note;
       _prepareForSnapshot();
     });
+    _scrollToTop();
   }
 
   List<InlineSpan> _clickableSpans(String text, TextStyle? style) {
@@ -3193,7 +3204,9 @@ class _WordPopupState extends State<_WordPopup> {
         spans.add(TextSpan(text: text.substring(cursor, match.start)));
       }
       final token = match.group(0)!;
-      if (token.length < 2) {
+      final followedByDot =
+          match.end < text.length && text[match.end] == '.';
+      if (followedByDot) {
         spans.add(TextSpan(text: token));
       } else {
         spans.add(
@@ -3304,6 +3317,7 @@ class _WordPopupState extends State<_WordPopup> {
       _note = _current.note;
       _prepareForSnapshot();
     });
+    _scrollToTop();
   }
 
   Future<void> _translate() async {
@@ -3748,7 +3762,10 @@ class _WordPopupState extends State<_WordPopup> {
                                         headerWord,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.headlineSmall,
+                                        style: theme.textTheme.headlineSmall
+                                            ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -3787,7 +3804,8 @@ class _WordPopupState extends State<_WordPopup> {
                           ),
                           Expanded(
                             child: ListView(
-                              padding: const EdgeInsets.only(bottom: 8),
+                              controller: _listScroll,
+                              padding: const EdgeInsets.only(bottom: 38),
                               children: _buildSections(theme),
                             ),
                           ),
