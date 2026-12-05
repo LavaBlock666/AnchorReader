@@ -1269,17 +1269,22 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   },
                 ),
               ],
-              Text('亮度：${brightness < 0 ? '跟随系统' : (brightness * 100).round().toString()}'),
+              Text(
+                '亮度：${brightness < 0 ? '跟随系统' : '${(brightness * 100).round()}%'}',
+              ),
               Slider(
                 value: brightness < 0 ? 0 : brightness,
                 min: 0,
                 max: 1,
-                divisions: 20,
-                onChanged: (value) async {
-                  setSheetState(() => brightness = value);
-                  setState(() => _brightness = value);
-                  await _setBrightness(value);
-                  await widget.repository.setBrightness(value);
+                onChanged: (value) {
+                  final stepped = (value * 100).round() / 100;
+                  setSheetState(() => brightness = stepped);
+                  setState(() => _brightness = stepped);
+                  unawaited(_setBrightness(stepped));
+                },
+                onChangeEnd: (value) async {
+                  final stepped = (value * 100).round() / 100;
+                  await widget.repository.setBrightness(stepped);
                 },
               ),
               TextButton(
@@ -1292,22 +1297,23 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 child: const Text('亮度跟随系统'),
               ),
               const Divider(),
-              Text('字号：${fontSize.toStringAsFixed(0)}'),
+              Text('字号：${fontSize.round()}'),
               Slider(
                 value: fontSize,
                 min: 14,
                 max: 26,
                 divisions: 12,
                 onChanged: (value) {
-                  setSheetState(() => fontSize = value);
-                  setState(() {
-                    _fontSize = value;
-                    _pagingRevision = -1;
-                  });
+                  setSheetState(() => fontSize = value.roundToDouble());
                 },
                 onChangeEnd: (value) async {
+                  final next = value.roundToDouble();
                   unawaited(_savePosition());
-                  await widget.repository.setFontSize(value);
+                  setState(() {
+                    _fontSize = next;
+                    _pagingRevision = -1;
+                  });
+                  await widget.repository.setFontSize(next);
                 },
               ),
               SwitchListTile(
