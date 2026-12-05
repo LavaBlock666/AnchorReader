@@ -8,7 +8,8 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private val channelName = "anchorreader/brightness"
     private val keysChannelName = "anchorreader/keys"
-    private var volumePagingEnabled = true
+    // Off by default: the reader enables capture explicitly and releases it on exit.
+    private var volumePagingEnabled = false
     private var keysChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

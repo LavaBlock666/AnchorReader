@@ -160,6 +160,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _toolbarTimer?.cancel();
     _tapTimer?.cancel();
     _autoRepaginateTimer?.cancel();
+    unawaited(_keysChannel.invokeMethod('setVolumeEnabled', false));
+    _keysChannel.setMethodCallHandler(null);
     unawaited(_restoreBrightness());
     _saveThrottle?.cancel();
     unawaited(_savePosition());
@@ -780,6 +782,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       onDrawerChanged: (open) {
         if (!open) {
           _modalOpen = false;
+          _syncVolumeKeys();
           _resetToolbarTimer();
         }
         if (!open && _tocOpen) setState(() => _tocOpen = false);
@@ -1028,13 +1031,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   Future<T?> _withToolbarPinned<T>(Future<T?> Function() action) async {
     _modalOpen = true;
+    unawaited(_keysChannel.invokeMethod('setVolumeEnabled', false));
     _toolbarTimer?.cancel();
     if (!_toolbarVisible && mounted) setState(() => _toolbarVisible = true);
     try {
       return await action();
     } finally {
       _modalOpen = false;
-      if (mounted) _resetToolbarTimer();
+      if (mounted) {
+        _syncVolumeKeys();
+        _resetToolbarTimer();
+      }
     }
   }
 
@@ -1449,6 +1456,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 : () {
                     _modalOpen = true;
                     _toolbarTimer?.cancel();
+                    unawaited(_keysChannel.invokeMethod('setVolumeEnabled', false));
                     _scaffoldKey.currentState?.openDrawer();
                   },
             icon: const Icon(Icons.list),
