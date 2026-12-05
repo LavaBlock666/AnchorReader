@@ -11,6 +11,7 @@ import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_repository.dart';
 import '../../data/services/epub_parser_service.dart';
 import '../../data/services/translation_service.dart';
+import '../../data/services/translation_queue.dart';
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/reader_interaction.dart';
 import '../glossary/glossary_page.dart';
@@ -82,6 +83,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   final Set<String> _retranslateBusy = <String>{};
   Timer? _autoRepaginateTimer;
   bool _autoRecheck = false;
+  int _lastTranslationErrorAt = 0;
   double _brightness = -1;
   bool _toolbarVisible = true;
   bool _modalOpen = false;
@@ -519,6 +521,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _resetToolbarTimer();
     final next = !_translationMode;
     setState(() => _translationMode = next);
+    if (!next) widget.translationService.cancelPending();
     unawaited(widget.repository.setTranslationMode(widget.book.id, next));
     if (next) {
       unawaited(_autoTranslateAhead());
@@ -553,6 +556,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         unawaited(_repaginateCurrentChapter(current, Theme.of(context)));
       }
     });
+  }
+
+  void _reportTranslationError(Object error) {
+    if (error is TranslationCancelled) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastTranslationErrorAt < 4000) return;
+    _lastTranslationErrorAt = now;
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('翻译失败：${error.toString()}')),
+    );
   }
 
   Future<void> _autoTranslateAhead() async {
@@ -593,7 +607,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             setState(() => _translations[key] = result.targetText);
             _scheduleAutoRepaginate();
           }
-        } catch (_) {} finally {
+        } catch (error) {
+          _reportTranslationError(error);
+        } finally {
           _autoInFlight.remove(key);
           if (mounted) setState(() => _busy.remove(key));
         }
@@ -649,7 +665,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           await _repaginateCurrentChapter(doc, Theme.of(context));
         }
       }
-    } catch (_) {} finally {
+    } catch (error) {
+      _reportTranslationError(error);
+    } finally {
       if (mounted) setState(() => _retranslateBusy.remove(key));
     }
   }

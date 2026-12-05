@@ -1,5 +1,6 @@
 // ignore_for_file: prefer_initializing_formals
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -82,6 +83,8 @@ class TranslationService {
     _modelId = '${file.length}';
     return file;
   }
+
+  void cancelPending() => _queue.cancelPending();
 
   Future<List<TranslationBlockResult>> translateBlocks({
     required String bookId,
@@ -193,7 +196,10 @@ class TranslationService {
       }
 
       onProgress?.call(index, blocks.length, '本地推理');
-      final raw = await _engine.translate(user: prompt.user);
+      final raw = await _engine.translate(user: prompt.user).timeout(
+        const Duration(seconds: 90),
+        onTimeout: () => throw TimeoutException('单段翻译超时（90 秒）'),
+      );
       if (raw.trim().isEmpty) {
         throw StateError('模型返回空译文（第 ${index + 1} 段）。');
       }
