@@ -3202,6 +3202,12 @@ class _WordPopupState extends State<_WordPopup> {
     _scrollToTop();
   }
 
+  static const _posTags = <String>{
+    'n', 'v', 'vt', 'vi', 'adj', 'adv', 'prep', 'conj', 'pron', 'num',
+    'art', 'int', 'interj', 'aux', 'abbr', 'pl', 'sing', 'phr', 'det',
+    'part', 'suff', 'pref', 'modal', 'a', 'ad', 'adl', 'pron.',
+  };
+
   List<InlineSpan> _clickableSpans(String text, TextStyle? style) {
     final spans = <InlineSpan>[];
     final regex = RegExp(r"[A-Za-z][A-Za-z'\-]*");
@@ -3211,9 +3217,9 @@ class _WordPopupState extends State<_WordPopup> {
         spans.add(TextSpan(text: text.substring(cursor, match.start)));
       }
       final token = match.group(0)!;
-      final followedByDot =
-          match.end < text.length && text[match.end] == '.';
-      if (followedByDot) {
+      final normalized = token.toLowerCase().replaceAll('.', '');
+      final isPosTag = _posTags.contains(normalized);
+      if (isPosTag) {
         spans.add(TextSpan(text: token));
       } else {
         spans.add(

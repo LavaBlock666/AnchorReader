@@ -73,74 +73,87 @@ class _WordDetailPageState extends State<WordDetailPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final entry = _entry;
+    final term = _term;
+    final children = <Widget>[
+      Text(
+        entry?.word ?? widget.word,
+        style: theme.textTheme.headlineSmall
+            ?.copyWith(fontWeight: FontWeight.w700),
+      ),
+      if ((entry?.phonetic ?? '').isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(
+            '/${entry!.phonetic}/',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+    ];
+
+    void addSection(String title, List<Widget> body) {
+      if (body.isEmpty) return;
+      children.add(const Divider(height: 28));
+      children.add(Text(title, style: theme.textTheme.titleLarge));
+      children.add(const SizedBox(height: 6));
+      children.addAll(body);
+    }
+
+    if (term != null) {
+      final body = <Widget>[
+        Text(term.target, style: theme.textTheme.bodyLarge),
+        if (term.note.trim().isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              term.note,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+      ];
+      addSection('术语库', body);
+    }
+
+    if ((entry?.translation ?? '').isNotEmpty) {
+      addSection('汉语释义', [
+        for (final line in entry!.translation.split('\n'))
+          if (line.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(line.trim(), style: theme.textTheme.bodyLarge),
+            ),
+      ]);
+    }
+
+    if ((entry?.definition ?? '').isNotEmpty) {
+      addSection('英语释义', [
+        for (final line in entry!.definition.split('\n'))
+          if (line.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(line.trim(), style: theme.textTheme.bodyLarge),
+            ),
+      ]);
+    }
+
+    addSection('笔记', [
+      Text(
+        _note.trim().isEmpty ? '暂无笔记' : _note,
+        style: theme.textTheme.bodyLarge,
+      ),
+    ]);
+
     return Scaffold(
-      appBar: AppBar(title: Text(widget.word)),
+      appBar: AppBar(title: const SizedBox.shrink()),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
-              children: [
-                Text(
-                  _entry?.word ?? widget.word,
-                  style: theme.textTheme.headlineSmall
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                if ((_entry?.phonetic ?? '').isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      '/${_entry!.phonetic}/',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 16),
-                if (_term != null) ...[
-                  Text('术语库', style: theme.textTheme.titleLarge),
-                  const SizedBox(height: 6),
-                  Text(_term!.target, style: theme.textTheme.bodyLarge),
-                  if (_term!.note.trim().isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        _term!.note,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  const SizedBox(height: 16),
-                ],
-                if ((_entry?.translation ?? '').isNotEmpty) ...[
-                  Text('汉语释义', style: theme.textTheme.titleLarge),
-                  const SizedBox(height: 6),
-                  for (final line in _entry!.translation.split('\n'))
-                    if (line.trim().isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Text(line.trim(), style: theme.textTheme.bodyLarge),
-                      ),
-                  const SizedBox(height: 16),
-                ],
-                if ((_entry?.definition ?? '').isNotEmpty) ...[
-                  Text('英语释义', style: theme.textTheme.titleLarge),
-                  const SizedBox(height: 6),
-                  for (final line in _entry!.definition.split('\n'))
-                    if (line.trim().isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 6),
-                        child: Text(line.trim(), style: theme.textTheme.bodyLarge),
-                      ),
-                  const SizedBox(height: 16),
-                ],
-                Text('笔记', style: theme.textTheme.titleLarge),
-                const SizedBox(height: 6),
-                Text(
-                  _note.trim().isEmpty ? '暂无笔记' : _note,
-                  style: theme.textTheme.bodyLarge,
-                ),
-              ],
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+              children: children,
             ),
     );
   }
