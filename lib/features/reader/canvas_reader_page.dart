@@ -3151,6 +3151,70 @@ class _WordPopupState extends State<_WordPopup> {
   final Map<String, bool> _expanded = <String, bool>{};
   String _translation = '';
   bool _translating = false;
+  final Map<String, TapGestureRecognizer> _wordRecognizers = {};
+
+  @override
+  void dispose() {
+    for (final recognizer in _wordRecognizers.values) {
+      recognizer.dispose();
+    }
+    super.dispose();
+  }
+
+  TapGestureRecognizer _recognizerFor(String word) {
+    return _wordRecognizers.putIfAbsent(word, () {
+      return TapGestureRecognizer()..onTap = () => _drillWord(word);
+    });
+  }
+
+  Future<void> _drillWord(String word) async {
+    final next = await widget.onLookup(word);
+    if (!mounted || next == null) return;
+    if (next.entry.word == entry.word &&
+        next.headerWord == headerWord &&
+        next.glossaryTerm?.id == glossaryTerm?.id) {
+      return;
+    }
+    _history.add(_current);
+    setState(() {
+      _current = next;
+      _saved = next.favorite;
+      _note = next.note;
+      _prepareForSnapshot();
+    });
+  }
+
+  List<InlineSpan> _clickableSpans(String text, TextStyle? style) {
+    final spans = <InlineSpan>[];
+    final regex = RegExp(r"[A-Za-z][A-Za-z'\-]*");
+    var cursor = 0;
+    for (final match in regex.allMatches(text)) {
+      if (match.start > cursor) {
+        spans.add(TextSpan(text: text.substring(cursor, match.start)));
+      }
+      final token = match.group(0)!;
+      if (token.length < 2) {
+        spans.add(TextSpan(text: token));
+      } else {
+        spans.add(
+          TextSpan(
+            text: token,
+            style: style?.copyWith(
+              decoration: TextDecoration.underline,
+              decorationStyle: TextDecorationStyle.dotted,
+              decorationColor: style.color?.withValues(alpha: 0.5),
+            ),
+            recognizer: _recognizerFor(token),
+          ),
+        );
+      }
+      cursor = match.end;
+    }
+    if (cursor < text.length) {
+      spans.add(TextSpan(text: text.substring(cursor)));
+    }
+    return spans;
+  }
 
   DictionaryEntry get entry => _current.entry;
   bool get dictionaryFound => _current.dictionaryFound;
@@ -3270,7 +3334,7 @@ class _WordPopupState extends State<_WordPopup> {
               child: Text('1.', style: numberStyle),
             ),
             Expanded(
-              child: Text(term.target, style: theme.textTheme.bodyMedium),
+              child: Text(term.target, style: theme.textTheme.bodyLarge),
             ),
           ],
         ),
@@ -3316,7 +3380,7 @@ class _WordPopupState extends State<_WordPopup> {
               Expanded(
                 child: Text(
                   _translation.isEmpty ? '暂无译文' : _translation,
-                  style: theme.textTheme.bodyMedium,
+                  style: theme.textTheme.bodyLarge,
                 ),
               ),
             ],
@@ -3461,7 +3525,7 @@ class _WordPopupState extends State<_WordPopup> {
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
           child: Text(
             _note.trim().isEmpty ? '点击编辑' : _note,
-            style: theme.textTheme.bodyMedium?.copyWith(
+            style: theme.textTheme.bodyLarge?.copyWith(
               color: _note.trim().isEmpty ? theme.colorScheme.primary : null,
             ),
           ),
@@ -3489,6 +3553,7 @@ class _WordPopupState extends State<_WordPopup> {
       );
 
   Widget _linesWidget(List<_DictLine> lines, ThemeData theme) {
+    final bodyStyle = theme.textTheme.bodyLarge;
     final numberStyle = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
     );
@@ -3513,9 +3578,11 @@ class _WordPopupState extends State<_WordPopup> {
                         ),
                       ),
                       Expanded(
-                        child: Text(
-                          line.text,
-                          style: theme.textTheme.bodyMedium,
+                        child: Text.rich(
+                          TextSpan(
+                            style: bodyStyle,
+                            children: _clickableSpans(line.text, bodyStyle),
+                          ),
                         ),
                       ),
                     ],
@@ -3525,9 +3592,11 @@ class _WordPopupState extends State<_WordPopup> {
                     children: [
                       Text('•  ', style: numberStyle),
                       Expanded(
-                        child: Text(
-                          line.text,
-                          style: theme.textTheme.bodyMedium,
+                        child: Text.rich(
+                          TextSpan(
+                            style: bodyStyle,
+                            children: _clickableSpans(line.text, bodyStyle),
+                          ),
                         ),
                       ),
                     ],
@@ -3562,7 +3631,7 @@ class _WordPopupState extends State<_WordPopup> {
                   Expanded(
                     child: Text(
                       title,
-                      style: theme.textTheme.titleMedium,
+                      style: theme.textTheme.titleLarge,
                     ),
                   ),
                   Icon(
@@ -3679,7 +3748,7 @@ class _WordPopupState extends State<_WordPopup> {
                                         headerWord,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.titleLarge,
+                                        style: theme.textTheme.headlineSmall,
                                       ),
                                     ),
                                   ),
@@ -3689,7 +3758,7 @@ class _WordPopupState extends State<_WordPopup> {
                                       child: Text(
                                         '/${entry.phonetic}/',
                                         style:
-                                            theme.textTheme.bodySmall?.copyWith(
+                                            theme.textTheme.bodyMedium?.copyWith(
                                           color: theme
                                               .colorScheme.onSurfaceVariant,
                                         ),
