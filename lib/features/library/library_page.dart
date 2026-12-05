@@ -102,6 +102,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           book: book,
           repository: repository,
           translationService: ref.read(translationServiceProvider),
+          dictionaryService: ref.read(dictionaryServiceProvider),
+          favoritesRepository: ref.read(wordFavoritesRepositoryProvider),
           initialFontSize: settings[0] as double,
           initialVerticalScroll: settings[1] as bool,
         ),

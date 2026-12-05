@@ -1,0 +1,185 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+class DictionaryEntry {
+  const DictionaryEntry({
+    required this.word,
+    required this.phonetic,
+    required this.translation,
+    required this.definition,
+    required this.exchange,
+    this.matchedFrom,
+  });
+
+  final String word;
+  final String phonetic;
+  final String translation;
+  final String definition;
+  final String exchange;
+
+  /// 若查询的是变形词，这里记录原始输入（如 gave 命中 give）。
+  final String? matchedFrom;
+}
+
+class DictionaryService {
+  static const assetPath = 'assets/dict/ecdict_mini.db';
+  static const _version = 1;
+
+  Database? _db;
+  int? _entryCount;
+
+  bool get isReady => _db != null;
+  int get entryCount => _entryCount ?? 0;
+
+  Future<void> ensureReady() async {
+    if (_db != null) return;
+    final dir = await getApplicationSupportDirectory();
+    final dictDir = Directory('${dir.path}/dict');
+    if (!await dictDir.exists()) await dictDir.create(recursive: true);
+    final file = File('${dictDir.path}/ecdict_mini_v$_version.db');
+    if (!await file.exists() || await file.length() < 100000) {
+      final data = await rootBundle.load(assetPath);
+      await file.writeAsBytes(
+        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+        flush: true,
+      );
+    }
+    _db = sqlite3.open(file.path, mode: OpenMode.readOnly);
+    _entryCount = _db!
+        .select('SELECT COUNT(*) AS c FROM entries')
+        .first['c'] as int;
+  }
+
+  Future<DictionaryEntry?> lookup(String raw) async {
+    await ensureReady();
+    final word = _normalize(raw);
+    if (word.isEmpty) return null;
+    final exact = _query(word);
+    if (exact != null) return exact;
+
+    // 变形词：其他词条的 exchange 里记录了它（p:gave / s:mice / 0:lemma）。
+    final inflected = _queryInflected(word);
+    if (inflected != null) return inflected;
+
+    // 常见词尾兜底。
+    for (final candidate in _lemmaCandidates(word)) {
+      final row = _query(candidate);
+      if (row != null) {
+        return DictionaryEntry(
+          word: row.word,
+          phonetic: row.phonetic,
+          translation: row.translation,
+          definition: row.definition,
+          exchange: row.exchange,
+          matchedFrom: word,
+        );
+      }
+    }
+    return null;
+  }
+
+  Future<List<DictionaryEntry>> suggest(String prefix, {int limit = 8}) async {
+    await ensureReady();
+    final clean = _normalize(prefix);
+    if (clean.isEmpty) return const [];
+    final rows = _db!.select(
+      'SELECT word, phonetic, translation, definition, exchange '
+      'FROM entries WHERE word LIKE ? COLLATE NOCASE ORDER BY word LIMIT ?',
+      ['$clean%', limit],
+    );
+    return rows
+        .map(
+          (row) => DictionaryEntry(
+            word: row['word'] as String,
+            phonetic: (row['phonetic'] as String?) ?? '',
+            translation: (row['translation'] as String?) ?? '',
+            definition: (row['definition'] as String?) ?? '',
+            exchange: (row['exchange'] as String?) ?? '',
+          ),
+        )
+        .toList();
+  }
+
+  DictionaryEntry? _query(String word) {
+    final rows = _db!.select(
+      'SELECT word, phonetic, translation, definition, exchange '
+      'FROM entries WHERE word = ? COLLATE NOCASE LIMIT 1',
+      [word],
+    );
+    if (rows.isEmpty) return null;
+    final row = rows.first;
+    return DictionaryEntry(
+      word: row['word'] as String,
+      phonetic: (row['phonetic'] as String?) ?? '',
+      translation: (row['translation'] as String?) ?? '',
+      definition: (row['definition'] as String?) ?? '',
+      exchange: (row['exchange'] as String?) ?? '',
+    );
+  }
+
+  DictionaryEntry? _queryInflected(String word) {
+    final rows = _db!.select(
+      'SELECT word, phonetic, translation, definition, exchange '
+      'FROM entries WHERE exchange LIKE ? COLLATE NOCASE LIMIT 1',
+      ['%:$word%'],
+    );
+    if (rows.isEmpty) return null;
+    final row = rows.first;
+    return DictionaryEntry(
+      word: row['word'] as String,
+      phonetic: (row['phonetic'] as String?) ?? '',
+      translation: (row['translation'] as String?) ?? '',
+      definition: (row['definition'] as String?) ?? '',
+      exchange: (row['exchange'] as String?) ?? '',
+      matchedFrom: word,
+    );
+  }
+
+  Iterable<String> _lemmaCandidates(String word) sync* {
+    if (word.endsWith('ies') && word.length > 4) {
+      yield '${word.substring(0, word.length - 3)}y';
+    }
+    if (word.endsWith('es') && word.length > 3) {
+      yield word.substring(0, word.length - 2);
+    }
+    if (word.endsWith('s') && word.length > 2) {
+      yield word.substring(0, word.length - 1);
+    }
+    if (word.endsWith('ing') && word.length > 5) {
+      final stem = word.substring(0, word.length - 3);
+      yield stem;
+      yield '${stem}e';
+      if (stem.length > 1 && stem[stem.length - 1] == stem[stem.length - 2]) {
+        yield stem.substring(0, stem.length - 1);
+      }
+    }
+    if (word.endsWith('ed') && word.length > 4) {
+      final stem = word.substring(0, word.length - 2);
+      yield stem;
+      yield '${stem}e';
+      if (stem.length > 1 && stem[stem.length - 1] == stem[stem.length - 2]) {
+        yield stem.substring(0, stem.length - 1);
+      }
+    }
+    if (word.endsWith('er') && word.length > 4) {
+      yield word.substring(0, word.length - 2);
+    }
+    if (word.endsWith('est') && word.length > 5) {
+      yield word.substring(0, word.length - 3);
+    }
+  }
+
+  String _normalize(String value) => value
+      .trim()
+      .toLowerCase()
+      .replaceAll('’', "'")
+      .replaceAll(RegExp(r'^[^a-z]+|[^a-z]+$'), '');
+
+  void dispose() {
+    _db?.close();
+    _db = null;
+  }
+}

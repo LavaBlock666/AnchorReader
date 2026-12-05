@@ -4,13 +4,17 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_repository.dart';
 import '../../data/services/epub_parser_service.dart';
+import '../../data/services/dictionary_service.dart';
 import '../../data/services/translation_service.dart';
+import '../../data/repositories/word_favorites_repository.dart';
+import '../favorites/word_favorites_page.dart';
 import '../../data/services/translation_queue.dart';
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/reader_interaction.dart';
@@ -25,6 +29,8 @@ class CanvasReaderPage extends StatefulWidget {
     required this.book,
     required this.repository,
     required this.translationService,
+    required this.dictionaryService,
+    required this.favoritesRepository,
     required this.initialFontSize,
     required this.initialVerticalScroll,
   });
@@ -32,6 +38,8 @@ class CanvasReaderPage extends StatefulWidget {
   final ShelfBook book;
   final BookRepository repository;
   final TranslationService translationService;
+  final DictionaryService dictionaryService;
+  final WordFavoritesRepository favoritesRepository;
   final double initialFontSize;
   final bool initialVerticalScroll;
 
@@ -485,7 +493,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
 
 
-  void _scheduleParagraphTap(EpubLocator locator, String text) {
+  void _scheduleParagraphTap(
+    EpubLocator locator,
+    String text, {
+    String? word,
+  }) {
     _resetToolbarTimer();
     final now = DateTime.now().millisecondsSinceEpoch;
     final key = locator.encode();
@@ -496,8 +508,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _lastParagraphTapMs = 0;
       if (_doubleTapAction == 'translate') {
         unawaited(_toggleTranslation(locator, text));
-      } else {
-        _performAction(ReaderAction.lookup);
+      } else if (word != null) {
+        unawaited(_lookupWord(word));
       }
       return;
     }
@@ -507,11 +519,105 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _tapTimer = Timer(const Duration(milliseconds: 300), () {
       if (!mounted) return;
       if (_doubleTapAction == 'translate') {
-        _performAction(ReaderAction.lookup);
+        if (word != null) {
+          unawaited(_lookupWord(word));
+        }
       } else {
         unawaited(_toggleTranslation(locator, text));
       }
     });
+  }
+
+  RenderParagraph? _findParagraph(RenderObject? root) {
+    if (root == null) return null;
+    if (root is RenderParagraph) return root;
+    RenderParagraph? found;
+    root.visitChildren((child) {
+      found ??= _findParagraph(child);
+    });
+    return found;
+  }
+
+  String? _wordAtTap(
+    BuildContext tapContext,
+    Offset globalPosition,
+    String fullText,
+    int sliceStart,
+  ) {
+    final paragraph = _findParagraph(tapContext.findRenderObject());
+    if (paragraph == null) return null;
+    final local = paragraph.globalToLocal(globalPosition);
+    final position = paragraph.getPositionForOffset(local);
+    return _wordAtOffset(fullText, position.offset + sliceStart);
+  }
+
+  String? _wordAtOffset(String text, int offset) {
+    if (text.isEmpty) return null;
+    var index = offset.clamp(0, text.length - 1);
+    bool isWordChar(int i) {
+      final ch = text[i];
+      return RegExp(r"[A-Za-z'\-]").hasMatch(ch);
+    }
+
+    if (!isWordChar(index)) {
+      if (index > 0 && isWordChar(index - 1)) {
+        index--;
+      } else {
+        return null;
+      }
+    }
+    var start = index;
+    var end = index + 1;
+    while (start > 0 && isWordChar(start - 1)) {
+      start--;
+    }
+    while (end < text.length && isWordChar(end)) {
+      end++;
+    }
+    final word = text.substring(start, end).replaceAll(RegExp(r"^[-']+|[-']+$"), '');
+    if (word.isEmpty || !RegExp('[A-Za-z]').hasMatch(word)) return null;
+    return word;
+  }
+
+  Future<void> _lookupWord(String raw) async {
+    final word = raw.trim();
+    if (word.isEmpty) return;
+    try {
+      final entry = await widget.dictionaryService.lookup(word);
+      if (!mounted) return;
+      if (entry == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('词典未收录：$word')),
+        );
+        return;
+      }
+      await showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (context) => _WordLookupSheet(
+          entry: entry,
+          onFavorite: () => _favoriteWord(entry),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('查词失败：$error')),
+      );
+    }
+  }
+
+  Future<void> _favoriteWord(DictionaryEntry entry) async {
+    await widget.favoritesRepository.add(
+      entry.word,
+      phonetic: entry.phonetic,
+      translation: entry.translation,
+      bookId: widget.book.id,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已加入生词本：${entry.word}')),
+    );
   }
 
   bool _isTranslatableParagraph(EpubBlock block) =>
@@ -1206,6 +1312,22 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
             children: [
               const SizedBox(height: 4),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('生词本'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => WordFavoritesPage(
+                        repository: widget.favoritesRepository,
+                        bookId: widget.book.id,
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const Divider(),
               Text('主题'),
               Wrap(
                 spacing: 8,
@@ -1783,16 +1905,30 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: block.type == EpubBlockType.image ||
-                    block.inlines.any((i) => i.href != null)
-                ? null
-                : () => _scheduleParagraphTap(locator, block.text),
-            onLongPress: block.inlines.any((i) => i.href != null)
-                ? null
-                : null,
-            child: content,
+          Builder(
+            builder: (tapContext) => GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: block.type == EpubBlockType.image ||
+                      block.inlines.any((i) => i.href != null)
+                  ? null
+                  : (details) {
+                      final word = _wordAtTap(
+                        tapContext,
+                        details.globalPosition,
+                        block.text,
+                        sliceStart,
+                      );
+                      _scheduleParagraphTap(
+                        locator,
+                        block.text,
+                        word: word,
+                      );
+                    },
+              onLongPress: block.inlines.any((i) => i.href != null)
+                  ? null
+                  : null,
+              child: content,
+            ),
           ),
           if (translation != null && showTranslation && !_hideTranslations)
             Container(
@@ -2651,5 +2787,107 @@ class _ReaderScrollPhysics extends ClampingScrollPhysics {
     const maxVelocity = 3600.0;
     final clamped = velocity.clamp(-maxVelocity, maxVelocity);
     return super.createBallisticSimulation(position, clamped);
+  }
+}
+
+
+class _WordLookupSheet extends StatefulWidget {
+  const _WordLookupSheet({required this.entry, required this.onFavorite});
+
+  final DictionaryEntry entry;
+  final Future<void> Function() onFavorite;
+
+  @override
+  State<_WordLookupSheet> createState() => _WordLookupSheetState();
+}
+
+class _WordLookupSheetState extends State<_WordLookupSheet> {
+  bool _saved = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final entry = widget.entry;
+    final lines = [
+      ...entry.translation.split('\n'),
+      ...entry.definition.split('\n'),
+    ].where((line) => line.trim().isNotEmpty).toList();
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: Text(
+                    entry.word,
+                    style: theme.textTheme.headlineSmall,
+                  ),
+                ),
+                if (entry.phonetic.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      '/${entry.phonetic}/',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            if (entry.matchedFrom != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  '由「${entry.matchedFrom}」还原',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 12),
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final line in lines)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Text(line, style: theme.textTheme.bodyMedium),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                FilledButton.icon(
+                  onPressed: _saved
+                      ? null
+                      : () async {
+                          await widget.onFavorite();
+                          if (mounted) setState(() => _saved = true);
+                        },
+                  icon: Icon(_saved ? Icons.check : Icons.bookmark_add_outlined),
+                  label: Text(_saved ? '已加入生词本' : '加入生词本'),
+                ),
+                const SizedBox(width: 12),
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('关闭'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }

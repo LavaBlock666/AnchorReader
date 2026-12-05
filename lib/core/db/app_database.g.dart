@@ -5147,6 +5147,406 @@ class TermOptionValuesCompanion extends UpdateCompanion<TermOptionValueRow> {
   }
 }
 
+class $WordFavoritesTable extends WordFavorites
+    with TableInfo<$WordFavoritesTable, WordFavoriteRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $WordFavoritesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _wordMeta = const VerificationMeta('word');
+  @override
+  late final GeneratedColumn<String> word = GeneratedColumn<String>(
+    'word',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _phoneticMeta = const VerificationMeta(
+    'phonetic',
+  );
+  @override
+  late final GeneratedColumn<String> phonetic = GeneratedColumn<String>(
+    'phonetic',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _translationMeta = const VerificationMeta(
+    'translation',
+  );
+  @override
+  late final GeneratedColumn<String> translation = GeneratedColumn<String>(
+    'translation',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookIdMeta = const VerificationMeta('bookId');
+  @override
+  late final GeneratedColumn<String> bookId = GeneratedColumn<String>(
+    'book_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    word,
+    phonetic,
+    translation,
+    bookId,
+    createdAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'word_favorites';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<WordFavoriteRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('word')) {
+      context.handle(
+        _wordMeta,
+        word.isAcceptableOrUnknown(data['word']!, _wordMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_wordMeta);
+    }
+    if (data.containsKey('phonetic')) {
+      context.handle(
+        _phoneticMeta,
+        phonetic.isAcceptableOrUnknown(data['phonetic']!, _phoneticMeta),
+      );
+    }
+    if (data.containsKey('translation')) {
+      context.handle(
+        _translationMeta,
+        translation.isAcceptableOrUnknown(
+          data['translation']!,
+          _translationMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_translationMeta);
+    }
+    if (data.containsKey('book_id')) {
+      context.handle(
+        _bookIdMeta,
+        bookId.isAcceptableOrUnknown(data['book_id']!, _bookIdMeta),
+      );
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  WordFavoriteRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return WordFavoriteRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      word: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}word'],
+      )!,
+      phonetic: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}phonetic'],
+      )!,
+      translation: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}translation'],
+      )!,
+      bookId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}book_id'],
+      ),
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $WordFavoritesTable createAlias(String alias) {
+    return $WordFavoritesTable(attachedDatabase, alias);
+  }
+}
+
+class WordFavoriteRow extends DataClass implements Insertable<WordFavoriteRow> {
+  final int id;
+  final String word;
+  final String phonetic;
+  final String translation;
+  final String? bookId;
+  final DateTime createdAt;
+  const WordFavoriteRow({
+    required this.id,
+    required this.word,
+    required this.phonetic,
+    required this.translation,
+    this.bookId,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['word'] = Variable<String>(word);
+    map['phonetic'] = Variable<String>(phonetic);
+    map['translation'] = Variable<String>(translation);
+    if (!nullToAbsent || bookId != null) {
+      map['book_id'] = Variable<String>(bookId);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  WordFavoritesCompanion toCompanion(bool nullToAbsent) {
+    return WordFavoritesCompanion(
+      id: Value(id),
+      word: Value(word),
+      phonetic: Value(phonetic),
+      translation: Value(translation),
+      bookId: bookId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bookId),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory WordFavoriteRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return WordFavoriteRow(
+      id: serializer.fromJson<int>(json['id']),
+      word: serializer.fromJson<String>(json['word']),
+      phonetic: serializer.fromJson<String>(json['phonetic']),
+      translation: serializer.fromJson<String>(json['translation']),
+      bookId: serializer.fromJson<String?>(json['bookId']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'word': serializer.toJson<String>(word),
+      'phonetic': serializer.toJson<String>(phonetic),
+      'translation': serializer.toJson<String>(translation),
+      'bookId': serializer.toJson<String?>(bookId),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  WordFavoriteRow copyWith({
+    int? id,
+    String? word,
+    String? phonetic,
+    String? translation,
+    Value<String?> bookId = const Value.absent(),
+    DateTime? createdAt,
+  }) => WordFavoriteRow(
+    id: id ?? this.id,
+    word: word ?? this.word,
+    phonetic: phonetic ?? this.phonetic,
+    translation: translation ?? this.translation,
+    bookId: bookId.present ? bookId.value : this.bookId,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  WordFavoriteRow copyWithCompanion(WordFavoritesCompanion data) {
+    return WordFavoriteRow(
+      id: data.id.present ? data.id.value : this.id,
+      word: data.word.present ? data.word.value : this.word,
+      phonetic: data.phonetic.present ? data.phonetic.value : this.phonetic,
+      translation: data.translation.present
+          ? data.translation.value
+          : this.translation,
+      bookId: data.bookId.present ? data.bookId.value : this.bookId,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('WordFavoriteRow(')
+          ..write('id: $id, ')
+          ..write('word: $word, ')
+          ..write('phonetic: $phonetic, ')
+          ..write('translation: $translation, ')
+          ..write('bookId: $bookId, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, word, phonetic, translation, bookId, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is WordFavoriteRow &&
+          other.id == this.id &&
+          other.word == this.word &&
+          other.phonetic == this.phonetic &&
+          other.translation == this.translation &&
+          other.bookId == this.bookId &&
+          other.createdAt == this.createdAt);
+}
+
+class WordFavoritesCompanion extends UpdateCompanion<WordFavoriteRow> {
+  final Value<int> id;
+  final Value<String> word;
+  final Value<String> phonetic;
+  final Value<String> translation;
+  final Value<String?> bookId;
+  final Value<DateTime> createdAt;
+  const WordFavoritesCompanion({
+    this.id = const Value.absent(),
+    this.word = const Value.absent(),
+    this.phonetic = const Value.absent(),
+    this.translation = const Value.absent(),
+    this.bookId = const Value.absent(),
+    this.createdAt = const Value.absent(),
+  });
+  WordFavoritesCompanion.insert({
+    this.id = const Value.absent(),
+    required String word,
+    this.phonetic = const Value.absent(),
+    required String translation,
+    this.bookId = const Value.absent(),
+    required DateTime createdAt,
+  }) : word = Value(word),
+       translation = Value(translation),
+       createdAt = Value(createdAt);
+  static Insertable<WordFavoriteRow> custom({
+    Expression<int>? id,
+    Expression<String>? word,
+    Expression<String>? phonetic,
+    Expression<String>? translation,
+    Expression<String>? bookId,
+    Expression<DateTime>? createdAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (word != null) 'word': word,
+      if (phonetic != null) 'phonetic': phonetic,
+      if (translation != null) 'translation': translation,
+      if (bookId != null) 'book_id': bookId,
+      if (createdAt != null) 'created_at': createdAt,
+    });
+  }
+
+  WordFavoritesCompanion copyWith({
+    Value<int>? id,
+    Value<String>? word,
+    Value<String>? phonetic,
+    Value<String>? translation,
+    Value<String?>? bookId,
+    Value<DateTime>? createdAt,
+  }) {
+    return WordFavoritesCompanion(
+      id: id ?? this.id,
+      word: word ?? this.word,
+      phonetic: phonetic ?? this.phonetic,
+      translation: translation ?? this.translation,
+      bookId: bookId ?? this.bookId,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (word.present) {
+      map['word'] = Variable<String>(word.value);
+    }
+    if (phonetic.present) {
+      map['phonetic'] = Variable<String>(phonetic.value);
+    }
+    if (translation.present) {
+      map['translation'] = Variable<String>(translation.value);
+    }
+    if (bookId.present) {
+      map['book_id'] = Variable<String>(bookId.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('WordFavoritesCompanion(')
+          ..write('id: $id, ')
+          ..write('word: $word, ')
+          ..write('phonetic: $phonetic, ')
+          ..write('translation: $translation, ')
+          ..write('bookId: $bookId, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -5167,6 +5567,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $TermOptionValuesTable termOptionValues = $TermOptionValuesTable(
     this,
   );
+  late final $WordFavoritesTable wordFavorites = $WordFavoritesTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -5182,6 +5583,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     customTermTypes,
     termAttributeDefs,
     termOptionValues,
+    wordFavorites,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -9952,6 +10354,230 @@ typedef $$TermOptionValuesTableProcessedTableManager =
       TermOptionValueRow,
       PrefetchHooks Function({bool bookId, bool collectionId})
     >;
+typedef $$WordFavoritesTableCreateCompanionBuilder =
+    WordFavoritesCompanion Function({
+      Value<int> id,
+      required String word,
+      Value<String> phonetic,
+      required String translation,
+      Value<String?> bookId,
+      required DateTime createdAt,
+    });
+typedef $$WordFavoritesTableUpdateCompanionBuilder =
+    WordFavoritesCompanion Function({
+      Value<int> id,
+      Value<String> word,
+      Value<String> phonetic,
+      Value<String> translation,
+      Value<String?> bookId,
+      Value<DateTime> createdAt,
+    });
+
+class $$WordFavoritesTableFilterComposer
+    extends Composer<_$AppDatabase, $WordFavoritesTable> {
+  $$WordFavoritesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get word => $composableBuilder(
+    column: $table.word,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get phonetic => $composableBuilder(
+    column: $table.phonetic,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get translation => $composableBuilder(
+    column: $table.translation,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookId => $composableBuilder(
+    column: $table.bookId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$WordFavoritesTableOrderingComposer
+    extends Composer<_$AppDatabase, $WordFavoritesTable> {
+  $$WordFavoritesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get word => $composableBuilder(
+    column: $table.word,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get phonetic => $composableBuilder(
+    column: $table.phonetic,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get translation => $composableBuilder(
+    column: $table.translation,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookId => $composableBuilder(
+    column: $table.bookId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$WordFavoritesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $WordFavoritesTable> {
+  $$WordFavoritesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get word =>
+      $composableBuilder(column: $table.word, builder: (column) => column);
+
+  GeneratedColumn<String> get phonetic =>
+      $composableBuilder(column: $table.phonetic, builder: (column) => column);
+
+  GeneratedColumn<String> get translation => $composableBuilder(
+    column: $table.translation,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get bookId =>
+      $composableBuilder(column: $table.bookId, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$WordFavoritesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $WordFavoritesTable,
+          WordFavoriteRow,
+          $$WordFavoritesTableFilterComposer,
+          $$WordFavoritesTableOrderingComposer,
+          $$WordFavoritesTableAnnotationComposer,
+          $$WordFavoritesTableCreateCompanionBuilder,
+          $$WordFavoritesTableUpdateCompanionBuilder,
+          (
+            WordFavoriteRow,
+            BaseReferences<_$AppDatabase, $WordFavoritesTable, WordFavoriteRow>,
+          ),
+          WordFavoriteRow,
+          PrefetchHooks Function()
+        > {
+  $$WordFavoritesTableTableManager(_$AppDatabase db, $WordFavoritesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$WordFavoritesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$WordFavoritesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$WordFavoritesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> word = const Value.absent(),
+                Value<String> phonetic = const Value.absent(),
+                Value<String> translation = const Value.absent(),
+                Value<String?> bookId = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+              }) => WordFavoritesCompanion(
+                id: id,
+                word: word,
+                phonetic: phonetic,
+                translation: translation,
+                bookId: bookId,
+                createdAt: createdAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String word,
+                Value<String> phonetic = const Value.absent(),
+                required String translation,
+                Value<String?> bookId = const Value.absent(),
+                required DateTime createdAt,
+              }) => WordFavoritesCompanion.insert(
+                id: id,
+                word: word,
+                phonetic: phonetic,
+                translation: translation,
+                bookId: bookId,
+                createdAt: createdAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$WordFavoritesTable, WordFavoriteRow>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $WordFavoritesTable,
+                    WordFavoriteRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$WordFavoritesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $WordFavoritesTable,
+      WordFavoriteRow,
+      $$WordFavoritesTableFilterComposer,
+      $$WordFavoritesTableOrderingComposer,
+      $$WordFavoritesTableAnnotationComposer,
+      $$WordFavoritesTableCreateCompanionBuilder,
+      $$WordFavoritesTableUpdateCompanionBuilder,
+      (
+        WordFavoriteRow,
+        BaseReferences<_$AppDatabase, $WordFavoritesTable, WordFavoriteRow>,
+      ),
+      WordFavoriteRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -9976,4 +10602,6 @@ class $AppDatabaseManager {
       $$TermAttributeDefsTableTableManager(_db, _db.termAttributeDefs);
   $$TermOptionValuesTableTableManager get termOptionValues =>
       $$TermOptionValuesTableTableManager(_db, _db.termOptionValues);
+  $$WordFavoritesTableTableManager get wordFavorites =>
+      $$WordFavoritesTableTableManager(_db, _db.wordFavorites);
 }

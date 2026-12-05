@@ -1,0 +1,101 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/db/app_database.dart';
+import '../../data/repositories/word_favorites_repository.dart';
+
+class WordFavoritesPage extends StatefulWidget {
+  const WordFavoritesPage({super.key, required this.repository, this.bookId});
+
+  final WordFavoritesRepository repository;
+  final String? bookId;
+
+  @override
+  State<WordFavoritesPage> createState() => _WordFavoritesPageState();
+}
+
+class _WordFavoritesPageState extends State<WordFavoritesPage> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(title: const Text('生词本')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: TextField(
+              decoration: const InputDecoration(
+                isDense: true,
+                prefixIcon: Icon(Icons.search),
+                hintText: '搜索单词',
+                border: OutlineInputBorder(),
+              ),
+              onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
+            ),
+          ),
+          Expanded(
+            child: StreamBuilder<List<WordFavoriteRow>>(
+              stream: widget.repository.watch(bookId: widget.bookId),
+              builder: (context, snapshot) {
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final items = snapshot.data!
+                    .where((row) => _query.isEmpty || row.word.contains(_query))
+                    .toList();
+                if (items.isEmpty) {
+                  return Center(
+                    child: Text(
+                      _query.isEmpty ? '还没有收藏的单词' : '没有匹配的单词',
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                  );
+                }
+                return ListView.separated(
+                  itemCount: items.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final row = items[index];
+                    return ListTile(
+                      title: Row(
+                        children: [
+                          Text(
+                            row.word,
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          if (row.phonetic.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Text(
+                              '/${row.phonetic}/',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      subtitle: Text(
+                        row.translation.split('\n').first,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: IconButton(
+                        tooltip: '删除',
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: () async {
+                          await widget.repository.remove(row.id);
+                        },
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

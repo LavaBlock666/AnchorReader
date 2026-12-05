@@ -5,8 +5,10 @@ import '../data/models/shelf_book.dart';
 import '../data/repositories/book_repository.dart';
 import '../data/repositories/glossary_repository.dart';
 import '../data/repositories/translation_repository.dart';
+import '../data/repositories/word_favorites_repository.dart';
 import '../data/services/llama_translation_engine.dart';
 import '../data/services/model_manager.dart';
+import '../data/services/dictionary_service.dart';
 import '../data/services/translation_service.dart';
 import '../domain/glossary/glossary_term.dart';
 
@@ -26,6 +28,16 @@ final glossaryRepositoryProvider = Provider<GlossaryRepository>((ref) {
 
 final translationRepositoryProvider = Provider<TranslationRepository>((ref) {
   return TranslationRepository(ref.watch(databaseProvider));
+});
+
+final wordFavoritesRepositoryProvider = Provider<WordFavoritesRepository>((ref) {
+  return WordFavoritesRepository(ref.watch(databaseProvider));
+});
+
+final dictionaryServiceProvider = Provider<DictionaryService>((ref) {
+  final service = DictionaryService();
+  ref.onDispose(service.dispose);
+  return service;
 });
 
 final modelManagerProvider = Provider<ModelManager>((ref) {

@@ -169,3 +169,14 @@ class TermOptionValues extends Table {
   @override
   Set<Column> get primaryKey => {id};
 }
+
+
+@DataClassName('WordFavoriteRow')
+class WordFavorites extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get word => text()();
+  TextColumn get phonetic => text().withDefault(const Constant(''))();
+  TextColumn get translation => text()();
+  TextColumn get bookId => text().nullable()();
+  DateTimeColumn get createdAt => dateTime()();
+}
