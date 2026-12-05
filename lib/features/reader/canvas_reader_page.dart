@@ -237,6 +237,20 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   String _blockKey(int chapter, int index) => 'b:$chapter:$index';
 
+  void _scrollToLocator(_ReadingLocator locator) {
+    final doc = _doc;
+    if (doc == null) return;
+    _chapterIndex = locator.chapter.clamp(0, doc.chapters.length - 1);
+    _restoreBlock = locator.block;
+    _segments = <_ScrollSegment>[];
+    _scrollWindowDirty = true;
+    _entryPrependDone = false;
+    _allowEntryPrepend = false;
+    _pendingLocator = locator;
+    _pendingScrollStart = null;
+    if (mounted) setState(() {});
+  }
+
   void _jumpToBlock(int chapter, int index) {
     final target = chapter.clamp(0, (_doc?.chapters.length ?? 1) - 1);
     final doc = _doc;
@@ -263,10 +277,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       });
       return;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients) return;
-      _settleScroll(_scrollOffsetFor(target, index));
-    });
+    _scrollToLocator(_ReadingLocator(chapter: target, block: index));
   }
 
   Future<void> _openHref(String href) async {
@@ -328,6 +339,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   void _onScroll() {
     _resetToolbarTimer();
+    if (_scroll.hasClients) {
+    }
     if (!_verticalScroll) return;
     _readyToSave = true;
     if (_scroll.hasClients) {
@@ -337,14 +350,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _ensureScrollSegments(doc);
         final nearBottom =
             pos.maxScrollExtent > 0 && pos.pixels >= pos.maxScrollExtent - 700;
-        final nearTop = pos.pixels <= 1000;
         if (nearBottom) {
           final before = _segments.length;
           _appendSegment(doc);
           if (_segments.length != before) setState(() {});
-        } else if (nearTop &&
-            pos.userScrollDirection == ScrollDirection.reverse) {
-          _prependForUpwardScroll();
         }
       }
     }
@@ -1143,9 +1152,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         final locator = _pendingLocator!;
         _restoreBlock = locator.block;
         _segments = <_ScrollSegment>[];
-        _pendingScrollStart =
-            _scrollOffsetFor(locator.chapter, locator.block) +
-            _withinBlockOffsetPx(locator.chapter, locator.block, locator.offset);
+        _scrollWindowDirty = true;
+        _pendingScrollStart = _restoreScrollOffset(
+          locator.chapter,
+          locator.block,
+          locator.offset,
+          locator.pixel,
+        );
         _pendingLocator = null;
       }
       if (_translationMode) {
@@ -2547,49 +2560,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         }
       });
     }
-  }
-
-  void _settleScroll(double target, [int attempts = 10]) {
-    if (!mounted || !_scroll.hasClients) return;
-    final max = _scroll.position.maxScrollExtent;
-    _scroll.jumpTo(target.clamp(0.0, max));
-    if (attempts > 0 && max < target) {
-      Future<void>.delayed(const Duration(milliseconds: 120), () {
-        if (mounted && _scroll.hasClients) _settleScroll(target, attempts - 1);
-      });
-    }
-  }
-
-  double _scrollOffsetFor(int chapter, int block) {
-    final doc = _doc;
-    if (doc == null || chapter >= doc.chapters.length) return 0;
-    final width = _lastScrollWidth.clamp(120, 2000).toDouble();
-    if (_segments.isEmpty) {
-      _initScrollSegments(doc, block: block);
-    }
-    var offset = 0.0;
-    for (final segment in _segments) {
-      if (segment.chapter < chapter ||
-          (segment.chapter == chapter && segment.end <= block)) {
-        offset += _segmentHeight(doc, segment);
-        continue;
-      }
-      if (segment.chapter == chapter &&
-          segment.start <= block &&
-          block < segment.end) {
-        final chapterBlocks = doc.chapters[chapter].blocks;
-        for (var i = segment.start; i < block; i++) {
-          offset += _blockHeight(
-            chapterBlocks[i],
-            width,
-            chapter: chapter,
-            index: i,
-          );
-        }
-      }
-      break;
-    }
-    return offset;
   }
 
   Widget _imageView(EpubBlock block, double maxHeight) {
