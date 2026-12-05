@@ -1871,7 +1871,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         final width = constraints.maxWidth - _horizontalPadding * 2;
         final topInset = MediaQuery.paddingOf(context).top +
             40 +
-            8 +
             _extraTopPadding;
         final bottomInset = _bottomBarHeight +
             MediaQuery.paddingOf(context).bottom +

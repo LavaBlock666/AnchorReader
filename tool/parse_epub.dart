@@ -20,7 +20,7 @@ Future<void> main(List<String> args) async {
   stdout.writeln('blocks=$counts');
   final c1 = doc.chapters.firstWhere((c) => c.title.contains('Chapter 1'));
   for (final b in c1.blocks.take(8)) {
-    stdout.writeln('  [${b.type}] align=${b.align} center=${b.centered} img=${b.image?.length ?? 0} text=${b.text.substring(0, b.text.length > 40 ? 40 : b.text.length)}');
+    stdout.writeln('  [${b.type}] align=${b.align} indent=${b.indentEm} center=${b.centered} text=${b.text.substring(0, b.text.length > 30 ? 30 : b.text.length)}');
   }
   for (var i = 0; i < doc.chapters.length; i++) {
     final ch = doc.chapters[i];
