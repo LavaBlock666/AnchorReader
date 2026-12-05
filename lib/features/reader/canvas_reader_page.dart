@@ -2875,8 +2875,25 @@ class _WordPopupState extends State<_WordPopup> {
                         children: [
                           Row(
                             children: [
+                              Expanded(
+                                child: Text(
+                                  entry.word,
+                                  style: theme.textTheme.titleLarge,
+                                ),
+                              ),
+                              if (entry.phonetic.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 8),
+                                  child: Text(
+                                    '/${entry.phonetic}/',
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
                               IconButton(
                                 tooltip: _saved ? '已加入生词本' : '加入生词本',
+                                visualDensity: VisualDensity.compact,
                                 onPressed: _saved
                                     ? null
                                     : () async {
@@ -2891,22 +2908,6 @@ class _WordPopupState extends State<_WordPopup> {
                                       : Icons.bookmark_border,
                                 ),
                               ),
-                              Expanded(
-                                child: Text(
-                                  entry.word,
-                                  style: theme.textTheme.titleLarge,
-                                ),
-                              ),
-                              if (entry.phonetic.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 4),
-                                  child: Text(
-                                    '/${entry.phonetic}/',
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ),
                             ],
                           ),
                           if (entry.matchedFrom != null)
