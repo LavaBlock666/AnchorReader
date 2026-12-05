@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/shelf_book.dart';
@@ -71,6 +72,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _interactionLoaded = false;
   bool _entryPrependDone = false;
   final Map<String, double> _chapterHeightCache = <String, double>{};
+  final Map<String, double> _measuredHeights = <String, double>{};
   String _themeId = 'paper';
   String _doubleTapAction = 'translate';
   bool _showTopInfo = true;
@@ -190,11 +192,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       } else {
         // Legacy epubcfi/canvas data: start from the first page.
         _pendingLocator = const _ReadingLocator(
-          mode: 'p',
           chapter: 0,
           block: 0,
           offset: 0,
-          line: 0,
         );
         _chapterIndex = 0;
       }
@@ -218,7 +218,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               _pendingLocator!.chapter,
               _pendingLocator!.block,
             ) +
-            _pendingLocator!.line * _fontSize * 1.7;
+            _withinBlockOffsetPx(
+              _pendingLocator!.chapter,
+              _pendingLocator!.block,
+              _pendingLocator!.offset,
+            );
         _pendingLocator = null;
       }
     } catch (error) {
@@ -366,22 +370,22 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     });
   }
 
+  int _charOffsetForFraction(EpubBlock block, double fraction) {
+    final length = block.text.length;
+    if (length == 0) return 0;
+    return (length * fraction.clamp(0.0, 1.0)).round().clamp(0, length);
+  }
+
   _ReadingLocator _captureLocator() {
+    final doc = _doc;
+    if (doc == null) {
+      return const _ReadingLocator(chapter: 0, block: 0, offset: 0);
+    }
     if (_verticalScroll) {
-      final doc = _doc;
-      if (doc == null) {
-        return const _ReadingLocator(
-          mode: 's',
-          chapter: 0,
-          block: 0,
-          offset: 0,
-          line: 0,
-        );
-      }
       final current = _scroll.hasClients ? _scroll.offset : 0.0;
+      var accumulated = 0.0;
       if (_crossChapterScroll) {
         _ensureScrollSegments(doc);
-        var accumulated = 0.0;
         for (final segment in _segments) {
           final chapter = doc.chapters[segment.chapter];
           for (var i = segment.start; i < segment.end; i++) {
@@ -397,18 +401,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               ),
             );
             if (current < accumulated + height) {
-              final lineHeight = _fontSize * 1.7;
-              final line = lineHeight <= 0
-                  ? 0
-                  : ((current - accumulated) / lineHeight)
-                      .floor()
-                      .clamp(0, 500);
+              final fraction =
+                  height <= 0 ? 0.0 : (current - accumulated) / height;
               return _ReadingLocator(
-                mode: 's',
                 chapter: segment.chapter,
                 block: i,
-                offset: 0,
-                line: line,
+                offset: _charOffsetForFraction(chapter.blocks[i], fraction),
               );
             }
             accumulated += height;
@@ -416,17 +414,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         }
         final last = _segments.last;
         return _ReadingLocator(
-          mode: 's',
           chapter: last.chapter,
           block: last.end > last.start ? last.end - 1 : last.start,
           offset: 0,
-          line: 0,
         );
       }
       final chapter = doc.chapters[_chapterIndex.clamp(0, doc.chapters.length - 1)];
-      var accumulated = 12.0;
-      var block = 0;
-      var line = 0;
       for (var i = 0; i < chapter.blocks.length; i++) {
         final height = _blockHeight(
           chapter.blocks[i],
@@ -435,52 +428,57 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           index: i,
         );
         if (current < accumulated + height) {
-          block = i;
-          final lineHeight = _fontSize * 1.7;
-          line = lineHeight <= 0
-              ? 0
-              : ((current - accumulated) / lineHeight).floor().clamp(0, 500);
-          break;
+          final fraction = height <= 0 ? 0.0 : (current - accumulated) / height;
+          return _ReadingLocator(
+            chapter: chapter.index,
+            block: i,
+            offset: _charOffsetForFraction(chapter.blocks[i], fraction),
+          );
         }
         accumulated += height;
       }
       return _ReadingLocator(
-        mode: 's',
         chapter: chapter.index,
-        block: block,
+        block: chapter.blocks.isEmpty ? 0 : chapter.blocks.length - 1,
         offset: 0,
-        line: line,
       );
     }
     final pages = _pageCache[_chapterIndex] ?? const <ChapterPage>[];
     if (pages.isEmpty) {
-      return _ReadingLocator(
-        mode: 'p',
-        chapter: _chapterIndex,
-        block: 0,
-        offset: 0,
-        line: 0,
-      );
+      return _ReadingLocator(chapter: _chapterIndex, block: 0, offset: 0);
     }
     final page = pages[_pageIndex.clamp(0, pages.length - 1)];
     if (page.entries.isEmpty) {
       return _ReadingLocator(
-        mode: 'p',
         chapter: _chapterIndex,
         block: page.firstBlock,
         offset: 0,
-        line: 0,
       );
     }
     final entry = page.entries.first;
     return _ReadingLocator(
-      mode: 'p',
       chapter: _chapterIndex,
       block: entry.index,
       offset: entry.translation ? 0 : entry.startOffset,
-      line: 0,
       translation: entry.translation,
     );
+  }
+
+  double _withinBlockOffsetPx(int chapter, int block, int charOffset) {
+    final doc = _doc;
+    if (doc == null || chapter < 0 || chapter >= doc.chapters.length) return 0;
+    final blocks = doc.chapters[chapter].blocks;
+    if (block < 0 || block >= blocks.length) return 0;
+    final text = blocks[block].text;
+    if (text.isEmpty || charOffset <= 0) return 0;
+    final height = _blockHeight(
+      blocks[block],
+      _lastScrollWidth.clamp(120, 2000).toDouble(),
+      chapter: chapter,
+      index: block,
+    );
+    final fraction = (charOffset / text.length).clamp(0.0, 1.0);
+    return height * fraction;
   }
 
   Future<void> _savePosition() async {
@@ -769,7 +767,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _lastScrollWidth = MediaQuery.sizeOf(context).width - 40;
       _pendingScrollStart =
           _scrollOffsetFor(locator.chapter, locator.block) +
-          locator.line * _fontSize * 1.7;
+          _withinBlockOffsetPx(locator.chapter, locator.block, locator.offset);
       setState(() {});
     }
   }
@@ -1067,7 +1065,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _segments = <_ScrollSegment>[];
         _pendingScrollStart =
             _scrollOffsetFor(locator.chapter, locator.block) +
-            locator.line * _fontSize * 1.7;
+            _withinBlockOffsetPx(locator.chapter, locator.block, locator.offset);
         _pendingLocator = null;
       }
       if (_translationMode) {
@@ -1333,7 +1331,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                           locator.chapter,
                           locator.block,
                         ) +
-                        locator.line * _fontSize * 1.7;
+                        _withinBlockOffsetPx(locator.chapter, locator.block, locator.offset);
                     WidgetsBinding.instance.addPostFrameCallback((_) {
                       if (mounted && _scroll.hasClients) {
                         _scroll.jumpTo(
@@ -1866,7 +1864,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             padding: EdgeInsets.only(top: si > 0 && index == segment.start ? 24 : 0),
             child: KeyedSubtree(
               key: key,
-              child: _blockView(chapter, block, index, theme),
+              child: _MeasureSize(
+                onSize: (height) {
+                  _measuredHeights[
+                      '${chapter.index}:$index:${_fontSize.toStringAsFixed(1)}:${_lastScrollWidth.round()}'] = height;
+                },
+                child: _blockView(chapter, block, index, theme),
+              ),
             ),
           );
         },
@@ -1883,7 +1887,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _segments = <_ScrollSegment>[];
       _pendingScrollStart =
           _scrollOffsetFor(locator.chapter, locator.block) +
-          locator.line * _fontSize * 1.7;
+          _withinBlockOffsetPx(locator.chapter, locator.block, locator.offset);
       _pendingLocator = null;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1964,7 +1968,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         );
         return KeyedSubtree(
           key: key,
-          child: _blockView(chapter, block, index, theme),
+          child: _MeasureSize(
+            onSize: (height) {
+              _measuredHeights[
+                  '${chapter.index}:$index:${_fontSize.toStringAsFixed(1)}:${_lastScrollWidth.round()}'] = height;
+            },
+            child: _blockView(chapter, block, index, theme),
+          ),
         );
       },
     ),
@@ -2669,6 +2679,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     int? chapter,
     int? index,
   }) {
+    if (chapter != null && index != null) {
+      final measured = _measuredHeights['$chapter:$index:${_fontSize.toStringAsFixed(1)}:${width.round()}'];
+      if (measured != null) return measured;
+    }
     if (block.type == EpubBlockType.image) {
       final w = block.imageWidth;
       final h = block.imageHeight;
@@ -2768,43 +2782,51 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
 class _ReadingLocator {
   const _ReadingLocator({
-    required this.mode,
     required this.chapter,
     required this.block,
-    required this.offset,
-    required this.line,
+    this.offset = 0,
     this.translation = false,
   });
 
-  final String mode;
   final int chapter;
   final int block;
+
+  /// Character offset inside [block] (0..text.length).
   final int offset;
-  final int line;
   final bool translation;
 
-  String encode() =>
-      'arpos:1:$mode:$chapter:$block:$offset:$line:${translation ? 1 : 0}';
+  String encode() => 'arpos:2:$chapter:$block:$offset';
 
+  /// Parses both the unified v2 format and legacy v1/epubcfi strings.
   static _ReadingLocator? parse(String? raw) {
-    if (raw == null || !raw.startsWith('arpos:1:')) return null;
-    final parts = raw.split(':');
-    if (parts.length != 8) return null;
-    final chapter = int.tryParse(parts[3]);
-    final block = int.tryParse(parts[4]);
-    final offset = int.tryParse(parts[5]);
-    final line = int.tryParse(parts[6]);
-    if (chapter == null || block == null || offset == null || line == null) {
-      return null;
+    if (raw == null || raw.isEmpty) return null;
+    if (raw.startsWith('arpos:2:')) {
+      final parts = raw.split(':');
+      if (parts.length < 5) return null;
+      final chapter = int.tryParse(parts[2]);
+      final block = int.tryParse(parts[3]);
+      final offset = int.tryParse(parts[4]);
+      if (chapter == null || block == null || offset == null) return null;
+      return _ReadingLocator(
+        chapter: chapter,
+        block: block,
+        offset: offset < 0 ? 0 : offset,
+      );
     }
-    return _ReadingLocator(
-      mode: parts[2],
-      chapter: chapter,
-      block: block,
-      offset: offset,
-      line: line,
-      translation: parts[7] == '1',
-    );
+    if (raw.startsWith('arpos:1:')) {
+      final parts = raw.split(':');
+      if (parts.length != 8) return null;
+      final chapter = int.tryParse(parts[3]);
+      final block = int.tryParse(parts[4]);
+      if (chapter == null || block == null) return null;
+      return _ReadingLocator(
+        chapter: chapter,
+        block: block,
+        offset: int.tryParse(parts[5]) ?? 0,
+        translation: parts[7] == '1',
+      );
+    }
+    return null;
   }
 }
 
@@ -2973,4 +2995,35 @@ class _ScrollSegment {
   final int chapter;
   final int start;
   final int end;
+}
+
+
+class _MeasureSize extends SingleChildRenderObjectWidget {
+  const _MeasureSize({required this.onSize, required Widget super.child});
+
+  final ValueChanged<double> onSize;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _MeasureSizeRenderObject(onSize);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _MeasureSizeRenderObject renderObject,
+  ) {
+    renderObject.onSize = onSize;
+  }
+}
+
+class _MeasureSizeRenderObject extends RenderProxyBox {
+  _MeasureSizeRenderObject(this.onSize);
+
+  ValueChanged<double> onSize;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    if (size.height > 0) onSize(size.height);
+  }
 }
