@@ -358,6 +358,7 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
   List<_OptionDef> _options = const [];
   final Set<String> _removedOptionKeys = <String>{};
   bool _loadingOptions = false;
+  late bool _caseSensitive = widget.term?.caseSensitive ?? false;
 
   @override
   void initState() {
@@ -561,7 +562,7 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
           typeLabel: _typeLabel,
           scope: _scope,
           note: _note.text.trim(),
-          caseSensitive: false,
+          caseSensitive: _caseSensitive,
           attributes: attributes,
           variants: _variants.text
               .split(RegExp(r'[,，\n]'))
@@ -675,6 +676,14 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
                   labelText: '错误变体（逗号分隔）',
                   helperText: '后处理会把这些旧译名替换成目标译名',
                 ),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('强制匹配大小写'),
+                subtitle: const Text('影响预处理匹配与查词，不影响翻译模型'),
+                value: _caseSensitive,
+                onChanged: (value) =>
+                    setState(() => _caseSensitive = value),
               ),
             ],
           ),

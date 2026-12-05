@@ -661,13 +661,23 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       GlossaryTerm? glossaryTerm;
       for (final term in terms) {
         if (!term.active) continue;
-        if (term.source.toLowerCase() == entry.word.toLowerCase() ||
-            term.variants.any(
-              (variant) => variant.toLowerCase() == entry.word.toLowerCase(),
-            )) {
+        final matched = term.caseSensitive
+            ? (term.source == word ||
+                term.variants.contains(word))
+            : (term.source.toLowerCase() == word.toLowerCase() ||
+                term.variants.any(
+                  (variant) => variant.toLowerCase() == word.toLowerCase(),
+                ));
+        if (matched) {
           glossaryTerm = term;
           break;
         }
+      }
+      var headerWord = entry.word;
+      if (found != null &&
+          glossaryTerm != null &&
+          !glossaryTerm.caseSensitive) {
+        headerWord = glossaryTerm.source;
       }
       final note = await widget.favoritesRepository.getNote(
         entry.word,
@@ -688,6 +698,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           config: _lookupMenus,
           dictionaryFound: found != null,
           glossaryTerm: glossaryTerm,
+          headerWord: headerWord,
           fontSize: _fontSize,
           initialSize: _lookupSize,
           onSizeChanged: (size) {
@@ -3071,6 +3082,7 @@ class _WordPopup extends StatefulWidget {
     required this.config,
     required this.dictionaryFound,
     required this.glossaryTerm,
+    required this.headerWord,
     required this.fontSize,
     required this.onToggleFavorite,
     required this.onEditNote,
@@ -3087,6 +3099,7 @@ class _WordPopup extends StatefulWidget {
   final LookupMenuConfig config;
   final bool dictionaryFound;
   final GlossaryTerm? glossaryTerm;
+  final String headerWord;
   final double fontSize;
   final Future<bool> Function(bool currentlyFavorite) onToggleFavorite;
   final Future<String> Function(String currentNote) onEditNote;
@@ -3434,24 +3447,27 @@ class _WordPopupState extends State<_WordPopup> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        InkWell(
-          onTap: () => setState(() => _expanded[title] = !expanded),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 9),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: theme.textTheme.titleMedium,
+        Material(
+          color: theme.colorScheme.surfaceContainerHigh,
+          child: InkWell(
+            onTap: () => setState(() => _expanded[title] = !expanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: theme.textTheme.titleMedium,
+                    ),
                   ),
-                ),
-                Icon(
-                  expanded ? Icons.expand_less : Icons.expand_more,
-                  size: 20,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ],
+                  Icon(
+                    expanded ? Icons.expand_less : Icons.expand_more,
+                    size: 20,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -3548,7 +3564,9 @@ class _WordPopupState extends State<_WordPopup> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      entry.word,
+                                      widget.headerWord,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: theme.textTheme.titleLarge,
                                     ),
                                   ),
