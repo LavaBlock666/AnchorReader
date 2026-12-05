@@ -27,7 +27,7 @@ class WordFavoritesRepository {
 
   Future<bool> isFavorite(String word, {String? bookId}) async {
     final query = _db.select(_db.wordFavorites);
-    query.where((t) => t.word.lower().equals(word.toLowerCase()));
+    query.where((t) => t.word.equals(word));
     if (bookId != null) {
       query.where((t) => t.bookId.equals(bookId));
     }
@@ -42,7 +42,7 @@ class WordFavoritesRepository {
     String translation = '',
     String? bookId,
   }) async {
-    final normalized = word.trim().toLowerCase();
+    final normalized = word.trim();
     if (normalized.isEmpty) return;
     final query = _db.select(_db.wordFavorites);
     query.where((t) => t.word.equals(normalized));
@@ -64,7 +64,7 @@ class WordFavoritesRepository {
   }
 
   String _noteKey(String word, String? bookId) =>
-      'word.note.${bookId ?? 'global'}.${word.toLowerCase()}';
+      'word.note.${bookId ?? 'global'}.$word';
 
   Future<String> getNote(String word, {String? bookId}) async {
     final value = await _db.setting(_noteKey(word, bookId));
@@ -82,7 +82,7 @@ class WordFavoritesRepository {
     String? bookId,
   }) async {
     final query = _db.update(_db.wordFavorites);
-    query.where((t) => t.word.equals(word.toLowerCase()));
+    query.where((t) => t.word.equals(word));
     if (bookId != null) {
       query.where((t) => t.bookId.equals(bookId));
     }
@@ -100,7 +100,7 @@ class WordFavoritesRepository {
 
   Future<void> removeWord(String word) async {
     await (_db.delete(_db.wordFavorites)
-          ..where((t) => t.word.equals(word.toLowerCase())))
+          ..where((t) => t.word.equals(word)))
         .go();
   }
 }

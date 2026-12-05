@@ -643,10 +643,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           definition: '',
           exchange: '',
         );
-    final favorite = await widget.favoritesRepository.isFavorite(
-      entry.word,
-      bookId: widget.book.id,
-    );
     final terms = await widget.glossaryRepository.termsForBook(widget.book.id);
     GlossaryTerm? glossaryTerm;
     for (final term in terms) {
@@ -668,8 +664,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     } else if (found == null) {
       headerWord = word;
     }
+    final favorite = await widget.favoritesRepository.isFavorite(
+      headerWord,
+      bookId: widget.book.id,
+    );
     final note = await widget.favoritesRepository.getNote(
-      entry.word,
+      headerWord,
       bookId: widget.book.id,
     );
     return _LookupSnapshot(
@@ -723,8 +723,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             }
             return result;
           },
-          onToggleFavorite: (entry, currentlyFavorite) =>
-              _toggleFavorite(entry, currentlyFavorite),
+          onToggleFavorite: (entry, displayWord, currentlyFavorite) =>
+              _toggleFavorite(entry, displayWord, currentlyFavorite),
           onEditNote: (entry, currentNote) =>
               _editWordNote(entry, currentNote),
           onTranslateWord: (next) => _translateWord(next),
@@ -788,19 +788,20 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   Future<bool> _toggleFavorite(
     DictionaryEntry entry,
+    String displayWord,
     bool currentlyFavorite,
   ) async {
     if (currentlyFavorite) {
-      await widget.favoritesRepository.removeWord(entry.word);
+      await widget.favoritesRepository.removeWord(displayWord);
       return false;
     }
     var translation = entry.translation;
     if (translation.trim().isEmpty) {
       // 词典未收录：收藏时调用模型翻译并保存结果。
-      translation = await _translateWord(entry.word);
+      translation = await _translateWord(displayWord);
     }
     await widget.favoritesRepository.add(
-      entry.word,
+      displayWord,
       phonetic: entry.phonetic,
       translation: translation,
       bookId: widget.book.id,
@@ -3132,8 +3133,11 @@ class _WordPopup extends StatefulWidget {
   final Offset tapPosition;
   final LookupMenuConfig config;
   final double fontSize;
-  final Future<bool> Function(DictionaryEntry entry, bool currentlyFavorite)
-      onToggleFavorite;
+  final Future<bool> Function(
+    DictionaryEntry entry,
+    String displayWord,
+    bool currentlyFavorite,
+  ) onToggleFavorite;
   final Future<String> Function(DictionaryEntry entry, String currentNote)
       onEditNote;
   final Future<String> Function(String word) onTranslateWord;
@@ -3803,7 +3807,7 @@ class _WordPopupState extends State<_WordPopup> {
                                     visualDensity: VisualDensity.compact,
                                     onPressed: () async {
                                       final next = await widget
-                                          .onToggleFavorite(entry, _saved);
+                                          .onToggleFavorite(entry, headerWord, _saved);
                                       if (mounted) {
                                         setState(() => _saved = next);
                                       }

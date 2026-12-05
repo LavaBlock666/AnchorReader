@@ -4,7 +4,6 @@ import '../../core/db/app_database.dart';
 import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
 import '../../data/services/dictionary_service.dart';
-import '../../domain/glossary/glossary_term.dart';
 import 'word_detail_page.dart';
 import 'word_note_page.dart';
 
@@ -28,27 +27,6 @@ class WordFavoritesPage extends StatefulWidget {
 
 class _WordFavoritesPageState extends State<WordFavoritesPage> {
   String _query = '';
-  Map<String, GlossaryTerm> _glossary = {};
-
-  @override
-  void initState() {
-    super.initState();
-    _loadGlossary();
-  }
-
-  Future<void> _loadGlossary() async {
-    final repository = widget.glossaryRepository;
-    final bookId = widget.bookId;
-    if (repository == null || bookId == null) return;
-    final terms = await repository.termsForBook(bookId);
-    if (!mounted) return;
-    setState(() {
-      _glossary = {
-        for (final term in terms)
-          if (term.active) term.source.toLowerCase(): term,
-      };
-    });
-  }
 
   Future<void> _refreshMeanings() async {
     final service = widget.dictionaryService;
@@ -67,7 +45,6 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
       );
       updated++;
     }
-    await _loadGlossary();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('已更新 $updated 个词条（未查到的保留原释义）')),
@@ -75,18 +52,12 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
   }
 
   String _subtitleFor(WordFavoriteRow row) {
-    final parts = <String>[];
-    final dictionary = row.translation
+    final lines = row.translation
         .split('\n')
         .map((line) => line.trim())
         .where((line) => line.isNotEmpty)
         .toList();
-    if (dictionary.isNotEmpty) parts.add(dictionary.first);
-    final term = _glossary[row.word.toLowerCase()];
-    if (term != null) {
-      parts.add('术语库：${term.target}');
-    }
-    return parts.join('\n');
+    return lines.isEmpty ? '' : lines.first;
   }
 
   @override

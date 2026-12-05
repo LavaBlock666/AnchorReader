@@ -27,6 +27,10 @@ class _WordNotePageState extends State<WordNotePage> {
         title: Text('笔记 · ${widget.word}'),
         actions: [
           TextButton(
+            onPressed: () => _controller.clear(),
+            child: const Text('清空'),
+          ),
+          TextButton(
             onPressed: () => Navigator.of(context).pop(_controller.text),
             child: const Text('保存'),
           ),
