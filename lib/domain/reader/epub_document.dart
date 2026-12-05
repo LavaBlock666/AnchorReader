@@ -28,6 +28,7 @@ class EpubBlock {
     this.level = 0,
     this.anchor,
     this.image,
+    this.imageHref,
     this.imageWidth = 0,
     this.imageHeight = 0,
     this.centered = false,
@@ -47,6 +48,8 @@ class EpubBlock {
   final int level;
   final String? anchor;
   final Uint8List? image;
+  /// ZIP 内路径；图片按需从 EPUB 读取，避免整本图片常驻内存。
+  final String? imageHref;
   final int imageWidth;
   final int imageHeight;
   final bool centered;

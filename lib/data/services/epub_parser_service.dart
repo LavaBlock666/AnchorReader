@@ -37,7 +37,8 @@ class EpubParserService {
       final entry = files[path];
       if (entry == null) return null;
       try {
-        return Uint8List.fromList(entry.content);
+        final content = entry.content;
+        return content is Uint8List ? content : Uint8List.fromList(content);
       } catch (_) {
         return null;
       }
@@ -227,7 +228,7 @@ class EpubParserService {
           out.add(
             EpubBlock(
               type: EpubBlockType.image,
-              image: data,
+              imageHref: resolved,
               imageWidth: size.width,
               imageHeight: size.height,
               centered: true,
@@ -311,13 +312,14 @@ class EpubParserService {
     for (final img in element.findAllElements('img')) {
       final src = img.getAttribute('src');
       if (src == null || src.isEmpty) continue;
-      final data = readBytes(_resolve(_dirName(chapterPath), src));
+      final resolvedSrc = _resolve(_dirName(chapterPath), src);
+      final data = readBytes(resolvedSrc);
       if (data != null && data.isNotEmpty) {
         final size = _imageSize(data);
         out.add(
           EpubBlock(
             type: EpubBlockType.image,
-            image: data,
+            imageHref: resolvedSrc,
             imageWidth: size.width,
             imageHeight: size.height,
             centered: true,
@@ -328,9 +330,18 @@ class EpubParserService {
     for (final img in element.findAllElements('image')) {
       final src = img.getAttribute('xlink:href') ?? img.getAttribute('href');
       if (src == null || src.isEmpty) continue;
-      final data = readBytes(_resolve(_dirName(chapterPath), src));
+      final resolvedSrc = _resolve(_dirName(chapterPath), src);
+      final data = readBytes(resolvedSrc);
       if (data != null && data.isNotEmpty) {
-        out.add(EpubBlock(type: EpubBlockType.image, image: data));
+        final size = _imageSize(data);
+        out.add(
+          EpubBlock(
+            type: EpubBlockType.image,
+            imageHref: resolvedSrc,
+            imageWidth: size.width,
+            imageHeight: size.height,
+          ),
+        );
       }
     }
   }
@@ -775,4 +786,43 @@ class _ManifestItem {
 
   final String path;
   final String mediaType;
+}
+
+
+/// 按需读取 EPUB 内图片，LRU 缓存最近使用的少量图片，避免整本图片常驻内存。
+class EpubImageSource {
+  EpubImageSource(this._archive);
+
+  factory EpubImageSource.fromBytes(List<int> bytes) =>
+      EpubImageSource(ZipDecoder().decodeBytes(bytes));
+
+  final Archive _archive;
+  final Map<String, Uint8List?> _cache = <String, Uint8List?>{};
+  final List<String> _order = <String>[];
+  static const int _maxEntries = 8;
+
+  Uint8List? read(String? path) {
+    if (path == null || path.isEmpty) return null;
+    if (_cache.containsKey(path)) {
+      _order
+        ..remove(path)
+        ..add(path);
+      return _cache[path];
+    }
+    Uint8List? bytes;
+    final entry = _archive.findFile(path);
+    if (entry != null) {
+      try {
+        bytes = Uint8List.fromList(entry.content);
+      } catch (_) {
+        bytes = null;
+      }
+    }
+    _cache[path] = bytes;
+    _order.add(path);
+    while (_order.length > _maxEntries) {
+      _cache.remove(_order.removeAt(0));
+    }
+    return bytes;
+  }
 }

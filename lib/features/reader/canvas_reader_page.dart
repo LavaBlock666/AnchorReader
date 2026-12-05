@@ -49,6 +49,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   final _scaffoldKey = GlobalKey<ScaffoldState>();
 
   EpubDocument? _doc;
+  EpubImageSource? _imageSource;
   String? _error;
   late double _fontSize;
   late bool _verticalScroll;
@@ -182,6 +183,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       final doc = await _parser.parseFile(File(widget.book.filePath));
       if (!mounted) return;
       setState(() => _doc = doc);
+      try {
+        final bytes = await File(widget.book.filePath).readAsBytes();
+        _imageSource = EpubImageSource.fromBytes(bytes);
+      } catch (_) {}
       final starts = <int>[0];
       var acc = 0;
       for (final chapter in doc.chapters) {
@@ -2309,9 +2314,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final alignment = block.centered ? Alignment.center : Alignment.centerLeft;
     final width = block.imageWidth;
     final height = block.imageHeight;
+    final bytes = block.image ?? _imageSource?.read(block.imageHref);
+    if (bytes == null) return const SizedBox.shrink();
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cacheWidth =
+        (MediaQuery.sizeOf(context).width * dpr).round().clamp(160, 2400);
     final child = Image.memory(
-      block.image!,
+      bytes,
       fit: BoxFit.contain,
+      cacheWidth: cacheWidth,
       errorBuilder: (context, error, stack) => const SizedBox.shrink(),
     );
     if (width > 0 && height > 0 && (width < 40 || height < 40)) {
