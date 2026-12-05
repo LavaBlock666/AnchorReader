@@ -45,7 +45,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   final _translations = <String, String>{};
   final _busy = <String>{};
   final _pending = <String>{};
-  final _recognizers = <TapGestureRecognizer>[];
+  final _linkRecognizers = <String, TapGestureRecognizer>{};
   final _scaffoldKey = GlobalKey<ScaffoldState>();
 
   EpubDocument? _doc;
@@ -109,6 +109,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   PageController? _pageController;
   bool _tocOpen = false;
   Map<int, List<ChapterPage>> _pageCache = {};
+  static const int _pageCacheWindow = 4;
   Map<int, int> _chapterChars = {};
   List<int> _chapterOffsets = const [0];
   double _charsPerPage = 1200;
@@ -169,9 +170,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _saveThrottle?.cancel();
     unawaited(_savePosition());
     _pageController?.dispose();
-    for (final recognizer in _recognizers) {
+    for (final recognizer in _linkRecognizers.values) {
       recognizer.dispose();
     }
+    _linkRecognizers.clear();
     super.dispose();
   }
 
@@ -334,6 +336,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (locator.chapter != _chapterIndex) {
         setState(() => _chapterIndex = locator.chapter);
       }
+      _evictTranslations();
       if (_translationMode) unawaited(_autoTranslateAhead());
     });
   }
@@ -1874,11 +1877,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         );
         continue;
       }
-      final recognizer = TapGestureRecognizer()
-        ..onTap = () {
-          unawaited(_openHref(href));
-        };
-      _recognizers.add(recognizer);
+      final recognizer = _linkRecognizers.putIfAbsent(href, () {
+        return TapGestureRecognizer()
+          ..onTap = () {
+            unawaited(_openHref(href));
+          };
+      });
       spans.add(
         TextSpan(
           text: runText,
@@ -2041,6 +2045,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             _chapterTitle = doc.chapters[location.chapter].title;
             if (_translationMode) unawaited(_autoTranslateAhead());
             unawaited(_savePosition());
+            _evictPages();
+            _evictTranslations();
             _prefetch(doc, theme, location.chapter + 1);
           },
           itemBuilder: (context, index) {
@@ -2090,6 +2096,26 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (cached != null) return cached.length;
     final chars = _chapterTextLength(chapter);
     return (chars / _charsPerPage).ceil().clamp(1, 100000);
+  }
+
+  void _evictPages() {
+    _pageCache.removeWhere(
+      (chapter, _) => (chapter - _chapterIndex).abs() > _pageCacheWindow,
+    );
+    _chapterChars.removeWhere(
+      (chapter, _) => (chapter - _chapterIndex).abs() > _pageCacheWindow,
+    );
+  }
+
+  void _evictTranslations() {
+    if (_translations.length <= 600) return;
+    _translations.removeWhere((key, _) {
+      final parts = key.split(':');
+      if (parts.length < 3) return true;
+      final chapter = int.tryParse(parts[1]);
+      if (chapter == null) return true;
+      return (chapter - _chapterIndex).abs() > 6;
+    });
   }
 
   void _recount(EpubDocument doc) {
