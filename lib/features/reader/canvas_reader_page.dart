@@ -632,6 +632,56 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return (word: word, rects: rects);
   }
 
+  Future<_LookupSnapshot> _buildSnapshot(String raw) async {
+    final word = raw.trim();
+    final found = await widget.dictionaryService.lookup(word);
+    final entry = found ??
+        DictionaryEntry(
+          word: word,
+          phonetic: '',
+          translation: '',
+          definition: '',
+          exchange: '',
+        );
+    final favorite = await widget.favoritesRepository.isFavorite(
+      entry.word,
+      bookId: widget.book.id,
+    );
+    final terms = await widget.glossaryRepository.termsForBook(widget.book.id);
+    GlossaryTerm? glossaryTerm;
+    for (final term in terms) {
+      if (!term.active) continue;
+      final matched = term.caseSensitive
+          ? (term.source == word || term.variants.contains(word))
+          : (term.source.toLowerCase() == word.toLowerCase() ||
+              term.variants.any(
+                (variant) => variant.toLowerCase() == word.toLowerCase(),
+              ));
+      if (matched) {
+        glossaryTerm = term;
+        break;
+      }
+    }
+    var headerWord = entry.word;
+    if (glossaryTerm != null && found != null) {
+      headerWord = glossaryTerm.caseSensitive ? word : glossaryTerm.source;
+    } else if (found == null) {
+      headerWord = word;
+    }
+    final note = await widget.favoritesRepository.getNote(
+      entry.word,
+      bookId: widget.book.id,
+    );
+    return _LookupSnapshot(
+      entry: entry,
+      dictionaryFound: found != null,
+      glossaryTerm: glossaryTerm,
+      favorite: favorite,
+      note: note,
+      headerWord: headerWord,
+    );
+  }
+
   Future<void> _lookupWord(
     String raw, {
     List<Rect>? highlight,
@@ -643,48 +693,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       setState(() => _wordHighlightRects = highlight);
     }
     try {
-      final found = await widget.dictionaryService.lookup(word);
-      final entry = found ??
-          DictionaryEntry(
-            word: word,
-            phonetic: '',
-            translation: '',
-            definition: '',
-            exchange: '',
-          );
-      if (!mounted) return;
-      final favorite = await widget.favoritesRepository.isFavorite(
-        entry.word,
-        bookId: widget.book.id,
-      );
-      final terms = await widget.glossaryRepository.termsForBook(widget.book.id);
-      GlossaryTerm? glossaryTerm;
-      for (final term in terms) {
-        if (!term.active) continue;
-        final matched = term.caseSensitive
-            ? (term.source == word ||
-                term.variants.contains(word))
-            : (term.source.toLowerCase() == word.toLowerCase() ||
-                term.variants.any(
-                  (variant) => variant.toLowerCase() == word.toLowerCase(),
-                ));
-        if (matched) {
-          glossaryTerm = term;
-          break;
-        }
-      }
-      var headerWord = entry.word;
-      if (glossaryTerm != null && found != null) {
-        headerWord = glossaryTerm.caseSensitive
-            ? word
-            : glossaryTerm.source;
-      } else if (found == null) {
-        headerWord = word;
-      }
-      final note = await widget.favoritesRepository.getNote(
-        entry.word,
-        bookId: widget.book.id,
-      );
+      final snapshot = await _buildSnapshot(word);
       if (!mounted) return;
       await showGeneralDialog<void>(
         context: context,
@@ -693,14 +702,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         barrierColor: Colors.transparent,
         transitionDuration: const Duration(milliseconds: 120),
         pageBuilder: (context, animation, secondaryAnimation) => _WordPopup(
-          entry: entry,
-          initiallyFavorite: favorite,
-          initialNote: note,
-          tapPosition: tapPosition ?? MediaQuery.sizeOf(context).center(Offset.zero),
+          initial: snapshot,
+          tapPosition: tapPosition ??
+              MediaQuery.sizeOf(context).center(Offset.zero),
           config: _lookupMenus,
-          dictionaryFound: found != null,
-          glossaryTerm: glossaryTerm,
-          headerWord: headerWord,
           fontSize: _fontSize,
           initialSize: _lookupSize,
           onSizeChanged: (size) {
@@ -711,11 +716,19 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               ),
             );
           },
-          onToggleFavorite: (currentlyFavorite) =>
+          onLookup: (next) async {
+            final result = await _buildSnapshot(next);
+            if (!result.dictionaryFound && result.glossaryTerm == null) {
+              return null;
+            }
+            return result;
+          },
+          onToggleFavorite: (entry, currentlyFavorite) =>
               _toggleFavorite(entry, currentlyFavorite),
-          onEditNote: (currentNote) => _editWordNote(entry, currentNote),
-          onTranslateWord: () => _translateWord(entry.word),
-          onAddGlossary: () => _addGlossaryEntry(entry.word),
+          onEditNote: (entry, currentNote) =>
+              _editWordNote(entry, currentNote),
+          onTranslateWord: (next) => _translateWord(next),
+          onAddGlossary: (next) => _addGlossaryEntry(next),
         ),
       );
     } catch (error) {
@@ -3075,16 +3088,29 @@ List<_DictLine> _parseDictText(String raw) {
   return result;
 }
 
-class _WordPopup extends StatefulWidget {
-  const _WordPopup({
+class _LookupSnapshot {
+  const _LookupSnapshot({
     required this.entry,
-    required this.initiallyFavorite,
-    required this.initialNote,
-    required this.tapPosition,
-    required this.config,
     required this.dictionaryFound,
     required this.glossaryTerm,
+    required this.favorite,
+    required this.note,
     required this.headerWord,
+  });
+
+  final DictionaryEntry entry;
+  final bool dictionaryFound;
+  final GlossaryTerm? glossaryTerm;
+  final bool favorite;
+  final String note;
+  final String headerWord;
+}
+
+class _WordPopup extends StatefulWidget {
+  const _WordPopup({
+    required this.initial,
+    required this.tapPosition,
+    required this.config,
     required this.fontSize,
     required this.onToggleFavorite,
     required this.onEditNote,
@@ -3092,31 +3118,32 @@ class _WordPopup extends StatefulWidget {
     required this.onAddGlossary,
     required this.initialSize,
     required this.onSizeChanged,
+    required this.onLookup,
   });
 
-  final DictionaryEntry entry;
-  final bool initiallyFavorite;
-  final String initialNote;
+  final _LookupSnapshot initial;
   final Offset tapPosition;
   final LookupMenuConfig config;
-  final bool dictionaryFound;
-  final GlossaryTerm? glossaryTerm;
-  final String headerWord;
   final double fontSize;
-  final Future<bool> Function(bool currentlyFavorite) onToggleFavorite;
-  final Future<String> Function(String currentNote) onEditNote;
-  final Future<String> Function() onTranslateWord;
-  final Future<void> Function() onAddGlossary;
+  final Future<bool> Function(DictionaryEntry entry, bool currentlyFavorite)
+      onToggleFavorite;
+  final Future<String> Function(DictionaryEntry entry, String currentNote)
+      onEditNote;
+  final Future<String> Function(String word) onTranslateWord;
+  final Future<void> Function(String word) onAddGlossary;
   final Size initialSize;
   final ValueChanged<Size> onSizeChanged;
+  final Future<_LookupSnapshot?> Function(String word) onLookup;
 
   @override
   State<_WordPopup> createState() => _WordPopupState();
 }
 
 class _WordPopupState extends State<_WordPopup> {
-  late bool _saved = widget.initiallyFavorite;
-  late String _note = widget.initialNote;
+  late _LookupSnapshot _current = widget.initial;
+  late bool _saved = _current.favorite;
+  late String _note = _current.note;
+  final List<_LookupSnapshot> _history = <_LookupSnapshot>[];
   Offset? _offset;
   Offset _dragStart = Offset.zero;
   Offset _offsetAtDragStart = Offset.zero;
@@ -3124,6 +3151,11 @@ class _WordPopupState extends State<_WordPopup> {
   final Map<String, bool> _expanded = <String, bool>{};
   String _translation = '';
   bool _translating = false;
+
+  DictionaryEntry get entry => _current.entry;
+  bool get dictionaryFound => _current.dictionaryFound;
+  GlossaryTerm? get glossaryTerm => _current.glossaryTerm;
+  String get headerWord => _current.headerWord;
 
   List<String> _visibleSectionTitles() {
     final titles = <String>[];
@@ -3137,18 +3169,18 @@ class _WordPopupState extends State<_WordPopup> {
         case 'professional':
           if (_professional.isNotEmpty) titles.add(option.title);
         case 'custom':
-          if (widget.glossaryTerm != null) titles.add(option.title);
+          if (glossaryTerm != null) titles.add(option.title);
         case 'inflection':
-          if (widget.entry.exchange.trim().isNotEmpty) titles.add(option.title);
+          if (entry.exchange.trim().isNotEmpty) titles.add(option.title);
         case 'difficulty':
-          if (widget.entry.tag.trim().isNotEmpty ||
-              widget.entry.bnc > 0 ||
-              widget.entry.frq > 0) {
+          if (entry.tag.trim().isNotEmpty ||
+              entry.bnc > 0 ||
+              entry.frq > 0) {
             titles.add(option.title);
           }
       }
     }
-    if (!widget.dictionaryFound && widget.glossaryTerm == null) {
+    if (!dictionaryFound && glossaryTerm == null) {
       titles.add('翻译');
     }
     titles.add('笔记');
@@ -3158,14 +3190,24 @@ class _WordPopupState extends State<_WordPopup> {
   @override
   void initState() {
     super.initState();
+    _prepareForSnapshot();
+  }
+
+  void _prepareForSnapshot() {
+    _expanded.clear();
+    _translation = '';
+    _translating = false;
     final titles = _visibleSectionTitles();
-    for (var i = 0; i < titles.length; i++) {
-      if (i < widget.config.defaultExpanded) {
-        _expanded[titles[i]] = true;
+    var expandedCount = 0;
+    for (final title in titles) {
+      if (title == '笔记') continue;
+      if (expandedCount < widget.config.defaultExpanded) {
+        _expanded[title] = true;
+        expandedCount++;
       }
     }
     if (_note.trim().isNotEmpty) _expanded['笔记'] = true;
-    if (!widget.dictionaryFound && widget.glossaryTerm == null) {
+    if (!dictionaryFound && glossaryTerm == null) {
       _expanded['翻译'] = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _translate();
@@ -3173,9 +3215,36 @@ class _WordPopupState extends State<_WordPopup> {
     }
   }
 
+  Future<void> _drillDown() async {
+    final next = await widget.onLookup(headerWord);
+    if (!mounted || next == null) return;
+    if (next.headerWord == headerWord &&
+        next.entry.word == entry.word &&
+        next.glossaryTerm?.id == glossaryTerm?.id) {
+      return;
+    }
+    _history.add(_current);
+    setState(() {
+      _current = next;
+      _saved = next.favorite;
+      _note = next.note;
+      _prepareForSnapshot();
+    });
+  }
+
+  void _goBackLookup() {
+    if (_history.isEmpty) return;
+    setState(() {
+      _current = _history.removeLast();
+      _saved = _current.favorite;
+      _note = _current.note;
+      _prepareForSnapshot();
+    });
+  }
+
   Future<void> _translate() async {
     setState(() => _translating = true);
-    final result = await widget.onTranslateWord();
+    final result = await widget.onTranslateWord(headerWord);
     if (!mounted) return;
     setState(() {
       _translating = false;
@@ -3185,7 +3254,7 @@ class _WordPopupState extends State<_WordPopup> {
   }
 
   Widget _customBody(ThemeData theme) {
-    final term = widget.glossaryTerm;
+    final term = glossaryTerm;
     if (term == null) return const SizedBox.shrink();
     final numberStyle = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
@@ -3209,7 +3278,7 @@ class _WordPopupState extends State<_WordPopup> {
         Padding(
           padding: const EdgeInsets.only(left: 26),
           child: TextButton(
-            onPressed: widget.onAddGlossary,
+            onPressed: () => widget.onAddGlossary(headerWord),
             child: const Text('修改当前术语条目'),
           ),
         ),
@@ -3254,7 +3323,7 @@ class _WordPopupState extends State<_WordPopup> {
           ),
         const SizedBox(height: 6),
         TextButton(
-          onPressed: widget.onAddGlossary,
+          onPressed: () => widget.onAddGlossary(headerWord),
           child: const Text('加入术语库'),
         ),
       ],
@@ -3273,7 +3342,7 @@ class _WordPopupState extends State<_WordPopup> {
       '0': '原形',
     };
     final lines = <String>[];
-    for (final part in widget.entry.exchange.split('/')) {
+    for (final part in entry.exchange.split('/')) {
       final idx = part.indexOf(':');
       if (idx <= 0) continue;
       final type = part.substring(0, idx);
@@ -3289,7 +3358,6 @@ class _WordPopupState extends State<_WordPopup> {
   }
 
   Widget _difficultyBody(ThemeData theme) {
-    final entry = widget.entry;
     const tagLabels = <String, String>{
       'zk': '中考',
       'gk': '高考',
@@ -3340,7 +3408,7 @@ class _WordPopupState extends State<_WordPopup> {
             theme: theme,
           ));
         case 'custom':
-          if (widget.glossaryTerm != null) {
+          if (glossaryTerm != null) {
             sections.add(_section(
               title: option.title,
               lines: const [],
@@ -3350,7 +3418,7 @@ class _WordPopupState extends State<_WordPopup> {
             ));
           }
         case 'inflection':
-          if (widget.entry.exchange.trim().isNotEmpty) {
+          if (entry.exchange.trim().isNotEmpty) {
             sections.add(_section(
               title: option.title,
               lines: const [],
@@ -3360,9 +3428,9 @@ class _WordPopupState extends State<_WordPopup> {
             ));
           }
         case 'difficulty':
-          if (widget.entry.tag.trim().isNotEmpty ||
-              widget.entry.bnc > 0 ||
-              widget.entry.frq > 0) {
+          if (entry.tag.trim().isNotEmpty ||
+              entry.bnc > 0 ||
+              entry.frq > 0) {
             sections.add(_section(
               title: option.title,
               lines: const [],
@@ -3373,7 +3441,7 @@ class _WordPopupState extends State<_WordPopup> {
           }
       }
     }
-    if (!widget.dictionaryFound && widget.glossaryTerm == null) {
+    if (!dictionaryFound && glossaryTerm == null) {
       sections.add(_section(
         title: '翻译',
         lines: const [],
@@ -3404,17 +3472,17 @@ class _WordPopupState extends State<_WordPopup> {
   }
 
   List<_DictLine> get _chinese => _parseDictText(
-        widget.entry.translation
+        entry.translation
             .split('\n')
             .where((line) => !line.trim().startsWith('['))
             .join('\n'),
       );
 
   List<_DictLine> get _english =>
-      _parseDictText(widget.entry.definition);
+      _parseDictText(entry.definition);
 
   List<_DictLine> get _professional => _parseDictText(
-        widget.entry.translation
+        entry.translation
             .split('\n')
             .where((line) => line.trim().startsWith('['))
             .join('\n'),
@@ -3509,7 +3577,7 @@ class _WordPopupState extends State<_WordPopup> {
         ),
         if (expanded)
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+            padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
             child: customBody ?? _linesWidget(lines, theme),
           ),
         const Divider(height: 1),
@@ -3518,7 +3586,7 @@ class _WordPopupState extends State<_WordPopup> {
   }
 
   Future<void> _editNote() async {
-    final next = await widget.onEditNote(_note);
+    final next = await widget.onEditNote(entry, _note);
     if (!mounted) return;
     setState(() {
       _note = next;
@@ -3529,7 +3597,6 @@ class _WordPopupState extends State<_WordPopup> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final entry = widget.entry;
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxWidth = constraints.maxWidth;
@@ -3598,12 +3665,22 @@ class _WordPopupState extends State<_WordPopup> {
                                   const EdgeInsets.fromLTRB(12, 8, 8, 8),
                               child: Row(
                                 children: [
+                                  if (_history.isNotEmpty)
+                                    IconButton(
+                                      tooltip: '返回上一层',
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: _goBackLookup,
+                                      icon: const Icon(Icons.arrow_back, size: 20),
+                                    ),
                                   Expanded(
-                                    child: Text(
-                                      widget.headerWord,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.titleLarge,
+                                    child: InkWell(
+                                      onTap: _drillDown,
+                                      child: Text(
+                                        headerWord,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.titleLarge,
+                                      ),
                                     ),
                                   ),
                                   if (entry.phonetic.isNotEmpty)
@@ -3624,7 +3701,7 @@ class _WordPopupState extends State<_WordPopup> {
                                     visualDensity: VisualDensity.compact,
                                     onPressed: () async {
                                       final next = await widget
-                                          .onToggleFavorite(_saved);
+                                          .onToggleFavorite(entry, _saved);
                                       if (mounted) {
                                         setState(() => _saved = next);
                                       }
