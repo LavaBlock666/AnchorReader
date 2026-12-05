@@ -93,7 +93,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _autoRecheck = false;
   int _lastTranslationErrorAt = 0;
   final GlobalKey _stackKey = GlobalKey();
-  List<Rect> _wordHighlightRects = const <Rect>[];
   double _brightness = -1;
   bool _toolbarVisible = true;
   bool _modalOpen = false;
@@ -499,7 +498,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     EpubLocator locator,
     String text, {
     String? word,
-    List<Rect>? highlight,
   }) {
     _resetToolbarTimer();
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -512,7 +510,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (_doubleTapAction == 'translate') {
         unawaited(_toggleTranslation(locator, text));
       } else if (word != null) {
-        unawaited(_lookupWord(word, highlight: highlight));
+        unawaited(_lookupWord(word));
       }
       return;
     }
@@ -523,7 +521,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (!mounted) return;
       if (_doubleTapAction == 'translate') {
         if (word != null) {
-          unawaited(_lookupWord(word, highlight: highlight));
+          unawaited(_lookupWord(word));
         }
       } else {
         unawaited(_toggleTranslation(locator, text));
@@ -575,7 +573,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return (start: start, end: end);
   }
 
-  ({String word, List<Rect> rects})? _wordSelectionAtTap(
+  String? _wordAtTap(
     BuildContext tapContext,
     Offset globalPosition,
     String fullText,
@@ -589,38 +587,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (range == null) return null;
     final word = fullText.substring(range.start, range.end);
     if (!RegExp('[A-Za-z]').hasMatch(word)) return null;
-
-    final selection = TextSelection(
-      baseOffset: (range.start - sliceStart).clamp(0, fullText.length),
-      extentOffset: (range.end - sliceStart).clamp(0, fullText.length),
-    );
-    final boxes = paragraph.getBoxesForSelection(selection);
-    final overlayBox =
-        _stackKey.currentContext?.findRenderObject() as RenderBox?;
-    final rects = <Rect>[];
-    if (overlayBox != null) {
-      for (final box in boxes) {
-        final topLeft = overlayBox.globalToLocal(
-          paragraph.localToGlobal(Offset(box.left, box.top)),
-        );
-        final bottomRight = overlayBox.globalToLocal(
-          paragraph.localToGlobal(Offset(box.right, box.bottom)),
-        );
-        rects.add(Rect.fromPoints(topLeft, bottomRight));
-      }
-    }
-    return (word: word, rects: rects);
+    return word;
   }
 
-  Future<void> _lookupWord(
-    String raw, {
-    List<Rect>? highlight,
-  }) async {
+  Future<void> _lookupWord(String raw) async {
     final word = raw.trim();
     if (word.isEmpty) return;
-    if (highlight != null && highlight.isNotEmpty && mounted) {
-      setState(() => _wordHighlightRects = highlight);
-    }
     try {
       final entry = await widget.dictionaryService.lookup(word);
       if (!mounted) return;
@@ -646,10 +618,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('查词失败：$error')),
       );
-    } finally {
-      if (mounted) {
-        setState(() => _wordHighlightRects = const <Rect>[]);
-      }
     }
   }
 
@@ -1064,23 +1032,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         ),
       ),
           ),
-          if (_wordHighlightRects.isNotEmpty)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(
-                  painter: _WordHighlightPainter(
-                    rects: _wordHighlightRects,
-                    color: Theme.of(context)
-                        .textSelectionTheme
-                        .selectionColor ??
-                        Theme.of(context)
-                            .colorScheme
-                            .primary
-                            .withValues(alpha: 0.25),
-                  ),
-                ),
-              ),
-            ),
           if (!_toolbarVisible && !_showEntryOverlay)
             Positioned(
               top: 0,
@@ -1976,7 +1927,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                       block.inlines.any((i) => i.href != null)
                   ? null
                   : (details) {
-                      final selection = _wordSelectionAtTap(
+                      final word = _wordAtTap(
                         tapContext,
                         details.globalPosition,
                         block.text,
@@ -1985,8 +1936,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                       _scheduleParagraphTap(
                         locator,
                         block.text,
-                        word: selection?.word,
-                        highlight: selection?.rects,
+                        word: word,
                       );
                     },
               onLongPress: block.inlines.any((i) => i.href != null)
@@ -2869,6 +2819,8 @@ class _WordPopup extends StatefulWidget {
 class _WordPopupState extends State<_WordPopup> {
   bool _saved = false;
   Offset _offset = const Offset(24, 160);
+  Offset _dragStart = Offset.zero;
+  Offset _offsetAtDragStart = Offset.zero;
 
   @override
   Widget build(BuildContext context) {
@@ -2894,8 +2846,14 @@ class _WordPopupState extends State<_WordPopup> {
               left: offset.dx,
               top: offset.dy,
               child: GestureDetector(
+                onPanStart: (details) {
+                  _dragStart = details.globalPosition;
+                  _offsetAtDragStart = offset;
+                },
                 onPanUpdate: (details) {
-                  setState(() => _offset = offset + details.delta);
+                  final next = _offsetAtDragStart +
+                      (details.globalPosition - _dragStart);
+                  setState(() => _offset = next);
                 },
                 child: Material(
                   elevation: 8,
@@ -2910,14 +2868,29 @@ class _WordPopupState extends State<_WordPopup> {
                       ),
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                      padding: const EdgeInsets.fromLTRB(8, 10, 14, 12),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
+                              IconButton(
+                                tooltip: _saved ? '已加入生词本' : '加入生词本',
+                                onPressed: _saved
+                                    ? null
+                                    : () async {
+                                        await widget.onFavorite();
+                                        if (mounted) {
+                                          setState(() => _saved = true);
+                                        }
+                                      },
+                                icon: Icon(
+                                  _saved
+                                      ? Icons.bookmark
+                                      : Icons.bookmark_border,
+                                ),
+                              ),
                               Expanded(
                                 child: Text(
                                   entry.word,
@@ -2926,7 +2899,7 @@ class _WordPopupState extends State<_WordPopup> {
                               ),
                               if (entry.phonetic.isNotEmpty)
                                 Padding(
-                                  padding: const EdgeInsets.only(bottom: 2),
+                                  padding: const EdgeInsets.only(right: 4),
                                   child: Text(
                                     '/${entry.phonetic}/',
                                     style: theme.textTheme.bodySmall?.copyWith(
@@ -2938,7 +2911,7 @@ class _WordPopupState extends State<_WordPopup> {
                           ),
                           if (entry.matchedFrom != null)
                             Padding(
-                              padding: const EdgeInsets.only(top: 2),
+                              padding: const EdgeInsets.only(left: 4, top: 2),
                               child: Text(
                                 '由「${entry.matchedFrom}」还原',
                                 style: theme.textTheme.bodySmall?.copyWith(
@@ -2946,50 +2919,28 @@ class _WordPopupState extends State<_WordPopup> {
                                 ),
                               ),
                             ),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 6),
                           ConstrainedBox(
-                            constraints: const BoxConstraints(maxHeight: 220),
+                            constraints: const BoxConstraints(maxHeight: 300),
                             child: SingleChildScrollView(
+                              physics: const NeverScrollableScrollPhysics(),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  for (final line in lines)
+                                  for (var i = 0; i < lines.length; i++)
                                     Padding(
-                                      padding: const EdgeInsets.only(bottom: 6),
+                                      padding: const EdgeInsets.only(
+                                        left: 4,
+                                        bottom: 6,
+                                      ),
                                       child: Text(
-                                        line,
+                                        '${i + 1}. ${lines[i]}',
                                         style: theme.textTheme.bodyMedium,
                                       ),
                                     ),
                                 ],
                               ),
                             ),
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              FilledButton.icon(
-                                onPressed: _saved
-                                    ? null
-                                    : () async {
-                                        await widget.onFavorite();
-                                        if (mounted) {
-                                          setState(() => _saved = true);
-                                        }
-                                      },
-                                icon: Icon(
-                                  _saved
-                                      ? Icons.check
-                                      : Icons.bookmark_add_outlined,
-                                ),
-                                label: Text(_saved ? '已加入' : '加入生词本'),
-                              ),
-                              const SizedBox(width: 8),
-                              TextButton(
-                                onPressed: () => Navigator.of(context).pop(),
-                                child: const Text('关闭'),
-                              ),
-                            ],
                           ),
                         ],
                       ),
@@ -3003,26 +2954,4 @@ class _WordPopupState extends State<_WordPopup> {
       },
     );
   }
-}
-
-class _WordHighlightPainter extends CustomPainter {
-  _WordHighlightPainter({required this.rects, required this.color});
-
-  final List<Rect> rects;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = color;
-    for (final rect in rects) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, const Radius.circular(3)),
-        paint,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_WordHighlightPainter oldDelegate) =>
-      oldDelegate.rects != rects || oldDelegate.color != color;
 }
