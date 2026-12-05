@@ -1137,6 +1137,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     var volumePaging = _volumePaging;
     var themeId = _themeId;
     var brightness = _brightness;
+    var lastBrightness = _brightness >= 0 ? _brightness : 0.5;
     var keepTogether = _keepTogether;
     var doubleTapAction = _doubleTapAction;
     var hideTranslations = _hideTranslations;
@@ -1278,6 +1279,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 max: 1,
                 onChanged: (value) {
                   final stepped = (value * 100).round() / 100;
+                  lastBrightness = stepped;
                   setSheetState(() => brightness = stepped);
                   setState(() => _brightness = stepped);
                   unawaited(_setBrightness(stepped));
@@ -1287,14 +1289,24 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   await widget.repository.setBrightness(stepped);
                 },
               ),
-              TextButton(
-                onPressed: () async {
-                  setSheetState(() => brightness = -1);
-                  setState(() => _brightness = -1);
-                  await _restoreBrightness();
-                  await widget.repository.setBrightness(-1);
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('亮度跟随系统'),
+                value: brightness < 0,
+                onChanged: (value) async {
+                  if (value) {
+                    setSheetState(() => brightness = -1);
+                    setState(() => _brightness = -1);
+                    await _restoreBrightness();
+                    await widget.repository.setBrightness(-1);
+                  } else {
+                    final restore = lastBrightness <= 0 ? 0.5 : lastBrightness;
+                    setSheetState(() => brightness = restore);
+                    setState(() => _brightness = restore);
+                    await _setBrightness(restore);
+                    await widget.repository.setBrightness(restore);
+                  }
                 },
-                child: const Text('亮度跟随系统'),
               ),
               const Divider(),
               Text('字号：${fontSize.round()}'),
