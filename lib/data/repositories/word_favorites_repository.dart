@@ -75,6 +75,25 @@ class WordFavoritesRepository {
     await _db.setSetting(_noteKey(word, bookId), note);
   }
 
+  Future<void> updateMeaning(
+    String word, {
+    required String phonetic,
+    required String translation,
+    String? bookId,
+  }) async {
+    final query = _db.update(_db.wordFavorites);
+    query.where((t) => t.word.equals(word.toLowerCase()));
+    if (bookId != null) {
+      query.where((t) => t.bookId.equals(bookId));
+    }
+    await query.write(
+      WordFavoritesCompanion(
+        phonetic: Value(phonetic),
+        translation: Value(translation),
+      ),
+    );
+  }
+
   Future<void> remove(int id) async {
     await (_db.delete(_db.wordFavorites)..where((t) => t.id.equals(id))).go();
   }

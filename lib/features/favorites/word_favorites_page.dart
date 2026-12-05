@@ -1,14 +1,26 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/db/app_database.dart';
+import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
+import '../../data/services/dictionary_service.dart';
+import '../../domain/glossary/glossary_term.dart';
+import 'word_detail_page.dart';
 import 'word_note_page.dart';
 
 class WordFavoritesPage extends StatefulWidget {
-  const WordFavoritesPage({super.key, required this.repository, this.bookId});
+  const WordFavoritesPage({
+    super.key,
+    required this.repository,
+    this.bookId,
+    this.dictionaryService,
+    this.glossaryRepository,
+  });
 
   final WordFavoritesRepository repository;
   final String? bookId;
+  final DictionaryService? dictionaryService;
+  final GlossaryRepository? glossaryRepository;
 
   @override
   State<WordFavoritesPage> createState() => _WordFavoritesPageState();
@@ -16,12 +28,81 @@ class WordFavoritesPage extends StatefulWidget {
 
 class _WordFavoritesPageState extends State<WordFavoritesPage> {
   String _query = '';
+  Map<String, GlossaryTerm> _glossary = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadGlossary();
+  }
+
+  Future<void> _loadGlossary() async {
+    final repository = widget.glossaryRepository;
+    final bookId = widget.bookId;
+    if (repository == null || bookId == null) return;
+    final terms = await repository.termsForBook(bookId);
+    if (!mounted) return;
+    setState(() {
+      _glossary = {
+        for (final term in terms)
+          if (term.active) term.source.toLowerCase(): term,
+      };
+    });
+  }
+
+  Future<void> _refreshMeanings() async {
+    final service = widget.dictionaryService;
+    if (service == null) return;
+    final rows = await widget.repository.list(bookId: widget.bookId);
+    var updated = 0;
+    for (final row in rows) {
+      final entry = await service.lookup(row.word);
+      if (entry == null) continue;
+      if (entry.translation.trim().isEmpty) continue;
+      await widget.repository.updateMeaning(
+        row.word,
+        phonetic: entry.phonetic,
+        translation: entry.translation,
+        bookId: widget.bookId,
+      );
+      updated++;
+    }
+    await _loadGlossary();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已更新 $updated 个词条（未查到的保留原释义）')),
+    );
+  }
+
+  String _subtitleFor(WordFavoriteRow row) {
+    final parts = <String>[];
+    final dictionary = row.translation
+        .split('\n')
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    if (dictionary.isNotEmpty) parts.add(dictionary.first);
+    final term = _glossary[row.word.toLowerCase()];
+    if (term != null) {
+      parts.add('术语库：${term.target}');
+    }
+    return parts.join('\n');
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('生词本')),
+      appBar: AppBar(
+        title: const Text('生词本'),
+        actions: [
+          IconButton(
+            tooltip: '刷新释义',
+            icon: const Icon(Icons.refresh),
+            onPressed: _refreshMeanings,
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(
@@ -77,9 +158,25 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
                           ],
                         ],
                       ),
+                      onTap: () {
+                        final service = widget.dictionaryService;
+                        final glossary = widget.glossaryRepository;
+                        if (service == null || glossary == null) return;
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => WordDetailPage(
+                              word: row.word,
+                              bookId: widget.bookId,
+                              dictionaryService: service,
+                              glossaryRepository: glossary,
+                              favoritesRepository: widget.repository,
+                            ),
+                          ),
+                        );
+                      },
                       subtitle: Text(
-                        row.translation.split('\n').first,
-                        maxLines: 2,
+                        _subtitleFor(row),
+                        maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                       ),
                       trailing: Row(

@@ -46,7 +46,7 @@ class LookupMenuConfig {
     LookupMenuOption(key: 'professional', title: '专业释义'),
     LookupMenuOption(key: 'inflection', title: '词形变换'),
     LookupMenuOption(key: 'difficulty', title: '难度'),
-    LookupMenuOption(key: 'custom', title: '自定义'),
+    LookupMenuOption(key: 'custom', title: '术语库'),
   ];
 
   factory LookupMenuConfig.initial() =>

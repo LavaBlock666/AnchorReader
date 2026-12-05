@@ -1536,6 +1536,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                       builder: (_) => WordFavoritesPage(
                         repository: widget.favoritesRepository,
                         bookId: widget.book.id,
+                        dictionaryService: widget.dictionaryService,
+                        glossaryRepository: widget.glossaryRepository,
                       ),
                     ),
                   );
@@ -3353,8 +3355,8 @@ class _WordPopupState extends State<_WordPopup> {
           ],
         ),
         const SizedBox(height: 6),
-        Padding(
-          padding: const EdgeInsets.only(left: 26),
+        SizedBox(
+          width: double.infinity,
           child: TextButton(
             onPressed: () => widget.onAddGlossary(headerWord),
             child: const Text('修改当前术语条目'),
@@ -3400,9 +3402,12 @@ class _WordPopupState extends State<_WordPopup> {
             ],
           ),
         const SizedBox(height: 6),
-        TextButton(
-          onPressed: () => widget.onAddGlossary(headerWord),
-          child: const Text('加入术语库'),
+        SizedBox(
+          width: double.infinity,
+          child: TextButton(
+            onPressed: () => widget.onAddGlossary(headerWord),
+            child: const Text('加入术语库'),
+          ),
         ),
       ],
     );
