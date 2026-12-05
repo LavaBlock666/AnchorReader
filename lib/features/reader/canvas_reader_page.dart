@@ -342,17 +342,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           final before = _segments.length;
           _appendSegment(doc);
           if (_segments.length != before) setState(() {});
-        } else if (nearTop) {
-          final previous = pos.pixels;
-          if (_prependSegment(doc)) {
-            final added = _segmentHeight(doc, _segments.first);
-            setState(() {});
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && _scroll.hasClients) {
-                _scroll.jumpTo(previous + added);
-              }
-            });
-          }
+        } else if (nearTop &&
+            pos.userScrollDirection == ScrollDirection.reverse) {
+          _prependForUpwardScroll();
         }
       }
     }
