@@ -11,6 +11,7 @@ class MainActivity : FlutterActivity() {
     // Off by default: the reader enables capture explicitly and releases it on exit.
     private var volumePagingEnabled = false
     private var keysChannel: MethodChannel? = null
+    private var lastBrightness = -1f
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -33,12 +34,14 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "set" -> {
                     val value = (call.arguments as? Number)?.toFloat() ?: -1f
+                    lastBrightness = value
                     window.attributes = window.attributes.apply {
                         screenBrightness = value
                     }
                     result.success(true)
                 }
                 "restore" -> {
+                    lastBrightness = -1f
                     window.attributes = window.attributes.apply {
                         screenBrightness = -1f
                     }
@@ -89,12 +92,18 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
-        window.attributes = window.attributes.apply { screenBrightness = -1f }
+        // Keep the reader's manual brightness across app switches; the reader
+        // restores the system value when the book is closed.
         super.onPause()
     }
 
     override fun onResume() {
         super.onResume()
+        if (lastBrightness >= 0f) {
+            window.attributes = window.attributes.apply {
+                screenBrightness = lastBrightness
+            }
+        }
         requestHighestRefreshRate()
     }
 

@@ -150,6 +150,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       unawaited(_savePosition());
+    } else if (state == AppLifecycleState.resumed) {
+      if (_brightness >= 0) unawaited(_setBrightness(_brightness));
     }
   }
 
