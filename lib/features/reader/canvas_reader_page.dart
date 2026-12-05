@@ -13,12 +13,16 @@ import '../../data/repositories/book_repository.dart';
 import '../../data/services/epub_parser_service.dart';
 import '../../data/services/dictionary_service.dart';
 import '../../data/services/translation_service.dart';
+import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
 import '../favorites/word_favorites_page.dart';
 import '../favorites/word_note_page.dart';
+import '../favorites/lookup_menu_settings_page.dart';
 import '../../data/services/translation_queue.dart';
+import '../../domain/glossary/glossary_term.dart';
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/reader_interaction.dart';
+import '../../domain/reader/lookup_menu.dart';
 import '../glossary/glossary_page.dart';
 import 'chapter_paginator.dart';
 
@@ -32,6 +36,7 @@ class CanvasReaderPage extends StatefulWidget {
     required this.translationService,
     required this.dictionaryService,
     required this.favoritesRepository,
+    required this.glossaryRepository,
     required this.initialFontSize,
     required this.initialVerticalScroll,
   });
@@ -41,6 +46,7 @@ class CanvasReaderPage extends StatefulWidget {
   final TranslationService translationService;
   final DictionaryService dictionaryService;
   final WordFavoritesRepository favoritesRepository;
+  final GlossaryRepository glossaryRepository;
   final double initialFontSize;
   final bool initialVerticalScroll;
 
@@ -95,6 +101,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   int _lastTranslationErrorAt = 0;
   final GlobalKey _stackKey = GlobalKey();
   List<Rect> _wordHighlightRects = const <Rect>[];
+  LookupMenuConfig _lookupMenus = LookupMenuConfig.initial();
   double _brightness = -1;
   bool _toolbarVisible = true;
   bool _modalOpen = false;
@@ -635,18 +642,32 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       setState(() => _wordHighlightRects = highlight);
     }
     try {
-      final entry = await widget.dictionaryService.lookup(word);
+      final found = await widget.dictionaryService.lookup(word);
+      final entry = found ??
+          DictionaryEntry(
+            word: word.toLowerCase(),
+            phonetic: '',
+            translation: '',
+            definition: '',
+            exchange: '',
+          );
       if (!mounted) return;
-      if (entry == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('词典未收录：$word')),
-        );
-        return;
-      }
       final favorite = await widget.favoritesRepository.isFavorite(
         entry.word,
         bookId: widget.book.id,
       );
+      final terms = await widget.glossaryRepository.termsForBook(widget.book.id);
+      GlossaryTerm? glossaryTerm;
+      for (final term in terms) {
+        if (!term.active) continue;
+        if (term.source.toLowerCase() == entry.word.toLowerCase() ||
+            term.variants.any(
+              (variant) => variant.toLowerCase() == entry.word.toLowerCase(),
+            )) {
+          glossaryTerm = term;
+          break;
+        }
+      }
       final note = await widget.favoritesRepository.getNote(
         entry.word,
         bookId: widget.book.id,
@@ -663,9 +684,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           initiallyFavorite: favorite,
           initialNote: note,
           tapPosition: tapPosition ?? MediaQuery.sizeOf(context).center(Offset.zero),
+          config: _lookupMenus,
+          dictionaryFound: found != null,
+          glossaryTerm: glossaryTerm,
           onToggleFavorite: (currentlyFavorite) =>
               _toggleFavorite(entry, currentlyFavorite),
           onEditNote: (currentNote) => _editWordNote(entry, currentNote),
+          onTranslateWord: () => _translateWord(entry.word),
+          onAddGlossary: () => _addGlossaryEntry(entry.word),
         ),
       );
     } catch (error) {
@@ -678,6 +704,28 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         setState(() => _wordHighlightRects = const <Rect>[]);
       }
     }
+  }
+
+  Future<String> _translateWord(String word) async {
+    try {
+      final results = await widget.translationService.translateBlocks(
+        bookId: widget.book.id,
+        blocks: [word],
+        cfiStart: 'lookup:${word.toLowerCase()}',
+      );
+      final result = results.isEmpty ? null : results.first;
+      return (result?.targetText ?? '').trim();
+    } catch (error) {
+      return '翻译失败：$error';
+    }
+  }
+
+  Future<void> _addGlossaryEntry(String word) async {
+    // 预留：后续从查词窗口快速创建术语条目。
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('快捷添加术语：$word（后续版本提供）')),
+    );
   }
 
   Future<String> _editWordNote(
@@ -1224,6 +1272,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getEdgePaging(),
         widget.repository.getEdgeLeftNext(),
         widget.repository.getTranslationMode(widget.book.id),
+        widget.repository.getLookupMenusRaw(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -1239,6 +1288,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _edgePaging = values[9] as bool;
         _edgeLeftNext = values[10] as bool;
         _translationMode = values[11] as bool;
+        _lookupMenus = LookupMenuConfig.parse(values[12] as String?);
         _interactionLoaded = true;
       });
       if (_brightness >= 0) {
@@ -1441,6 +1491,23 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                       ),
                     ),
                   );
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('查词菜单'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () async {
+                  final result = await Navigator.of(context).push<LookupMenuConfig>(
+                    MaterialPageRoute<LookupMenuConfig>(
+                      builder: (_) => LookupMenuSettingsPage(
+                        initial: _lookupMenus,
+                      ),
+                    ),
+                  );
+                  if (result == null) return;
+                  setState(() => _lookupMenus = result);
+                  await widget.repository.setLookupMenusRaw(result.encode());
                 },
               ),
               const Divider(),
@@ -2951,16 +3018,26 @@ class _WordPopup extends StatefulWidget {
     required this.initiallyFavorite,
     required this.initialNote,
     required this.tapPosition,
+    required this.config,
+    required this.dictionaryFound,
+    required this.glossaryTerm,
     required this.onToggleFavorite,
     required this.onEditNote,
+    required this.onTranslateWord,
+    required this.onAddGlossary,
   });
 
   final DictionaryEntry entry;
   final bool initiallyFavorite;
   final String initialNote;
   final Offset tapPosition;
+  final LookupMenuConfig config;
+  final bool dictionaryFound;
+  final GlossaryTerm? glossaryTerm;
   final Future<bool> Function(bool currentlyFavorite) onToggleFavorite;
   final Future<String> Function(String currentNote) onEditNote;
+  final Future<String> Function() onTranslateWord;
+  final Future<void> Function() onAddGlossary;
 
   @override
   State<_WordPopup> createState() => _WordPopupState();
@@ -2974,11 +3051,145 @@ class _WordPopupState extends State<_WordPopup> {
   Offset _offsetAtDragStart = Offset.zero;
   Size _size = const Size(340, 320);
   final Map<String, bool> _expanded = <String, bool>{};
+  String _translation = '';
+  bool _translating = false;
 
   @override
   void initState() {
     super.initState();
+    var shown = 0;
+    for (final option in widget.config.options) {
+      if (!option.visible) continue;
+      if (shown < widget.config.defaultExpanded) {
+        _expanded[option.title] = true;
+      }
+      shown++;
+    }
     if (_note.trim().isNotEmpty) _expanded['笔记'] = true;
+  }
+
+  Future<void> _translate() async {
+    setState(() => _translating = true);
+    final result = await widget.onTranslateWord();
+    if (!mounted) return;
+    setState(() {
+      _translating = false;
+      _translation = result;
+      _expanded['自定义'] = true;
+    });
+  }
+
+  Widget _customBody(ThemeData theme) {
+    final term = widget.glossaryTerm;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (term != null) ...[
+          Text(
+            '${term.source} → ${term.target}',
+            style: theme.textTheme.bodyMedium,
+          ),
+          if (term.note.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                term.note,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          const SizedBox(height: 8),
+        ],
+        if (!widget.dictionaryFound) ...[
+          Row(
+            children: [
+              FilledButton.tonalIcon(
+                onPressed: _translating ? null : _translate,
+                icon: _translating
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.translate, size: 18),
+                label: Text(_translating ? '翻译中…' : '翻译'),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: widget.onAddGlossary,
+                child: const Text('加入术语库'),
+              ),
+            ],
+          ),
+          if (_translation.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                _translation,
+                style: theme.textTheme.bodyMedium,
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  List<Widget> _buildSections(ThemeData theme) {
+    final sections = <Widget>[];
+    for (final option in widget.config.options) {
+      if (!option.visible) continue;
+      switch (option.key) {
+        case 'chinese':
+          sections.add(_section(
+            title: option.title,
+            lines: _chinese,
+            theme: theme,
+          ));
+        case 'english':
+          sections.add(_section(
+            title: option.title,
+            lines: _english,
+            theme: theme,
+          ));
+        case 'professional':
+          sections.add(_section(
+            title: option.title,
+            lines: _professional,
+            theme: theme,
+          ));
+        case 'custom':
+          final show = widget.glossaryTerm != null || !widget.dictionaryFound;
+          if (show) {
+            sections.add(_section(
+              title: option.title,
+              lines: const [],
+              theme: theme,
+              alwaysShow: true,
+              customBody: _customBody(theme),
+            ));
+          }
+      }
+    }
+    sections.add(_section(
+      title: '笔记',
+      lines: const [],
+      theme: theme,
+      alwaysShow: true,
+      customBody: InkWell(
+        onTap: _editNote,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          child: Text(
+            _note.trim().isEmpty ? '点击编辑' : _note,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: _note.trim().isEmpty ? theme.colorScheme.primary : null,
+            ),
+          ),
+        ),
+      ),
+    ));
+    return sections;
   }
 
   List<_DictLine> get _chinese => _parseDictLines(
@@ -3106,7 +3317,7 @@ class _WordPopupState extends State<_WordPopup> {
         final maxWidth = constraints.maxWidth;
         final maxHeight = constraints.maxHeight;
         final width = _size.width.clamp(240.0, (maxWidth - 16).clamp(240.0, 420.0));
-        final height = _size.height.clamp(140.0, maxHeight * 0.5);
+        final height = _size.height.clamp(140.0, maxHeight * 0.4);
         final maxX = maxWidth - width - 8;
         final maxY = maxHeight - height - 8;
         final initial = _offset ??
@@ -3211,49 +3422,7 @@ class _WordPopupState extends State<_WordPopup> {
                             child: ListView(
                               padding:
                                   const EdgeInsets.fromLTRB(10, 0, 10, 8),
-                              children: [
-                                _section(
-                                  title: '汉语释义',
-                                  lines: _chinese,
-                                  theme: theme,
-                                ),
-                                _section(
-                                  title: '英语释义',
-                                  lines: _english,
-                                  theme: theme,
-                                ),
-                                _section(
-                                  title: '专业释义',
-                                  lines: _professional,
-                                  theme: theme,
-                                ),
-                                _section(
-                                  title: '笔记',
-                                  lines: const [],
-                                  theme: theme,
-                                  alwaysShow: true,
-                                  customBody: InkWell(
-                                    onTap: _editNote,
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 4,
-                                        vertical: 4,
-                                      ),
-                                      child: Text(
-                                        _note.trim().isEmpty
-                                            ? '点击编辑'
-                                            : _note,
-                                        style: theme.textTheme.bodyMedium
-                                            ?.copyWith(
-                                          color: _note.trim().isEmpty
-                                              ? theme.colorScheme.primary
-                                              : null,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
+                              children: _buildSections(theme),
                             ),
                           ),
                         ],
@@ -3269,7 +3438,7 @@ class _WordPopupState extends State<_WordPopup> {
                                 (_size.width + details.delta.dx)
                                     .clamp(240.0, 420.0),
                                 (_size.height + details.delta.dy)
-                                    .clamp(140.0, maxHeight * 0.5),
+                                    .clamp(140.0, maxHeight * 0.4),
                               );
                             });
                           },

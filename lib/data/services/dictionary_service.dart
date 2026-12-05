@@ -121,10 +121,13 @@ class DictionaryService {
   }
 
   DictionaryEntry? _queryInflected(String word) {
+    // exchange 格式为 type:word/type:word，必须按完整 token 匹配，
+    // 否则 had 会命中 haddock、has 会命中 hash。
     final rows = _db!.select(
       'SELECT word, phonetic, translation, definition, exchange '
-      'FROM entries WHERE exchange LIKE ? COLLATE NOCASE LIMIT 1',
-      ['%:$word%'],
+      'FROM entries WHERE exchange LIKE ? COLLATE NOCASE '
+      'OR exchange LIKE ? COLLATE NOCASE LIMIT 1',
+      ['%:$word/%', '%:$word'],
     );
     if (rows.isEmpty) return null;
     final row = rows.first;
