@@ -55,7 +55,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   late double _fontSize;
   late bool _verticalScroll;
   String _chapterTitle = '';
-  Timer? _scrollSaveTimer;
   Timer? _saveThrottle;
   Timer? _toolbarTimer;
   ReaderGestures _gestures = ReaderGestures.defaults();
@@ -68,6 +67,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   int _restoreBlock = 0;
   bool _readyToSave = false;
   bool _interactionLoaded = false;
+  bool _progressLoaded = false;
+  bool _scrollWindowDirty = true;
   bool _entryPrependDone = false;
   bool _allowEntryPrepend = true;
   final GlobalKey _listViewKey = GlobalKey();
@@ -167,7 +168,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _tapTimer?.cancel();
     _autoRepaginateTimer?.cancel();
     unawaited(_restoreBrightness());
-    _scrollSaveTimer?.cancel();
     _saveThrottle?.cancel();
     unawaited(_savePosition());
     _scroll.dispose();
@@ -189,6 +189,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _pendingLocator = locator;
         _restoreBlock = locator.block;
         _allowEntryPrepend = false;
+        _scrollWindowDirty = true;
         _chapterIndex = locator.chapter.clamp(0, doc.chapters.length - 1);
       } else {
         // Legacy epubcfi/canvas data: start from the first page.
@@ -222,9 +223,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         );
         _pendingLocator = null;
       }
+      if (mounted) setState(() => _progressLoaded = true);
     } catch (error) {
       if (mounted) {
-        setState(() => _error = error.toString());
+        setState(() {
+          _error = error.toString();
+          _progressLoaded = true;
+        });
         _finishEntry();
       }
     }
@@ -829,6 +834,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _restoreBlock = locator.block;
     _chapterIndex = locator.chapter;
     _segments = <_ScrollSegment>[];
+    _scrollWindowDirty = true;
     _entryPrependDone = false;
     _allowEntryPrepend = false;
     setState(() {
@@ -961,7 +967,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             Positioned.fill(
               child: _error != null
                   ? Center(child: Text('解析失败：${_error ?? ''}'))
-                  : doc == null || !_interactionLoaded
+                  : doc == null ||
+                          !_interactionLoaded ||
+                          !_progressLoaded
                       ? const _LoadingIndicator()
                       : _verticalScroll
                           ? _buildScroll(doc, theme)
@@ -1917,6 +1925,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   Widget _buildScroll(EpubDocument doc, ThemeData theme) {
+    if (_scrollWindowDirty) {
+      _segments = <_ScrollSegment>[];
+      _scrollWindowDirty = false;
+    }
     if (_pendingLocator != null) {
       final locator = _pendingLocator!;
       _restoreBlock = locator.block;
@@ -1933,13 +1945,23 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (_pendingScrollStart != null) {
       final start = _pendingScrollStart!;
       _pendingScrollStart = null;
-      final old = _scroll;
-      _scroll = ScrollController(initialScrollOffset: start);
-      _scroll.addListener(_onScroll);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        old.dispose();
-        if (mounted) _finishEntry();
-      });
+      if (_scroll.hasClients) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _scroll.hasClients) {
+            _scroll.jumpTo(
+              start.clamp(0.0, _scroll.position.maxScrollExtent),
+            );
+          }
+        });
+      } else {
+        final old = _scroll;
+        _scroll = ScrollController(initialScrollOffset: start);
+        _scroll.addListener(_onScroll);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          old.dispose();
+          if (mounted) _finishEntry();
+        });
+      }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _finishEntry();

@@ -33,10 +33,8 @@ class BookRepository {
   static const _volumePagingKey = 'reader.volume_paging';
   static const _gesturesKey = 'reader.gestures';
   static const _doubleTapKey = 'reader.double_tap_action';
-  static const _continuousNKey = 'translation.continuous_n';
   static const _edgePagingKey = 'reader.edge_paging';
   static const _edgeLeftNextKey = 'reader.edge_left_next';
-  static const _crossChapterKey = 'reader.cross_chapter_scroll';
   static const _showTopKey = 'reader.show_top_info';
   static const _showBottomKey = 'reader.show_bottom_info';
   static const _themeKey = 'reader.theme';
@@ -312,12 +310,6 @@ class BookRepository {
   Future<void> setTranslationMode(String bookId, bool value) =>
       _db.setSetting('translation.mode.$bookId', value ? '1' : '0');
 
-  Future<bool> getCrossChapterScroll() async =>
-      await _db.setting(_crossChapterKey) == '1';
-
-  Future<void> setCrossChapterScroll(bool value) =>
-      _db.setSetting(_crossChapterKey, value ? '1' : '0');
-
   Future<bool> getShowTopInfo() async =>
       await _db.setting(_showTopKey) != '0';
 
@@ -330,14 +322,6 @@ class BookRepository {
   Future<void> setShowBottomInfo(bool value) =>
       _db.setSetting(_showBottomKey, value ? '1' : '0');
 
-  Future<int> getContinuousCount() async {
-    final raw = await _db.setting(_continuousNKey);
-    return (int.tryParse(raw ?? '') ?? 3).clamp(0, 20);
-  }
-
-  Future<void> setContinuousCount(int value) =>
-      _db.setSetting(_continuousNKey, value.clamp(0, 20).toString());
-
   Future<String> getDoubleTapAction() async =>
       await _db.setting(_doubleTapKey) ?? 'translate';
 
@@ -345,9 +329,6 @@ class BookRepository {
       _db.setSetting(_doubleTapKey, value);
 
   Future<String?> getGesturesRaw() => _db.setting(_gesturesKey);
-
-  Future<void> setGesturesRaw(String raw) =>
-      _db.setSetting(_gesturesKey, raw);
 
   Future<String> getThemeId() async =>
       await _db.setting(_themeKey) ?? 'paper';
