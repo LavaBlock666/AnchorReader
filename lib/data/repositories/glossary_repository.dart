@@ -29,6 +29,31 @@ class GlossaryRepository {
     return _hydrate(await _termsQuery(book).get());
   }
 
+  Future<void> updateNoteForWord(
+    String bookId,
+    String word,
+    String note,
+  ) async {
+    final terms = await termsForBook(bookId);
+    GlossaryTerm? match;
+    for (final term in terms) {
+      if (term.source == word) {
+        match = term;
+        break;
+      }
+    }
+    match ??= () {
+      for (final term in terms) {
+        if (term.source.toLowerCase() == word.toLowerCase()) return term;
+      }
+      return null;
+    }();
+    if (match == null) return;
+    await (_db.update(_db.glossaryTerms)
+          ..where((term) => term.id.equals(match!.id)))
+        .write(GlossaryTermsCompanion(note: Value(note.trim())));
+  }
+
   Future<GlossaryTerm> upsert({
     String? id,
     required String? bookId,

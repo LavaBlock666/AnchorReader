@@ -57,10 +57,13 @@ class _WordDetailPageState extends State<WordDetailPage> {
         break;
       }
     }
-    final note = await widget.favoritesRepository.getNote(
+    var note = await widget.favoritesRepository.getNote(
       widget.word,
       bookId: widget.bookId,
     );
+    if (note.trim().isEmpty && term != null) {
+      note = term.note;
+    }
     if (!mounted) return;
     setState(() {
       _entry = entry;

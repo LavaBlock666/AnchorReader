@@ -28,6 +28,12 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
   Future<void> _edit([GlossaryTerm? term]) async {
     final repository = ref.read(glossaryRepositoryProvider);
     final types = await repository.types();
+    final favorites = ref.read(wordFavoritesRepositoryProvider);
+    final favoriteNote = term == null
+        ? ''
+        : await favorites.getNote(term.source, bookId: widget.bookId);
+    final initialNote =
+        favoriteNote.trim().isNotEmpty ? favoriteNote : (term?.note ?? '');
     if (!mounted) return;
     final result = await showDialog<_TermEditResult>(
       context: context,
@@ -38,6 +44,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
         collectionName: widget.collectionName,
         repository: repository,
         types: types,
+        initialNote: initialNote,
       ),
     );
     if (result == null) return;
@@ -332,6 +339,7 @@ class _TermEditorDialog extends StatefulWidget {
     required this.collectionName,
     required this.repository,
     required this.types,
+    required this.initialNote,
   });
 
   final GlossaryTerm? term;
@@ -340,6 +348,7 @@ class _TermEditorDialog extends StatefulWidget {
   final String? collectionName;
   final GlossaryRepository repository;
   final List<TermTypeDef> types;
+  final String initialNote;
 
   @override
   State<_TermEditorDialog> createState() => _TermEditorDialogState();
@@ -367,7 +376,7 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     final term = widget.term;
     _source = TextEditingController(text: term?.source ?? '');
     _target = TextEditingController(text: term?.target ?? '');
-    _note = TextEditingController(text: term?.note ?? '');
+    _note = TextEditingController(text: widget.initialNote);
     _variants = TextEditingController(text: term?.variants.join(', ') ?? '');
     _types = List<TermTypeDef>.from(widget.types);
     _typeKey = term?.typeKey ?? 'character';
