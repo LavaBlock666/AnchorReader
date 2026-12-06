@@ -77,7 +77,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
     final term = _term;
     final children = <Widget>[
       Text(
-        entry?.word ?? widget.word,
+        widget.word,
         style: theme.textTheme.headlineSmall
             ?.copyWith(fontWeight: FontWeight.w700),
       ),
@@ -118,7 +118,12 @@ class _WordDetailPageState extends State<WordDetailPage> {
       addSection('术语库', body);
     }
 
-    if ((entry?.translation ?? '').isNotEmpty) {
+    final hideDictionaryForCase = term != null &&
+        term.caseSensitive &&
+        entry != null &&
+        term.source != entry.word;
+
+    if (!hideDictionaryForCase && (entry?.translation ?? '').isNotEmpty) {
       addSection('汉语释义', [
         for (final line in entry!.translation.split('\n'))
           if (line.trim().isNotEmpty)
@@ -129,7 +134,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
       ]);
     }
 
-    if ((entry?.definition ?? '').isNotEmpty) {
+    if (!hideDictionaryForCase && (entry?.definition ?? '').isNotEmpty) {
       addSection('英语释义', [
         for (final line in entry!.definition.split('\n'))
           if (line.trim().isNotEmpty)
