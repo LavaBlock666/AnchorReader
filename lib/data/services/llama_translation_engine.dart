@@ -52,6 +52,11 @@ class LlamaTranslationEngine {
     return completion.text.trim();
   }
 
+  /// 停止当前生成；底层引擎会把未完成的流标记为取消。
+  void cancelGeneration() {
+    _engine?.cancelGeneration();
+  }
+
   Future<void> dispose() async {
     final engine = _engine;
     _engine = null;

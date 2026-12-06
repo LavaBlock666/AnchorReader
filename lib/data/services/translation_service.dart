@@ -80,7 +80,8 @@ class TranslationService {
       onProgress: (fraction) => onStatus?.call('加载本地模型', fraction),
     );
     _modelFile = file;
-    _modelId = '${file.length}';
+    final modified = file.lastModifiedSync().millisecondsSinceEpoch;
+    _modelId = '${file.path}|$modified|${file.length()}';
     return file;
   }
 
@@ -196,10 +197,17 @@ class TranslationService {
       }
 
       onProgress?.call(index, blocks.length, '本地推理');
-      final raw = await _engine.translate(user: prompt.user).timeout(
-        const Duration(seconds: 90),
-        onTimeout: () => throw TimeoutException('单段翻译超时（90 秒）'),
-      );
+      late final String raw;
+      try {
+        raw = await _engine.translate(user: prompt.user).timeout(
+          const Duration(seconds: 90),
+        );
+      } on TimeoutException {
+        // 让底层生成停止，避免下一段与旧生成并发使用同一引擎。
+        _engine.cancelGeneration();
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        throw TimeoutException('单段翻译超时（90 秒）');
+      }
       if (raw.trim().isEmpty) {
         throw StateError('模型返回空译文（第 ${index + 1} 段）。');
       }
@@ -253,6 +261,11 @@ class TranslationService {
     if (translationId.isEmpty || clean.isEmpty) return;
     await _translations.saveUserEdit(translationId, clean);
   }
+
+  Future<void> clearBookCache(String bookId) =>
+      _translations.clearBook(bookId);
+
+  Future<void> clearAllCache() => _translations.clearAll();
 
   Future<void> dispose() => _engine.dispose();
 }

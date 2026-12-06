@@ -1552,6 +1552,22 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
+                title: const Text('清理本书译文缓存'),
+                trailing: const Icon(Icons.delete_sweep_outlined),
+                onTap: () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  await widget.translationService.clearBookCache(widget.book.id);
+                  if (!mounted) return;
+                  setState(() {
+                    _translations.clear();
+                  });
+                  messenger.showSnackBar(
+                    const SnackBar(content: Text('已清理本书译文缓存')),
+                  );
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
                 title: const Text('查词菜单'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () async {
@@ -2523,7 +2539,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _translations.removeWhere((key, _) {
       final parts = key.split(':');
       if (parts.length < 3) return true;
-      final chapter = int.tryParse(parts[1]);
+      final chapter = parts.length > 2 ? int.tryParse(parts[2]) : null;
       if (chapter == null) return true;
       return (chapter - _chapterIndex).abs() > 6;
     });
@@ -3805,8 +3821,6 @@ class _WordPopupState extends State<_WordPopup> {
                                       ),
                                     ),
                                   IconButton(
-                                    tooltip:
-                                        _saved ? '取消收藏' : '加入已收藏单词',
                                     visualDensity: VisualDensity.compact,
                                     onPressed: () async {
                                       final next = await widget

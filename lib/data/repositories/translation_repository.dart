@@ -47,6 +47,16 @@ class TranslationRepository {
     );
   }
 
+  Future<void> clearBook(String bookId) async {
+    await (_db.delete(_db.translations)
+          ..where((t) => t.bookId.equals(bookId)))
+        .go();
+  }
+
+  Future<void> clearAll() async {
+    await _db.delete(_db.translations).go();
+  }
+
   Future<void> saveUserEdit(String id, String targetText) async {
     await (_db.update(_db.translations)..where((t) => t.id.equals(id))).write(
       TranslationsCompanion(
