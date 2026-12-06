@@ -104,20 +104,9 @@ class _WordDetailPageState extends State<WordDetailPage> {
     }
 
     if (term != null) {
-      final body = <Widget>[
+      addSection('术语库', [
         Text(term.target, style: theme.textTheme.bodyLarge),
-        if (term.note.trim().isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              term.note,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ),
-      ];
-      addSection('术语库', body);
+      ]);
     }
 
     final hideDictionaryForCase = term != null &&
