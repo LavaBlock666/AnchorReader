@@ -17,6 +17,7 @@ class SettingsPage extends ConsumerStatefulWidget {
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   late Future<ModelStatus> _status;
   bool _importing = false;
+  int _section = 0;
 
   @override
   void initState() {
@@ -51,134 +52,196 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: widget.embedded
-          ? null
-          : AppBar(
-        title: const Text('设置与诊断'),
-        actions: [
-          IconButton(
+      appBar: widget.embedded ? null : AppBar(title: const Text('设置')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
+            child: Row(
+              children: [
+                for (var i = 0; i < 3; i++) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  ChoiceChip(
+                    label: Text(['阅读设置', '词典设置', '翻译设置'][i]),
+                    selected: _section == i,
+                    onSelected: (_) => setState(() => _section = i),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          Expanded(
+            child: IndexedStack(
+              index: _section,
+              children: [
+                _readingPanel(context),
+                _dictionaryPanel(context),
+                _translationPanel(context),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _readingPanel(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+      children: const [
+        _Section(
+          title: '阅读设置',
+          children: [
+            Text('字体、字号、主题、行距、边距、翻页方式等后续集中到这里。'),
+            SizedBox(height: 8),
+            Text('当前可在阅读器内点击右上角“阅读设置”进行调整。'),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _dictionaryPanel(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+      children: const [
+        _Section(
+          title: '词典设置',
+          children: [
+            _KeyValueRow('内置词典', 'ECDICT 迷你库'),
+            _KeyValueRow('词条数', '57,841'),
+            SizedBox(height: 8),
+            Text('词典导入、更新、查词菜单等后续接入。'),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _translationPanel(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+      children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: IconButton(
             tooltip: '刷新模型状态',
             onPressed: _refresh,
             icon: const Icon(Icons.refresh_rounded),
           ),
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-        children: [
-          _Section(
-            title: '本地模型',
-            children: [
-              FutureBuilder<ModelStatus>(
-                future: _status,
-                builder: (context, snapshot) {
-                  final status = snapshot.data;
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const _KeyValueRow('模型', ModelManager.modelFileName),
-                      const _KeyValueRow('量化', 'Q8_0 · 1.78 GiB'),
-                      const _KeyValueRow('架构', 'hunyuan-dense · 32 层'),
-                      const _KeyValueRow(
-                        '运行时',
-                        'llamadart 0.23.1 / llama.cpp',
+        ),
+        _Section(
+          title: '本地模型',
+          children: [
+            FutureBuilder<ModelStatus>(
+              future: _status,
+              builder: (context, snapshot) {
+                final status = snapshot.data;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const _KeyValueRow('模型', ModelManager.modelFileName),
+                    const _KeyValueRow('量化', 'Q8_0 · 1.78 GiB'),
+                    const _KeyValueRow('架构', 'hunyuan-dense · 32 层'),
+                    const _KeyValueRow(
+                      '运行时',
+                      'llamadart 0.23.1 / llama.cpp',
+                    ),
+                    _KeyValueRow(
+                      '状态',
+                      snapshot.connectionState == ConnectionState.waiting
+                          ? '检查中…'
+                          : status?.exists == true
+                          ? '已找到 · ${status!.sizeLabel}'
+                          : '未找到',
+                    ),
+                    if (status != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        status.file.path,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                        ),
                       ),
-                      _KeyValueRow(
-                        '状态',
-                        snapshot.connectionState == ConnectionState.waiting
-                            ? '检查中…'
-                            : status?.exists == true
-                            ? '已找到 · ${status!.sizeLabel}'
-                            : '未找到',
-                      ),
-                      if (status != null) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          status.file.path,
-                          style: const TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 11,
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: _importing ? null : _importModel,
+                            icon: _importing
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.file_open_rounded),
+                            label: Text(
+                              _importing ? '导入中…' : '导入 GGUF 模型',
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            FilledButton.icon(
-                              onPressed: _importing ? null : _importModel,
-                              icon: _importing
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
-                                  : const Icon(Icons.file_open_rounded),
-                              label: Text(
-                                _importing ? '导入中…' : '导入 GGUF 模型',
-                              ),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: () {
-                                Clipboard.setData(
-                                  ClipboardData(text: status.file.path),
-                                );
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('路径已复制')),
-                                );
-                              },
-                              icon: const Icon(Icons.copy_rounded),
-                              label: const Text('复制路径'),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '开发期也可 adb push 到 /data/local/tmp/，应用会依次查找；模型不会打包进 APK。',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              Clipboard.setData(
+                                ClipboardData(text: status.file.path),
+                              );
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('路径已复制')),
+                              );
+                            },
+                            icon: const Icon(Icons.copy_rounded),
+                            label: const Text('复制路径'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '开发期也可 adb push 到 /data/local/tmp/，应用会依次查找；模型不会打包进 APK。',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     ],
-                  );
-                },
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          _Section(
-            title: '注入预算（硬限制）',
-            children: const [
-              _KeyValueRow('世界书摘要', '≤ 1000 字符'),
-              _KeyValueRow('章节上下文', '≤ 2000 字符'),
-              _KeyValueRow('本段术语', '≤ 10 条'),
-              _KeyValueRow('单条术语', '≤ 150 字符'),
-              SizedBox(height: 8),
-              Text('P0.2 只启用术语注入；世界书与章节上下文在 P1 接入。'),
-            ],
-          ),
-          const SizedBox(height: 16),
-          _Section(
-            title: '离线与隐私',
-            children: const [
-              Text('默认不发起外部网络请求，不使用付费 API，不需要 API Key。'),
-              SizedBox(height: 6),
-              Text('原始 EPUB 不被改写；标注/译文/术语写入独立数据库。'),
-            ],
-          ),
-          const SizedBox(height: 16),
-          _Section(
-            title: '许可证',
-            children: const [
-              _KeyValueRow('Flutter', 'BSD-3-Clause'),
-              _KeyValueRow('llamadart', 'MIT'),
-              _KeyValueRow('llama.cpp', 'MIT'),
-              _KeyValueRow('Hy-MT3', 'Apache-2.0'),
-            ],
-          ),
-        ],
-      ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        _Section(
+          title: '注入预算（硬限制）',
+          children: const [
+            _KeyValueRow('世界书摘要', '≤ 1000 字符'),
+            _KeyValueRow('章节上下文', '≤ 2000 字符'),
+            _KeyValueRow('本段术语', '≤ 10 条'),
+            _KeyValueRow('单条术语', '≤ 150 字符'),
+            SizedBox(height: 8),
+            Text('当前只启用术语注入；世界书与章节上下文后续接入。'),
+          ],
+        ),
+        const SizedBox(height: 16),
+        _Section(
+          title: '离线与隐私',
+          children: const [
+            Text('默认不发起外部网络请求，不使用付费 API，不需要 API Key。'),
+            SizedBox(height: 6),
+            Text('原始 EPUB 不被改写；标注/译文/术语写入独立数据库。'),
+          ],
+        ),
+        const SizedBox(height: 16),
+        _Section(
+          title: '许可证',
+          children: const [
+            _KeyValueRow('Flutter', 'BSD-3-Clause'),
+            _KeyValueRow('llamadart', 'MIT'),
+            _KeyValueRow('llama.cpp', 'MIT'),
+            _KeyValueRow('Hy-MT3', 'Apache-2.0'),
+          ],
+        ),
+      ],
     );
   }
 }
