@@ -5,6 +5,7 @@ import '../../app/providers.dart';
 import '../../data/repositories/glossary_repository.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/term_type.dart';
+import '../favorites/word_note_page.dart';
 
 class GlossaryPage extends ConsumerStatefulWidget {
   const GlossaryPage({
@@ -226,7 +227,12 @@ class _TermCard extends StatelessWidget {
                   ),
                   if (term.note.trim().isNotEmpty) ...[
                     const SizedBox(height: 3),
-                    Text(term.note, style: theme.textTheme.bodySmall),
+                    Text(
+                      term.note,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
                   ],
                   if (term.attributeSummary.isNotEmpty) ...[
                     const SizedBox(height: 3),
@@ -356,7 +362,7 @@ class _TermEditorDialog extends StatefulWidget {
 class _TermEditorDialogState extends State<_TermEditorDialog> {
   late final TextEditingController _source;
   late final TextEditingController _target;
-  late final TextEditingController _note;
+  late String _note;
   late final TextEditingController _variants;
   final Map<String, TextEditingController> _attributeControllers = {};
   final Map<String, List<String>> _optionValues = {};
@@ -375,7 +381,7 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     final term = widget.term;
     _source = TextEditingController(text: term?.source ?? '');
     _target = TextEditingController(text: term?.target ?? '');
-    _note = TextEditingController(text: widget.initialNote);
+    _note = widget.initialNote;
     _variants = TextEditingController(text: term?.variants.join(', ') ?? '');
     _types = List<TermTypeDef>.from(widget.types);
     _typeKey = term?.typeKey ?? 'character';
@@ -391,7 +397,6 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
   void dispose() {
     _source.dispose();
     _target.dispose();
-    _note.dispose();
     _variants.dispose();
     for (final controller in _attributeControllers.values) {
       controller.dispose();
@@ -552,6 +557,17 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
     return result;
   }
 
+  Future<void> _editNote() async {
+    final word = _source.text.trim().isEmpty ? '术语' : _source.text.trim();
+    final result = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        builder: (_) => WordNotePage(word: word, initialNote: _note),
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() => _note = result);
+  }
+
   Future<void> _save() async {
     final source = _source.text.trim();
     final target = _target.text.trim();
@@ -570,7 +586,7 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
           typeKey: _typeKey,
           typeLabel: _typeLabel,
           scope: _scope,
-          note: _note.text.trim(),
+          note: _note.trim(),
           caseSensitive: _caseSensitive,
           attributes: attributes,
           variants: _variants.text
@@ -675,9 +691,21 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
                   ),
                 ),
               ],
-              TextField(
-                controller: _note,
-                decoration: const InputDecoration(labelText: '笔记（可选）'),
+              InkWell(
+                onTap: _editNote,
+                borderRadius: BorderRadius.circular(4),
+                child: InputDecorator(
+                  decoration: const InputDecoration(
+                    labelText: '笔记（可选）',
+                    suffixIcon: Icon(Icons.edit_note),
+                  ),
+                  child: Text(
+                    _note.trim().isEmpty ? '点击编辑笔记' : _note,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
               ),
               TextField(
                 controller: _variants,
