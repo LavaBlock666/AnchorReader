@@ -430,7 +430,7 @@ class _IntroCard extends StatelessWidget {
           const SizedBox(height: 10),
           Text(
             'EPUB 原文阅读 · 本地 GGUF 翻译 · 术语选择性注入。'
-            'P0.2 已验证模型加载、术语注入与译文缓存。',
+            'P0.8 已完成查词、术语库、已收藏单词与本地翻译。',
             style: theme.textTheme.bodyMedium?.copyWith(
               color: const Color(0xFFF6F0E4).withValues(alpha: 0.72),
             ),
@@ -738,17 +738,17 @@ class _MilestoneCard extends StatelessWidget {
                 const Icon(Icons.check_circle_outline_rounded, size: 20),
                 const SizedBox(width: 8),
                 Text(
-                  'P0.2 验收链路',
+                  'P0.8 能力',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            const _CheckLine('Drift schema v2 迁移保留书架与 CFI'),
-            const _CheckLine('类型化术语、本书/本合集作用域、错误变体'),
-            const _CheckLine('当前页本地翻译，术语注入 ≤ 10 条'),
-            const _CheckLine('译文缓存；修改术语后自动失效'),
-            const _CheckLine('16GB Redmi K70 真机验证'),
+            const _CheckLine('自绘阅读器 · 分页/滚动 · 进度恢复'),
+            const _CheckLine('ECDICT 查词 · 词形/难度 · 术语库匹配'),
+            const _CheckLine('已收藏单词 · 笔记 · 全屏详情'),
+            const _CheckLine('本地翻译 · 术语注入 · 译文缓存'),
+            const _CheckLine('正式签名 · 竖屏锁定 · EPUB 导入校验'),
           ],
         ),
       ),

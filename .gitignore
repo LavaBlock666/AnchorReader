@@ -70,3 +70,6 @@ __pycache__/
 
 # Local ECDICT source CSV (not distributed)
 /dict/
+
+# Release artifacts
+/dist/
