@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
+import '../../core/widgets/fixed_viewport.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_repository.dart';
 import '../../data/services/epub_parser_service.dart';
@@ -1784,11 +1785,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Future<void> _openGlossary() async {
     await _withToolbarPinned(() => Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => GlossaryPage(
-          bookId: widget.book.id,
-          bookTitle: widget.book.title,
-          collectionId: widget.book.collectionId,
-          collectionName: widget.book.collectionName,
+        builder: (_) => FixedViewport(
+          child: GlossaryPage(
+            bookId: widget.book.id,
+            bookTitle: widget.book.title,
+            collectionId: widget.book.collectionId,
+            collectionName: widget.book.collectionName,
+          ),
         ),
       ),
     ));

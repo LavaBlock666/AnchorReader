@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/fixed_viewport.dart';
 import '../../core/db/app_database.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/services/book_import_service.dart';
@@ -99,18 +100,17 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         transitionDuration: Duration.zero,
         reverseTransitionDuration: Duration.zero,
         pageBuilder: (context, animation, secondaryAnimation) =>
-            MediaQuery.removeViewInsets(
-          context: context,
+            FixedViewport(
           child: CanvasReaderPage(
-          book: book,
+            book: book,
           repository: repository,
           translationService: ref.read(translationServiceProvider),
           dictionaryService: ref.read(dictionaryServiceProvider),
           favoritesRepository: ref.read(wordFavoritesRepositoryProvider),
           glossaryRepository: ref.read(glossaryRepositoryProvider),
           initialFontSize: settings[0] as double,
-          initialVerticalScroll: settings[1] as bool,
-        ),
+            initialVerticalScroll: settings[1] as bool,
+          ),
         ),
       ),
     );
@@ -779,3 +779,5 @@ class _CheckLine extends StatelessWidget {
     );
   }
 }
+
+

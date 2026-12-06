@@ -86,6 +86,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
   Widget build(BuildContext context) {
     final terms = ref.watch(glossaryTermsProvider(widget.bookId));
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
