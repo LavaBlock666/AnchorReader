@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/palette.dart';
 import '../../app/providers.dart';
 import '../../core/widgets/fixed_viewport.dart';
 import '../../core/db/app_database.dart';
@@ -281,18 +282,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final shelf = ref.watch(shelfProvider);
     final collections =
         ref.watch(collectionsProvider).asData?.value ?? const <CollectionRow>[];
-    final currentBook = shelf.asData?.value.isNotEmpty == true
-        ? shelf.asData!.value.first
-        : null;
-    final tabColor =
-        currentBook == null ? const Color(0xFF241C14) : _coverColor(currentBook);
+    final colors = AnchorColors.of(context);
     return Scaffold(
       appBar: PreferredSize(
         preferredSize: Size.fromHeight(
           62 + MediaQuery.paddingOf(context).top,
         ),
         child: Container(
-          color: tabColor,
+          color: colors.brand,
           child: SafeArea(
             bottom: false,
             child: SizedBox(
@@ -300,10 +297,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               child: Row(
                 children: [
                   const SizedBox(width: 18),
-                  const Text(
+                  Text(
                     'AnchorReader',
                     style: TextStyle(
-                      color: Color(0xFFF6F0E4),
+                      color: colors.onBrand,
                       fontSize: 20,
                       fontWeight: FontWeight.w800,
                     ),
@@ -476,6 +473,7 @@ class _HomeTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = AnchorColors.of(context);
     return InkWell(
       onTap: onTap,
       child: AnimatedContainer(
@@ -500,7 +498,7 @@ class _HomeTab extends StatelessWidget {
                 size: 28,
                 color: selected
                     ? theme.colorScheme.onSurface
-                    : const Color(0xFFF6F0E4).withValues(alpha: 0.75),
+                    : colors.onBrand.withValues(alpha: 0.75),
               ),
               if (selected) ...[
                 const SizedBox(width: 6),
@@ -521,14 +519,7 @@ class _HomeTab extends StatelessWidget {
 }
 
 Color _coverColor(ShelfBook book) {
-  const palette = <Color>[
-    Color(0xFF8A5A35),
-    Color(0xFF3F5D55),
-    Color(0xFF5A4B6B),
-    Color(0xFF6B3A3A),
-    Color(0xFF2F4F6F),
-    Color(0xFF6B5A2F),
-  ];
+  const palette = AppPalette.coverColors;
   final seed = book.sha256.isEmpty ? book.title : book.sha256;
   final hash = seed.codeUnits.fold<int>(0, (value, unit) => value + unit);
   return palette[hash % palette.length];

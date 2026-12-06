@@ -8,6 +8,7 @@ import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
+import '../../app/palette.dart';
 import '../../core/widgets/fixed_viewport.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_repository.dart';
@@ -2278,7 +2279,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           text: runText,
           recognizer: recognizer,
           style: TextStyle(
-            color: theme.colorScheme.primary,
+            color: AnchorColors.of(context).brand,
             decoration: TextDecoration.underline,
             fontWeight: inline.bold ? FontWeight.bold : null,
             fontStyle: inline.italic ? FontStyle.italic : null,

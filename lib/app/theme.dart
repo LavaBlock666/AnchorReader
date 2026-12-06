@@ -1,21 +1,24 @@
 import 'package:material_ui/material_ui.dart';
 
-ThemeData buildAnchorTheme() {
-  const ink = Color(0xFF2B2118);
-  const paper = Color(0xFFF6F0E4);
-  const accent = Color(0xFF8A5A35);
+import 'palette.dart';
+
+ThemeData buildAnchorTheme({AnchorColors colors = AnchorColors.light}) {
+  final ink = colors.ink;
+  final paper = colors.paper;
+  final accent = colors.brand;
 
   final scheme = ColorScheme.fromSeed(
     seedColor: accent,
     brightness: Brightness.light,
     surface: paper,
-  );
+  ).copyWith(primary: accent, onPrimary: paper);
 
   return ThemeData(
     useMaterial3: true,
+    extensions: <ThemeExtension<dynamic>>[colors],
     colorScheme: scheme,
     scaffoldBackgroundColor: paper,
-    textTheme: const TextTheme(
+    textTheme: TextTheme(
       headlineMedium: TextStyle(
         color: ink,
         fontWeight: FontWeight.w700,
@@ -25,7 +28,7 @@ ThemeData buildAnchorTheme() {
       bodyLarge: TextStyle(color: ink, height: 1.55),
       bodyMedium: TextStyle(color: ink, height: 1.45),
     ),
-    appBarTheme: const AppBarTheme(
+    appBarTheme: AppBarTheme(
       backgroundColor: paper,
       foregroundColor: ink,
       elevation: 0,

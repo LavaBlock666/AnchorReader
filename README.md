@@ -132,6 +132,7 @@ $env:JAVA_HOME = "D:\Java\JDK21"
 - [P0.4 滚动模式](docs/p0.4-report.md)
 - [P0.5–P0.7 历史整理](docs/p0.5-p0.7-report.md)
 - [P0.8 发布整理](docs/p0.8-report.md)
+- [调色板](docs/palette.md)
 - [P1.0 主页清理](docs/p1.0-report.md)
 - [P1.1 主页导航与导入](docs/p1.1-report.md)
 - [后续开发规划 / P1.x](docs/roadmap.md)
