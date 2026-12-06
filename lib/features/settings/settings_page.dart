@@ -57,17 +57,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
-            child: Row(
-              children: [
-                for (var i = 0; i < 3; i++) ...[
-                  if (i > 0) const SizedBox(width: 8),
-                  ChoiceChip(
-                    label: Text(['阅读设置', '词典设置', '翻译设置'][i]),
-                    selected: _section == i,
-                    onSelected: (_) => setState(() => _section = i),
-                  ),
-                ],
+            child: SegmentedButton<int>(
+              expandedInsets: EdgeInsets.zero,
+              segments: const [
+                ButtonSegment(value: 0, label: Text('阅读设置')),
+                ButtonSegment(value: 1, label: Text('词典设置')),
+                ButtonSegment(value: 2, label: Text('翻译设置')),
               ],
+              selected: {_section},
+              onSelectionChanged: (values) =>
+                  setState(() => _section = values.first),
             ),
           ),
           Expanded(
