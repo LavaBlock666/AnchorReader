@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/reader/epub_document.dart';
+import '../../domain/reader/first_line_indent.dart';
 
 class PagedEntry {
   const PagedEntry({
@@ -10,6 +11,7 @@ class PagedEntry {
     this.translation = false,
     this.startsParagraph = true,
     this.startOffset = 0,
+    this.spacingBefore = 0,
   });
 
   final EpubBlock block;
@@ -18,6 +20,7 @@ class PagedEntry {
   final bool translation;
   final bool startsParagraph;
   final int startOffset;
+  final double spacingBefore;
 }
 
 class ChapterPage {
@@ -40,6 +43,8 @@ class ChapterPaginator {
     required double width,
     required double height,
     required double gap,
+    required double Function(EpubBlock) indentEmFor,
+    required double Function(EpubBlock) paragraphSpacingFor,
     bool keepTranslationTogether = true,
   }) {
     if (width <= 40 || height <= 40) {
@@ -50,27 +55,40 @@ class ChapterPaginator {
     var used = 0.0;
     var firstBlock = 0;
 
-    void flush() {
+    void flush(int nextFirstBlock) {
       if (entries.isEmpty) return;
       pages.add(ChapterPage(entries: entries, firstBlock: firstBlock));
       entries = <PagedEntry>[];
       used = 0;
+      firstBlock = nextFirstBlock;
     }
 
     for (var index = 0; index < blocks.length; index++) {
       final block = blocks[index];
+      final paragraphSpacing = paragraphSpacingFor(block);
+
       if (block.type == EpubBlockType.image) {
-        final imageHeight = _imageDisplayHeight(block, width) + 16 + 14;
-        if (used + imageHeight > height && entries.isNotEmpty) {
-          flush();
-          firstBlock = index;
+        final imageHeight = _imageDisplayHeight(block, width) + 16;
+        if (entries.isNotEmpty) {
+          if (used + paragraphSpacing + imageHeight > height) {
+            flush(index);
+          } else {
+            used += paragraphSpacing;
+          }
         }
-        entries.add(PagedEntry(block: block, index: index, text: ''));
-        used += imageHeight + gap;
+        entries.add(PagedEntry(
+          block: block,
+          index: index,
+          text: '',
+          spacingBefore: entries.isEmpty ? 0 : paragraphSpacing,
+        ));
+        used += imageHeight;
         final translated = translations[index];
         if (translated != null) {
           final tHeight = _measure(translated, translationStyle, width - 30) + 30;
-          if (used + tHeight > height) flush();
+          if (entries.isNotEmpty && used + tHeight > height) {
+            flush(index);
+          }
           entries.add(
             PagedEntry(
               block: block,
@@ -81,86 +99,67 @@ class ChapterPaginator {
           );
           used += tHeight;
         }
-        if (used >= height) flush();
         continue;
       }
 
       final style = styleFor(block);
-      final blockOuterPadding =
-          14 + block.marginTopEm * (style.fontSize ?? 16);
-      var remaining = block.text.trim();
-      if (remaining.isEmpty) continue;
-      var startsParagraph = true;
-      var consumed = 0;
-      var guard = 0;
-      while (remaining.isNotEmpty) {
-        guard++;
-        if (guard > 500) {
-          remaining = '';
-          break;
+      final text = block.text;
+      if (text.trim().isEmpty) continue;
+      final indentEm = indentEmFor(block);
+      final indent = firstLineIndentText(indentEm);
+      final painter = TextPainter(
+        text: TextSpan(text: '$indent$text', style: style),
+        textDirection: TextDirection.ltr,
+        maxLines: null,
+      )..layout(maxWidth: width);
+      final metrics = painter.computeLineMetrics();
+      if (metrics.isEmpty) continue;
+
+      if (entries.isNotEmpty) {
+        if (used + paragraphSpacing + metrics.first.height > height) {
+          flush(index);
+        } else {
+          used += paragraphSpacing;
         }
-        final available = height -
-            used -
-            (entries.isEmpty ? 0 : gap) -
-            blockOuterPadding;
-        if (available < style.fontSize! * 1.4) {
-          flush();
-          firstBlock = index;
-          continue;
-        }
-        var piece = _fitPrefix(remaining, style, width, available);
-        if (piece.isEmpty) {
-          if (entries.isEmpty) {
-            piece = remaining.length > 60
-                ? remaining.substring(0, 60)
-                : remaining;
-          } else {
-            flush();
-            firstBlock = index;
-            continue;
-          }
-        }
-        final rest = remaining.substring(piece.length).trimLeft();
-        final translated = translations[index];
-        if (keepTranslationTogether && rest.isEmpty && translated != null) {
-          final tHeight =
-              _measure(translated, translationStyle, width - 30) + 30;
-          if (entries.isNotEmpty &&
-              used +
-                  _measure(piece, style, width) +
-                  blockOuterPadding +
-                  gap +
-                  tHeight >
-              height) {
-            flush();
-            firstBlock = index;
-            continue;
-          }
+      }
+
+      var y = 0.0;
+      var lineIndex = 0;
+      for (final metric in metrics) {
+        final position =
+            painter.getPositionForOffset(Offset(0, y + metric.height / 2));
+        final range = painter.getLineBoundary(position);
+        var lineStart = range.start;
+        var lineEnd = range.end;
+        lineStart = (lineStart - indent.length).clamp(0, text.length);
+        lineEnd = (lineEnd - indent.length).clamp(0, text.length);
+        lineEnd = lineEnd.clamp(lineStart, text.length);
+        y += metric.height;
+        lineIndex++;
+        if (lineEnd <= lineStart) continue;
+        if (entries.isNotEmpty && used + metric.height > height) {
+          flush(index);
         }
         entries.add(
           PagedEntry(
             block: block,
             index: index,
-            text: piece,
-            startsParagraph: startsParagraph,
-            startOffset: consumed,
+            text: text.substring(lineStart, lineEnd),
+            startsParagraph: lineIndex == 1,
+            startOffset: lineStart,
+            spacingBefore: lineIndex == 1
+                ? (entries.isEmpty ? 0 : paragraphSpacing)
+                : 0,
           ),
         );
-        consumed += piece.length;
-        startsParagraph = false;
-        used += _measure(piece, style, width) + blockOuterPadding + gap;
-        remaining = rest;
-        if (remaining.isNotEmpty) {
-          flush();
-          firstBlock = index;
-        }
+        used += metric.height;
       }
+
       final translated = translations[index];
       if (translated != null) {
         final tHeight = _measure(translated, translationStyle, width - 30) + 30;
-        if (used + tHeight > height) {
-          flush();
-          firstBlock = index;
+        if (entries.isNotEmpty && used + tHeight > height) {
+          flush(index);
         }
         entries.add(
           PagedEntry(
@@ -170,10 +169,10 @@ class ChapterPaginator {
             translation: true,
           ),
         );
-        used += tHeight + gap;
+        used += tHeight;
       }
     }
-    flush();
+    flush(blocks.length - 1);
     if (pages.isEmpty) {
       pages.add(const ChapterPage(entries: [], firstBlock: 0));
     }
@@ -190,26 +189,6 @@ class ChapterPaginator {
       return natural.clamp(40.0, 420.0);
     }
     return 220;
-  }
-
-  String _fitPrefix(String text, TextStyle style, double width, double height) {
-    if (_measure(text, style, width) <= height) return text;
-    var low = 0;
-    var high = text.length;
-    while (low < high) {
-      final mid = (low + high + 1) ~/ 2;
-      if (_measure(text.substring(0, mid), style, width) <= height) {
-        low = mid;
-      } else {
-        high = mid - 1;
-      }
-    }
-    if (low <= 0) return '';
-    var cut = low;
-    final boundary = text.lastIndexOf(RegExp(r'\s'), cut);
-    if (boundary > cut ~/ 2) cut = boundary;
-    if (cut <= 0) return '';
-    return text.substring(0, cut).trim();
   }
 
   double _measure(String text, TextStyle style, double width) {

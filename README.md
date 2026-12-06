@@ -139,5 +139,6 @@ $env:JAVA_HOME = "D:\Java\JDK21"
 - [P1.3 翻页排版](docs/p1.3-report.md)
 - [P1.4+ 排版与分页重写规划](docs/p1.4-typography-pagination-plan.md)
 - [P1.4.1 排版设置基础](docs/p1.4.1-report.md)
+- [P1.4.2 分页引擎 v2](docs/p1.4.2-report.md)
 - [后续开发规划 / P1.x](docs/roadmap.md)
 - [1.0.1 发布说明](docs/release-1.0.1.md)

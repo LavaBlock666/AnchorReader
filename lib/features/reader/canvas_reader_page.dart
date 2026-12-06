@@ -23,6 +23,7 @@ import '../settings/typography_controls.dart';
 import '../../data/services/translation_queue.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/reader/epub_document.dart';
+import '../../domain/reader/first_line_indent.dart';
 import '../../domain/reader/reader_interaction.dart';
 import '../../domain/reader/lookup_menu.dart';
 import '../../domain/reader/typography_settings.dart';
@@ -598,25 +599,25 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     Offset globalPosition,
     String fullText,
     int sliceStart, {
-    bool leadingIndent = false,
+    int leadingIndentChars = 0,
   }) {
     final paragraph = _findParagraph(tapContext.findRenderObject());
     if (paragraph == null) return null;
     final local = paragraph.globalToLocal(globalPosition);
     final position = paragraph.getPositionForOffset(local);
-    // WidgetSpan 缩进在 RenderParagraph 里占 1 个字符位，映射回文本时要减掉。
+    // 首行缩进使用 Unicode 空格，映射回原文时要减去缩进字符数。
     final paragraphOffset =
-        position.offset - (leadingIndent ? 1 : 0) + sliceStart;
+        position.offset - leadingIndentChars + sliceStart;
     final range = _wordRangeAtOffset(fullText, paragraphOffset);
     if (range == null) return null;
     final word = fullText.substring(range.start, range.end);
     if (!RegExp('[A-Za-z]').hasMatch(word)) return null;
 
     final selection = TextSelection(
-      baseOffset: (range.start - sliceStart + (leadingIndent ? 1 : 0))
-          .clamp(0, fullText.length + 1),
-      extentOffset: (range.end - sliceStart + (leadingIndent ? 1 : 0))
-          .clamp(0, fullText.length + 1),
+      baseOffset: (range.start - sliceStart + leadingIndentChars)
+          .clamp(0, fullText.length + leadingIndentChars),
+      extentOffset: (range.end - sliceStart + leadingIndentChars)
+          .clamp(0, fullText.length + leadingIndentChars),
     );
     final boxes = paragraph.getBoxesForSelection(selection);
     final overlayBox =
@@ -1490,7 +1491,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   Future<void> _updateTypography(TypographySettings settings) async {
-    setState(() => _typography = settings);
+    final locator = _verticalScroll ? null : _captureLocator();
+    setState(() {
+      _typography = settings;
+      if (locator != null) _pendingLocator = locator;
+      _pagingRevision = -1;
+    });
     await widget.repository.setTypography(settings);
   }
 
@@ -1605,7 +1611,10 @@ if (settingsSection == 0) ...[
 if (settingsSection == 1) ...[
               TypographyControls(
                 settings: _typography,
-                onChanged: _updateTypography,
+                onChanged: (settings) {
+                  setSheetState(() {});
+                  _updateTypography(settings);
+                },
               ),
               const Divider(),
               SwitchListTile(
@@ -2039,14 +2048,21 @@ if (settingsSection == 1) ...[
     bool showBusy = true,
     bool firstFragment = true,
     int sliceStart = 0,
+    bool paged = false,
+    double firstLineIndentEm = 0,
   }) {
+    final effectiveIndent = firstLineIndentEm > 0
+        ? firstLineIndentEm
+        : _indentEmForBlock(block);
     final locator = EpubLocator(chapter: chapter.index, paragraph: index);
     final translation = _translations[locator.encode()];
     final busy = _busy.contains(locator.encode());
     final base = theme.textTheme.bodyLarge?.copyWith(
       fontSize: _fontSize * block.fontScale,
-      height: block.lineHeight ?? 1.7,
-      fontFamily: block.fontFamily,
+      height: _typography.lineHeight,
+      fontFamily: _readerFontFamily ?? block.fontFamily,
+      letterSpacing: _typography.letterSpacingEm * _fontSize,
+      wordSpacing: _typography.wordSpacingEm * _fontSize,
       color: block.colorValue == null
           ? _originalColor
           : Color(block.colorValue!),
@@ -2061,10 +2077,12 @@ if (settingsSection == 1) ...[
     switch (block.type) {
       case EpubBlockType.heading:
         content = Text(
-          block.text,
+          overrideText ?? block.text,
           textAlign: align,
           style: theme.textTheme.titleLarge?.copyWith(
-            fontSize: _fontSize * 1.25,
+            fontSize: _fontSize * 1.2,
+            height: _typography.lineHeight,
+            fontFamily: _readerFontFamily,
             fontWeight: FontWeight.w600,
             color: _originalColor,
           ),
@@ -2083,6 +2101,9 @@ if (settingsSection == 1) ...[
             base?.copyWith(fontStyle: FontStyle.italic),
             theme,
             align,
+            start: sliceStart,
+            length: overrideText?.length,
+            indent: false,
           ),
         );
         break;
@@ -2091,7 +2112,17 @@ if (settingsSection == 1) ...[
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text('• ', style: base),
-            Expanded(child: _richText(block, base, theme, align)),
+            Expanded(
+              child: _richText(
+                block,
+                base,
+                theme,
+                align,
+                start: sliceStart,
+                length: overrideText?.length,
+                indent: false,
+              ),
+            ),
           ],
         );
         break;
@@ -2101,8 +2132,11 @@ if (settingsSection == 1) ...[
           padding: const EdgeInsets.all(8),
           color: theme.colorScheme.surfaceContainerHighest,
           child: Text(
-            block.text,
-            style: base?.copyWith(fontFamily: 'monospace', fontSize: _fontSize * 0.9),
+            overrideText ?? block.text,
+            style: base?.copyWith(
+              fontFamily: 'monospace',
+              fontSize: _fontSize * 0.9,
+            ),
           ),
         );
         break;
@@ -2144,7 +2178,14 @@ if (settingsSection == 1) ...[
         break;
       case EpubBlockType.paragraph:
         content = overrideText == null
-            ? _richText(block, base, theme, align)
+            ? _richText(
+                block,
+                base,
+                theme,
+                align,
+                indent: block.type == EpubBlockType.paragraph && firstFragment,
+                firstLineIndentEm: firstLineIndentEm,
+              )
             : _richText(
                 block,
                 base,
@@ -2152,15 +2193,18 @@ if (settingsSection == 1) ...[
                 align,
                 start: sliceStart,
                 length: overrideText.length,
-                indent: block.indentEm > 0 && firstFragment,
+                indent: block.type == EpubBlockType.paragraph && firstFragment,
+                firstLineIndentEm: firstLineIndentEm,
               );
         break;
     }
     return Padding(
-      padding: EdgeInsets.only(
-        top: 7 + block.marginTopEm * _fontSize,
-        bottom: 7,
-      ),
+      padding: paged
+          ? EdgeInsets.zero
+          : EdgeInsets.only(
+              top: 7 + block.marginTopEm * _fontSize,
+              bottom: 7,
+            ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2176,9 +2220,9 @@ if (settingsSection == 1) ...[
                         details.globalPosition,
                         block.text,
                         sliceStart,
-                        leadingIndent: block.indentEm > 0 &&
-                            firstFragment &&
-                            sliceStart == 0,
+                        leadingIndentChars: firstFragment && sliceStart == 0
+                            ? firstLineIndentText(effectiveIndent).length
+                            : 0,
                       );
                       _scheduleParagraphTap(
                         locator,
@@ -2242,6 +2286,7 @@ if (settingsSection == 1) ...[
     int start = 0,
     int? length,
     bool indent = true,
+    double firstLineIndentEm = 0,
   }) {
     if (block.inlines.isEmpty) {
       final text = length == null
@@ -2254,13 +2299,8 @@ if (settingsSection == 1) ...[
         TextSpan(
           style: base,
           children: [
-            if (block.indentEm > 0 && indent && start == 0)
-              WidgetSpan(
-                alignment: PlaceholderAlignment.middle,
-                child: SizedBox(
-                  width: block.indentEm * (base?.fontSize ?? _fontSize),
-                ),
-              ),
+            if (indent && start == 0 && firstLineIndentEm > 0)
+              TextSpan(text: firstLineIndentText(firstLineIndentEm)),
             TextSpan(text: text),
           ],
         ),
@@ -2270,13 +2310,8 @@ if (settingsSection == 1) ...[
     final spans = <InlineSpan>[];
     final end = length == null ? null : start + length;
     var cursor = 0;
-    if (block.indentEm > 0 && indent && start == 0) {
-      spans.add(
-        WidgetSpan(
-          alignment: PlaceholderAlignment.middle,
-          child: SizedBox(width: block.indentEm * (base?.fontSize ?? _fontSize)),
-        ),
-      );
+    if (indent && start == 0 && firstLineIndentEm > 0) {
+      spans.add(TextSpan(text: firstLineIndentText(firstLineIndentEm)));
     }
     for (final inline in block.inlines) {
       final runStart = cursor;
@@ -2365,12 +2400,14 @@ if (settingsSection == 1) ...[
   Widget _buildPaged(EpubDocument doc, ThemeData theme) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth - _horizontalPadding * 2;
+        final leftMargin = _typography.marginLeft;
+        final rightMargin = _typography.marginRight;
+        final width = constraints.maxWidth - leftMargin - rightMargin;
         final topInset = MediaQuery.paddingOf(context).top +
-            12 +
+            _typography.marginTop +
             _extraTopPadding;
         final bottomInset = MediaQuery.paddingOf(context).bottom +
-            12 +
+            _typography.marginBottom +
             _extraBottomPadding;
         final height = constraints.maxHeight - topInset - bottomInset;
         _lastPagingWidth = width;
@@ -2380,6 +2417,7 @@ if (settingsSection == 1) ...[
           width.round(),
           height.round(),
           _keepTogether,
+          _typography.hashCode,
           doc.chapters.length,
         );
         if (revision != _pagingRevision) {
@@ -2490,9 +2528,9 @@ if (settingsSection == 1) ...[
               child: SingleChildScrollView(
                 physics: const NeverScrollableScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(
-                  _horizontalPadding,
+                  leftMargin,
                   topInset,
-                  _horizontalPadding,
+                  rightMargin,
                   bottomInset,
                 ),
                 child: Column(
@@ -2642,6 +2680,29 @@ if (settingsSection == 1) ...[
     return _globalIndex(chapter, 0);
   }
 
+  String? get _readerFontFamily {
+    return switch (_typography.fontFamily) {
+      ReaderFontFamily.serif => 'serif',
+      ReaderFontFamily.sansSerif => 'sans-serif',
+      ReaderFontFamily.system => null,
+    };
+  }
+
+  double _indentEmForBlock(EpubBlock block) {
+    if (block.type != EpubBlockType.paragraph) return 0;
+    if (_typography.firstLineIndentMode == FirstLineIndentMode.custom) {
+      return _typography.firstLineIndentEm;
+    }
+    return block.indentEm > 0
+        ? block.indentEm
+        : _typography.firstLineIndentFallbackEm;
+  }
+
+  double _paragraphSpacingForBlock(EpubBlock block) {
+    return _typography.paragraphSpacingEm * _fontSize +
+        block.marginTopEm * _fontSize;
+  }
+
   List<ChapterPage> _paginateChapter(
     EpubChapter chapter,
     ThemeData theme,
@@ -2659,17 +2720,25 @@ if (settingsSection == 1) ...[
     }
     final base = theme.textTheme.bodyLarge!.copyWith(
       fontSize: _fontSize,
-      height: 1.7,
+      height: _typography.lineHeight,
+      fontFamily: _readerFontFamily,
+      letterSpacing: _typography.letterSpacingEm * _fontSize,
+      wordSpacing: _typography.wordSpacingEm * _fontSize,
     );
-    final translationStyle = theme.textTheme.bodyMedium!.copyWith(height: 1.6);
+    final translationStyle = theme.textTheme.bodyMedium!.copyWith(
+      height: 1.6,
+      fontFamily: _readerFontFamily,
+    );
     return _paginator.paginate(
       blocks: chapter.blocks,
       translations: translations,
       styleFor: (block) {
         final scaled = base.copyWith(
           fontSize: _fontSize * block.fontScale,
-          height: block.lineHeight ?? 1.7,
-          fontFamily: block.fontFamily,
+          height: _typography.lineHeight,
+          fontFamily: _readerFontFamily ?? block.fontFamily,
+          letterSpacing: _typography.letterSpacingEm * _fontSize,
+          wordSpacing: _typography.wordSpacingEm * _fontSize,
           color: block.colorValue == null ? null : Color(block.colorValue!),
         );
         if (block.type == EpubBlockType.heading) {
@@ -2689,7 +2758,9 @@ if (settingsSection == 1) ...[
       translationStyle: translationStyle,
       width: width,
       height: height,
-      gap: 10,
+      gap: 0,
+      indentEmFor: _indentEmForBlock,
+      paragraphSpacingFor: _paragraphSpacingForBlock,
       keepTranslationTogether: _keepTogether,
     );
   }
@@ -2817,16 +2888,21 @@ if (settingsSection == 1) ...[
       );
     }
     final full = entry.text.trim() == entry.block.text.trim();
-    return _blockView(
-      chapter,
-      entry.block,
-      entry.index,
-      theme,
-      overrideText: full ? null : entry.text,
-      showTranslation: false,
-      showBusy: true,
-      firstFragment: entry.startsParagraph,
-      sliceStart: entry.startOffset,
+    return Padding(
+      padding: EdgeInsets.only(top: entry.spacingBefore),
+      child: _blockView(
+        chapter,
+        entry.block,
+        entry.index,
+        theme,
+        overrideText: full ? null : entry.text,
+        showTranslation: false,
+        showBusy: true,
+        firstFragment: entry.startsParagraph,
+        sliceStart: entry.startOffset,
+        paged: true,
+        firstLineIndentEm: _indentEmForBlock(entry.block),
+      ),
     );
   }
 
