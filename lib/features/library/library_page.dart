@@ -301,8 +301,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     'AnchorReader',
                     style: TextStyle(
                       color: colors.onBrand,
-                      fontSize: 20,
-                      fontWeight: FontWeight.w800,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                      letterSpacing: -0.4,
                     ),
                   ),
                   const Spacer(),
@@ -326,7 +327,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         ),
       ),
       body: Padding(
-        padding: const EdgeInsets.only(top: 10),
+        padding: const EdgeInsets.only(top: 14),
         child: AnimatedSwitcher(
         duration: const Duration(milliseconds: 220),
         transitionBuilder: (child, animation) => FadeTransition(
@@ -479,7 +480,7 @@ class _HomeTab extends StatelessWidget {
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOut,
-        height: 50,
+        height: 54,
         margin: const EdgeInsets.only(top: 8, right: 2),
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
