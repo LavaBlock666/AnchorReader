@@ -1,5 +1,7 @@
 # ADR 0001：阅读器引擎选择
 
+> **状态更新（P0.8）**：本文记录的是 WebView + epub.js 选型。P0.4 已决定放弃 WebView，改为 Flutter 自绘 CanvasReader；本 ADR 仅作历史记录，文中“后续用 JS/DOM/CFI”的方案不再执行。
+
 - 状态：已采用（P0.0）
 - 日期：2026-12-01
 
