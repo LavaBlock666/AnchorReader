@@ -32,8 +32,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
     final favoriteNote = term == null
         ? ''
         : await favorites.getNote(term.source, bookId: widget.bookId);
-    final initialNote =
-        favoriteNote.trim().isNotEmpty ? favoriteNote : (term?.note ?? '');
+    final initialNote = term != null ? term.note : favoriteNote;
     if (!mounted) return;
     final result = await showDialog<_TermEditResult>(
       context: context,

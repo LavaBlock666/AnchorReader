@@ -671,10 +671,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       headerWord,
       bookId: widget.book.id,
     );
-    final note = await widget.favoritesRepository.getNote(
-      headerWord,
-      bookId: widget.book.id,
-    );
+    final note = glossaryTerm != null
+        ? glossaryTerm.note
+        : await widget.favoritesRepository.getNote(
+            headerWord,
+            bookId: widget.book.id,
+          );
     return _LookupSnapshot(
       entry: entry,
       dictionaryFound: found != null,
@@ -781,11 +783,28 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       ),
     );
     if (result == null) return currentNote;
-    await widget.favoritesRepository.setNote(
-      entry.word,
-      result,
-      bookId: widget.book.id,
-    );
+    final terms = await widget.glossaryRepository.termsForBook(widget.book.id);
+    GlossaryTerm? term;
+    for (final item in terms) {
+      if (item.active &&
+          item.source.toLowerCase() == entry.word.toLowerCase()) {
+        term = item;
+        break;
+      }
+    }
+    if (term != null) {
+      await widget.glossaryRepository.updateNoteForWord(
+        widget.book.id,
+        term.source,
+        result,
+      );
+    } else {
+      await widget.favoritesRepository.setNote(
+        entry.word,
+        result,
+        bookId: widget.book.id,
+      );
+    }
     return result;
   }
 

@@ -229,32 +229,32 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
                             tooltip: '编辑笔记',
                             icon: const Icon(Icons.edit_note),
                             onPressed: () async {
-                              var note = await widget.repository.getNote(
-                                row.word,
-                                bookId: widget.bookId,
-                              );
-                              if (note.trim().isEmpty) {
-                                final glossary = widget.glossaryRepository;
-                                final bookId = widget.bookId;
-                                if (glossary != null && bookId != null) {
-                                  final terms =
-                                      await glossary.termsForBook(bookId);
-                                  for (final term in terms) {
-                                    final matched = term.caseSensitive
-                                        ? (term.source == row.word ||
-                                            term.variants.contains(row.word))
-                                        : (term.source.toLowerCase() ==
-                                                row.word.toLowerCase() ||
-                                            term.variants.any((variant) =>
-                                                variant.toLowerCase() ==
-                                                row.word.toLowerCase()));
-                                    if (matched) {
-                                      note = term.note;
-                                      break;
-                                    }
+                              GlossaryTerm? term;
+                              final glossary = widget.glossaryRepository;
+                              final bookId = widget.bookId;
+                              if (glossary != null && bookId != null) {
+                                final terms = await glossary.termsForBook(bookId);
+                                for (final item in terms) {
+                                  final matched = item.caseSensitive
+                                      ? (item.source == row.word ||
+                                          item.variants.contains(row.word))
+                                      : (item.source.toLowerCase() ==
+                                              row.word.toLowerCase() ||
+                                          item.variants.any((variant) =>
+                                              variant.toLowerCase() ==
+                                              row.word.toLowerCase()));
+                                  if (matched) {
+                                    term = item;
+                                    break;
                                   }
                                 }
                               }
+                              final note = term != null
+                                  ? term.note
+                                  : await widget.repository.getNote(
+                                      row.word,
+                                      bookId: bookId,
+                                    );
                               if (!context.mounted) return;
                               final result =
                                   await Navigator.of(context).push<String>(
@@ -266,18 +266,17 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
                                 ),
                               );
                               if (result == null) return;
-                              await widget.repository.setNote(
-                                row.word,
-                                result,
-                                bookId: widget.bookId,
-                              );
-                              final glossary = widget.glossaryRepository;
-                              final bookId = widget.bookId;
-                              if (glossary != null && bookId != null) {
-                                await glossary.updateNoteForWord(
-                                  bookId,
+                              if (term != null) {
+                                await glossary!.updateNoteForWord(
+                                  bookId!,
                                   row.word,
                                   result,
+                                );
+                              } else {
+                                await widget.repository.setNote(
+                                  row.word,
+                                  result,
+                                  bookId: bookId,
                                 );
                               }
                             },
