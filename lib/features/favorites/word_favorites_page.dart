@@ -4,6 +4,7 @@ import '../../core/db/app_database.dart';
 import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
 import '../../data/services/dictionary_service.dart';
+import '../../domain/glossary/glossary_term.dart';
 import 'word_detail_page.dart';
 import 'word_note_page.dart';
 
@@ -27,6 +28,61 @@ class WordFavoritesPage extends StatefulWidget {
 
 class _WordFavoritesPageState extends State<WordFavoritesPage> {
   String _query = '';
+  Map<String, GlossaryTerm> _terms = {};
+  Set<String> _loadedWords = {};
+  bool _loadingInfo = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadInfoFromRepo();
+  }
+
+  Future<void> _loadInfoFromRepo() async {
+    final rows = await widget.repository.list(bookId: widget.bookId);
+    await _loadInfo(rows);
+  }
+
+  bool _termMatches(GlossaryTerm term, String word) {
+    if (term.caseSensitive) {
+      return term.source == word || term.variants.contains(word);
+    }
+    final lower = word.toLowerCase();
+    return term.source.toLowerCase() == lower ||
+        term.variants.any((variant) => variant.toLowerCase() == lower);
+  }
+
+  Future<void> _loadInfo(List<WordFavoriteRow> rows) async {
+    if (_loadingInfo) return;
+    _loadingInfo = true;
+    try {
+      final terms = <String, GlossaryTerm>{};
+      final repository = widget.glossaryRepository;
+      final bookId = widget.bookId;
+      if (repository != null && bookId != null) {
+        final list = await repository.termsForBook(bookId);
+        for (final term in list) {
+          if (term.active) terms[term.id] = term;
+        }
+      }
+      final byWord = <String, GlossaryTerm>{};
+      for (final row in rows) {
+        for (final term in terms.values) {
+          if (_termMatches(term, row.word)) {
+            byWord[row.word] = term;
+            break;
+          }
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _terms = byWord;
+        _loadedWords = rows.map((row) => row.word).toSet();
+      });
+    } finally {
+      _loadingInfo = false;
+    }
+  }
 
   Future<void> _refreshMeanings() async {
     final service = widget.dictionaryService;
@@ -45,6 +101,7 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
       );
       updated++;
     }
+    await _loadInfo(rows);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('已更新 $updated 个词条（未查到的保留原释义）')),
@@ -52,6 +109,10 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
   }
 
   String _subtitleFor(WordFavoriteRow row) {
+    final term = _terms[row.word];
+    if (term != null && term.target.trim().isNotEmpty) {
+      return term.target;
+    }
     final lines = row.translation
         .split('\n')
         .map((line) => line.trim())
@@ -95,8 +156,19 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
                 if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                final items = snapshot.data!
-                    .where((row) => _query.isEmpty || row.word.contains(_query))
+                final allItems = snapshot.data!;
+                final words = allItems.map((row) => row.word).toSet();
+                if (words.isNotEmpty &&
+                    !_loadedWords.containsAll(words) &&
+                    !_loadingInfo) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) _loadInfo(allItems);
+                  });
+                }
+                final items = allItems
+                    .where((row) =>
+                        _query.isEmpty ||
+                        row.word.toLowerCase().contains(_query))
                     .toList();
                 if (items.isEmpty) {
                   return Center(
