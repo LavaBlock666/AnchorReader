@@ -281,19 +281,34 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final shelf = ref.watch(shelfProvider);
     final collections =
         ref.watch(collectionsProvider).asData?.value ?? const <CollectionRow>[];
+    final currentBook = shelf.asData?.value.isNotEmpty == true
+        ? shelf.asData!.value.first
+        : null;
+    final tabColor =
+        currentBook == null ? const Color(0xFF241C14) : _coverColor(currentBook);
     return Scaffold(
       appBar: PreferredSize(
         preferredSize: Size.fromHeight(
-          58 + MediaQuery.paddingOf(context).top,
+          62 + MediaQuery.paddingOf(context).top,
         ),
         child: Container(
-          color: const Color(0xFF241C14),
+          color: tabColor,
           child: SafeArea(
             bottom: false,
             child: SizedBox(
-              height: 58,
+              height: 62,
               child: Row(
                 children: [
+                  const SizedBox(width: 18),
+                  const Text(
+                    'AnchorReader',
+                    style: TextStyle(
+                      color: Color(0xFFF6F0E4),
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const Spacer(),
                   for (var i = 0; i < 3; i++)
                     _HomeTab(
                       icon: [
@@ -306,18 +321,6 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       color: Theme.of(context).scaffoldBackgroundColor,
                       onTap: () => setState(() => _tab = i),
                     ),
-                  const Spacer(),
-                  IconButton(
-                    tooltip: '导入 EPUB',
-                    onPressed: _importing ? null : _importEpub,
-                    icon: _importing
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.add, color: Color(0xFFF6F0E4)),
-                  ),
                   const SizedBox(width: 8),
                 ],
               ),
@@ -325,7 +328,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           ),
         ),
       ),
-      body: AnimatedSwitcher(
+      body: Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: AnimatedSwitcher(
         duration: const Duration(milliseconds: 220),
         transitionBuilder: (child, animation) => FadeTransition(
           opacity: animation,
@@ -368,6 +373,21 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
               children: [
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: OutlinedButton.icon(
+                    onPressed: _importing ? null : _importEpub,
+                    icon: _importing
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.add, size: 18),
+                    label: Text(_importing ? '导入中…' : '导入 EPUB'),
+                  ),
+                ),
+                const SizedBox(height: 8),
                 Row(
                   children: [
                     Text('书架', style: Theme.of(context).textTheme.titleLarge),
@@ -432,6 +452,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     )
                   : const SettingsPage(embedded: true),
         ),
+        ),
       ),
     );
   }
@@ -476,7 +497,7 @@ class _HomeTab extends StatelessWidget {
             children: [
               Icon(
                 icon,
-                size: 22,
+                size: 28,
                 color: selected
                     ? theme.colorScheme.onSurface
                     : const Color(0xFFF6F0E4).withValues(alpha: 0.75),
@@ -485,7 +506,7 @@ class _HomeTab extends StatelessWidget {
                 const SizedBox(width: 6),
                 Text(
                   title,
-                  style: theme.textTheme.titleSmall?.copyWith(
+                  style: theme.textTheme.titleMedium?.copyWith(
                     color: theme.colorScheme.onSurface,
                     fontWeight: FontWeight.w700,
                   ),
@@ -497,6 +518,20 @@ class _HomeTab extends StatelessWidget {
       ),
     );
   }
+}
+
+Color _coverColor(ShelfBook book) {
+  const palette = <Color>[
+    Color(0xFF8A5A35),
+    Color(0xFF3F5D55),
+    Color(0xFF5A4B6B),
+    Color(0xFF6B3A3A),
+    Color(0xFF2F4F6F),
+    Color(0xFF6B5A2F),
+  ];
+  final seed = book.sha256.isEmpty ? book.title : book.sha256;
+  final hash = seed.codeUnits.fold<int>(0, (value, unit) => value + unit);
+  return palette[hash % palette.length];
 }
 
 class _BookTile extends StatelessWidget {
@@ -531,7 +566,7 @@ class _BookTile extends StatelessWidget {
                 width: 48,
                 height: 64,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF8A5A35),
+                  color: _coverColor(book),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 alignment: Alignment.center,

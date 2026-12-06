@@ -47,7 +47,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byTooltip('导入 EPUB'), findsOneWidget);
+    expect(find.text('导入 EPUB'), findsWidgets);
     expect(find.text('书架'), findsWidgets);
     expect(find.text('打开样书'), findsOneWidget);
     expect(find.text('0 本'), findsOneWidget);
