@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/app_segmented_button.dart';
 import '../../data/services/model_manager.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -56,12 +57,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 14, 20, 6),
-            child: SegmentedButton<int>(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 6),
+            child: AppSegmentedButton<int>(
               expandedInsets: EdgeInsets.zero,
               segments: const [
                 ButtonSegment(value: 0, label: Text('阅读设置')),
-                ButtonSegment(value: 1, label: Text('词典设置')),
+                ButtonSegment(value: 1, label: Text('布局设置')),
                 ButtonSegment(value: 2, label: Text('翻译设置')),
               ],
               selected: {_section},
@@ -74,7 +75,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               index: _section,
               children: [
                 _readingPanel(context),
-                _dictionaryPanel(context),
+                _layoutPanel(context),
                 _translationPanel(context),
               ],
             ),
@@ -100,17 +101,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  Widget _dictionaryPanel(BuildContext context) {
+  Widget _layoutPanel(BuildContext context) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
       children: const [
         _Section(
-          title: '词典设置',
+          title: '布局设置',
           children: [
-            _KeyValueRow('内置词典', 'ECDICT 迷你库'),
-            _KeyValueRow('词条数', '57,841'),
+            Text('字号、行距、段距、页边距、翻页方式、滚动设置等后续集中到这里。'),
             SizedBox(height: 8),
-            Text('词典导入、更新、查词菜单等后续接入。'),
+            Text('当前可在阅读器内打开“阅读设置”进行调整。'),
           ],
         ),
       ],
@@ -129,6 +129,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             icon: const Icon(Icons.refresh_rounded),
           ),
         ),
+        _Section(
+          title: '词典设置',
+          children: const [
+            _KeyValueRow('内置词典', 'ECDICT 迷你库'),
+            _KeyValueRow('词条数', '57,841'),
+            SizedBox(height: 8),
+            Text('词典导入、更新、查词菜单等后续接入。'),
+          ],
+        ),
+        const SizedBox(height: 16),
         _Section(
           title: '本地模型',
           children: [

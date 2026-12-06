@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../../app/palette.dart';
+import '../../core/widgets/app_segmented_button.dart';
 import '../../core/widgets/fixed_viewport.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_repository.dart';
@@ -1498,6 +1499,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     var edgePaging = _edgePaging;
     var leftNext = _edgeLeftNext;
     var fontSize = _fontSize;
+    var settingsSection = 0;
     await _withToolbarPinned(() => showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1508,28 +1510,33 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           child: SafeArea(
           child: Column(
             children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: IconButton(
+                  tooltip: '返回',
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close),
+                ),
+              ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 8, 0),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '阅读设置',
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: '返回',
-                      onPressed: () => Navigator.of(context).pop(),
-                      icon: const Icon(Icons.close),
-                    ),
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: AppSegmentedButton<int>(
+                  expandedInsets: EdgeInsets.zero,
+                  segments: const [
+                    ButtonSegment(value: 0, label: Text('阅读设置')),
+                    ButtonSegment(value: 1, label: Text('布局设置')),
+                    ButtonSegment(value: 2, label: Text('翻译设置')),
                   ],
+                  selected: {settingsSection},
+                  onSelectionChanged: (values) =>
+                      setSheetState(() => settingsSection = values.first),
                 ),
               ),
               Expanded(
                 child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
             children: [
+if (settingsSection == 2) ...[
               const SizedBox(height: 4),
               ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -1548,6 +1555,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 },
               ),
               const Divider(),
+],
+if (settingsSection == 0) ...[
               Text('主题'),
               Wrap(
                 spacing: 8,
@@ -1582,6 +1591,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   await widget.repository.setToolbarHideSeconds(value);
                 },
               ),
+],
+if (settingsSection == 1) ...[
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('上下滚动'),
@@ -1639,6 +1650,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   },
                 ),
               ],
+],
+if (settingsSection == 0) ...[
               Text(
                 '亮度：${brightness < 0 ? '跟随系统' : '${(brightness * 100).round()}%'}',
               ),
@@ -1677,7 +1690,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   }
                 },
               ),
-              const Divider(),
+],
+              if (settingsSection == 1) const Divider(),
+if (settingsSection == 1) ...[
               Text('字号：${fontSize.round()}'),
               Slider(
                 value: fontSize,
@@ -1702,6 +1717,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   await widget.repository.setFontSize(next);
                 },
               ),
+],
+if (settingsSection == 0) ...[
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('显示顶部信息（书名·章节）'),
@@ -1722,6 +1739,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   await widget.repository.setShowBottomInfo(value);
                 },
               ),
+],
+if (settingsSection == 2) ...[
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('隐藏译文'),
@@ -1750,6 +1769,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   await widget.repository.setDoubleTapAction(action);
                 },
               ),
+],
+if (settingsSection == 1) ...[
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('译文与段落同页'),
@@ -1759,7 +1780,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   setState(() => _keepTogether = value);
                   await widget.repository.setKeepTranslationTogether(value);
                 },
-              ),
+              ),],
+
             ],
                 ),
               ),

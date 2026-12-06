@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/app_segmented_button.dart';
 import '../../data/repositories/glossary_repository.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/term_type.dart';
@@ -636,7 +637,7 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
                 ),
               ),
               if (hasCollection)
-                SegmentedButton<GlossaryScope>(
+                AppSegmentedButton<GlossaryScope>(
                   segments: const [
                     ButtonSegment(
                       value: GlossaryScope.book,
