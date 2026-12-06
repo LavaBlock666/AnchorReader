@@ -22,6 +22,11 @@ class AppSegmentedButton<T> extends StatelessWidget {
       selected: selected,
       onSelectionChanged: onSelectionChanged,
       showSelectedIcon: false,
+      style: SegmentedButton.styleFrom(
+        textStyle: Theme.of(context).textTheme.titleMedium?.copyWith(
+          fontWeight: FontWeight.w600,
+        ),
+      ),
       expandedInsets: expandedInsets,
     );
   }
