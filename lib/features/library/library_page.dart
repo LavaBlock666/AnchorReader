@@ -23,6 +23,7 @@ class LibraryPage extends ConsumerStatefulWidget {
 class _LibraryPageState extends ConsumerState<LibraryPage> {
   final _importService = BookImportService();
   bool _importing = false;
+  int _tab = 0;
 
   @override
   void initState() {
@@ -281,59 +282,65 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final collections =
         ref.watch(collectionsProvider).asData?.value ?? const <CollectionRow>[];
     return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 4,
-        leadingWidth: 150,
-        leading: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              tooltip: '书架',
-              onPressed: () {},
-              icon: const Icon(Icons.library_books_outlined),
-            ),
-            IconButton(
-              tooltip: '已收藏单词',
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => WordFavoritesPage(
-                      repository: ref.read(wordFavoritesRepositoryProvider),
-                      dictionaryService: ref.read(dictionaryServiceProvider),
-                      glossaryRepository: ref.read(glossaryRepositoryProvider),
-                    ),
-                  ),
-                );
-              },
-              icon: const Icon(Icons.bookmark_outline),
-            ),
-            IconButton(
-              tooltip: '设置',
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
-                );
-              },
-              icon: const Icon(Icons.settings_outlined),
-            ),
-          ],
+      appBar: PreferredSize(
+        preferredSize: Size.fromHeight(
+          58 + MediaQuery.paddingOf(context).top,
         ),
-        title: const Text('书架'),
-        actions: [
-          IconButton(
-            tooltip: '导入 EPUB',
-            onPressed: _importing ? null : _importEpub,
-            icon: _importing
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.add),
+        child: Container(
+          color: const Color(0xFF241C14),
+          child: SafeArea(
+            bottom: false,
+            child: SizedBox(
+              height: 58,
+              child: Row(
+                children: [
+                  for (var i = 0; i < 3; i++)
+                    _HomeTab(
+                      icon: [
+                        Icons.library_books_outlined,
+                        Icons.bookmark_outline,
+                        Icons.settings_outlined,
+                      ][i],
+                      title: ['书架', '已收藏单词', '设置'][i],
+                      selected: _tab == i,
+                      color: Theme.of(context).scaffoldBackgroundColor,
+                      onTap: () => setState(() => _tab = i),
+                    ),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: '导入 EPUB',
+                    onPressed: _importing ? null : _importEpub,
+                    icon: _importing
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.add, color: Color(0xFFF6F0E4)),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+              ),
+            ),
           ),
-        ],
+        ),
       ),
-      body: shelf.when(
+      body: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 220),
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.02, 0),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
+        ),
+        child: KeyedSubtree(
+          key: ValueKey(_tab),
+          child: _tab == 0
+              ? shelf.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, stack) => Center(
           child: Padding(
@@ -415,6 +422,78 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             ),
           );
         },
+      )
+              : _tab == 1
+                  ? WordFavoritesPage(
+                      repository: ref.read(wordFavoritesRepositoryProvider),
+                      dictionaryService: ref.read(dictionaryServiceProvider),
+                      glossaryRepository: ref.read(glossaryRepositoryProvider),
+                      embedded: true,
+                    )
+                  : const SettingsPage(embedded: true),
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeTab extends StatelessWidget {
+  const _HomeTab({
+    required this.icon,
+    required this.title,
+    required this.selected,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final bool selected;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return InkWell(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        height: 50,
+        margin: const EdgeInsets.only(top: 8, right: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: selected ? color : Colors.transparent,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
+        ),
+        child: AnimatedSize(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+          alignment: Alignment.centerLeft,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 22,
+                color: selected
+                    ? theme.colorScheme.onSurface
+                    : const Color(0xFFF6F0E4).withValues(alpha: 0.75),
+              ),
+              if (selected) ...[
+                const SizedBox(width: 6),
+                Text(
+                  title,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

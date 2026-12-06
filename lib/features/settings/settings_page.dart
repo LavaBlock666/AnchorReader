@@ -6,7 +6,9 @@ import '../../app/providers.dart';
 import '../../data/services/model_manager.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
-  const SettingsPage({super.key});
+  const SettingsPage({super.key, this.embedded = false});
+
+  final bool embedded;
 
   @override
   ConsumerState<SettingsPage> createState() => _SettingsPageState();
@@ -49,7 +51,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
+      appBar: widget.embedded
+          ? null
+          : AppBar(
         title: const Text('设置与诊断'),
         actions: [
           IconButton(

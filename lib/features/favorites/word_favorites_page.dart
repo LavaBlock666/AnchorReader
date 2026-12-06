@@ -15,12 +15,14 @@ class WordFavoritesPage extends StatefulWidget {
     this.bookId,
     this.dictionaryService,
     this.glossaryRepository,
+    this.embedded = false,
   });
 
   final WordFavoritesRepository repository;
   final String? bookId;
   final DictionaryService? dictionaryService;
   final GlossaryRepository? glossaryRepository;
+  final bool embedded;
 
   @override
   State<WordFavoritesPage> createState() => _WordFavoritesPageState();
@@ -124,7 +126,9 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: widget.embedded
+          ? null
+          : AppBar(
         title: const Text('已收藏单词'),
         actions: [
           IconButton(
@@ -138,14 +142,29 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: TextField(
-              decoration: const InputDecoration(
-                isDense: true,
-                prefixIcon: Icon(Icons.search),
-                hintText: '搜索单词',
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (value) => setState(() => _query = value.trim().toLowerCase()),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      prefixIcon: Icon(Icons.search),
+                      hintText: '搜索单词',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (value) =>
+                        setState(() => _query = value.trim().toLowerCase()),
+                  ),
+                ),
+                if (widget.embedded) ...[
+                  const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: '刷新释义',
+                    icon: const Icon(Icons.refresh),
+                    onPressed: _refreshMeanings,
+                  ),
+                ],
+              ],
             ),
           ),
           Expanded(
