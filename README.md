@@ -136,5 +136,6 @@ $env:JAVA_HOME = "D:\Java\JDK21"
 - [P1.0 主页清理](docs/p1.0-report.md)
 - [P1.1 主页导航与导入](docs/p1.1-report.md)
 - [P1.2 设置三分区](docs/p1.2-report.md)
+- [P1.3 翻页排版](docs/p1.3-report.md)
 - [后续开发规划 / P1.x](docs/roadmap.md)
 - [1.0.1 发布说明](docs/release-1.0.1.md)

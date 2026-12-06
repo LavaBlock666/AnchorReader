@@ -2352,11 +2352,10 @@ if (settingsSection == 1) ...[
       builder: (context, constraints) {
         final width = constraints.maxWidth - _horizontalPadding * 2;
         final topInset = MediaQuery.paddingOf(context).top +
-            40 +
+            12 +
             _extraTopPadding;
-        final bottomInset = _bottomBarHeight +
-            MediaQuery.paddingOf(context).bottom +
-            8 +
+        final bottomInset = MediaQuery.paddingOf(context).bottom +
+            12 +
             _extraBottomPadding;
         final height = constraints.maxHeight - topInset - bottomInset;
         _lastPagingWidth = width;

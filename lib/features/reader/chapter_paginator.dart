@@ -60,7 +60,7 @@ class ChapterPaginator {
     for (var index = 0; index < blocks.length; index++) {
       final block = blocks[index];
       if (block.type == EpubBlockType.image) {
-        final imageHeight = _imageDisplayHeight(block, width);
+        final imageHeight = _imageDisplayHeight(block, width) + 16 + 14;
         if (used + imageHeight > height && entries.isNotEmpty) {
           flush();
           firstBlock = index;
@@ -69,7 +69,7 @@ class ChapterPaginator {
         used += imageHeight + gap;
         final translated = translations[index];
         if (translated != null) {
-          final tHeight = _measure(translated, translationStyle, width - 30) + 16;
+          final tHeight = _measure(translated, translationStyle, width - 30) + 30;
           if (used + tHeight > height) flush();
           entries.add(
             PagedEntry(
@@ -86,6 +86,8 @@ class ChapterPaginator {
       }
 
       final style = styleFor(block);
+      final blockOuterPadding =
+          14 + block.marginTopEm * (style.fontSize ?? 16);
       var remaining = block.text.trim();
       if (remaining.isEmpty) continue;
       var startsParagraph = true;
@@ -97,7 +99,10 @@ class ChapterPaginator {
           remaining = '';
           break;
         }
-        final available = height - used - (entries.isEmpty ? 0 : gap);
+        final available = height -
+            used -
+            (entries.isEmpty ? 0 : gap) -
+            blockOuterPadding;
         if (available < style.fontSize! * 1.4) {
           flush();
           firstBlock = index;
@@ -119,9 +124,14 @@ class ChapterPaginator {
         final translated = translations[index];
         if (keepTranslationTogether && rest.isEmpty && translated != null) {
           final tHeight =
-              _measure(translated, translationStyle, width - 30) + 16;
+              _measure(translated, translationStyle, width - 30) + 30;
           if (entries.isNotEmpty &&
-              used + _measure(piece, style, width) + gap + tHeight > height) {
+              used +
+                  _measure(piece, style, width) +
+                  blockOuterPadding +
+                  gap +
+                  tHeight >
+              height) {
             flush();
             firstBlock = index;
             continue;
@@ -138,7 +148,7 @@ class ChapterPaginator {
         );
         consumed += piece.length;
         startsParagraph = false;
-        used += _measure(piece, style, width) + gap;
+        used += _measure(piece, style, width) + blockOuterPadding + gap;
         remaining = rest;
         if (remaining.isNotEmpty) {
           flush();
@@ -147,7 +157,7 @@ class ChapterPaginator {
       }
       final translated = translations[index];
       if (translated != null) {
-        final tHeight = _measure(translated, translationStyle, width - 30) + 16;
+        final tHeight = _measure(translated, translationStyle, width - 30) + 30;
         if (used + tHeight > height) {
           flush();
           firstBlock = index;
@@ -177,7 +187,7 @@ class ChapterPaginator {
       // Tiny decorative images render at their intrinsic size.
       if (w < 40 || h < 40) return h.toDouble().clamp(1.0, 220.0);
       final natural = width * h / w;
-      return natural.clamp(40.0, 220.0);
+      return natural.clamp(40.0, 420.0);
     }
     return 220;
   }
