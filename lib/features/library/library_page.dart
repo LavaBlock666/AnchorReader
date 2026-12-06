@@ -98,7 +98,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       PageRouteBuilder<void>(
         transitionDuration: Duration.zero,
         reverseTransitionDuration: Duration.zero,
-        pageBuilder: (_, animation, secondaryAnimation) => CanvasReaderPage(
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            MediaQuery.removeViewInsets(
+          context: context,
+          child: CanvasReaderPage(
           book: book,
           repository: repository,
           translationService: ref.read(translationServiceProvider),
@@ -107,6 +110,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           glossaryRepository: ref.read(glossaryRepositoryProvider),
           initialFontSize: settings[0] as double,
           initialVerticalScroll: settings[1] as bool,
+        ),
         ),
       ),
     );
