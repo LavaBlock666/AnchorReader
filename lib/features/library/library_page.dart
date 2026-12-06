@@ -7,6 +7,7 @@ import '../../core/db/app_database.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/services/book_import_service.dart';
 import '../reader/canvas_reader_page.dart';
+import '../favorites/word_favorites_page.dart';
 import '../settings/settings_page.dart';
 
 class LibraryPage extends ConsumerStatefulWidget {
@@ -281,23 +282,54 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         ref.watch(collectionsProvider).asData?.value ?? const <CollectionRow>[];
     return Scaffold(
       appBar: AppBar(
-        title: const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        titleSpacing: 4,
+        leadingWidth: 150,
+        leading: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Text('AnchorReader', style: TextStyle(fontWeight: FontWeight.w800)),
-            Text(
-              '离线英文小说阅读器',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w400),
+            IconButton(
+              tooltip: '书架',
+              onPressed: () {},
+              icon: const Icon(Icons.library_books_outlined),
+            ),
+            IconButton(
+              tooltip: '已收藏单词',
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => WordFavoritesPage(
+                      repository: ref.read(wordFavoritesRepositoryProvider),
+                      dictionaryService: ref.read(dictionaryServiceProvider),
+                      glossaryRepository: ref.read(glossaryRepositoryProvider),
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.bookmark_outline),
+            ),
+            IconButton(
+              tooltip: '设置',
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
+                );
+              },
+              icon: const Icon(Icons.settings_outlined),
             ),
           ],
         ),
+        title: const Text('书架'),
         actions: [
           IconButton(
-            tooltip: '设置',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
-            ),
-            icon: const Icon(Icons.tune_rounded),
+            tooltip: '导入 EPUB',
+            onPressed: _importing ? null : _importEpub,
+            icon: _importing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.add),
           ),
         ],
       ),
@@ -329,12 +361,6 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
               children: [
-                _IntroCard(
-                  importing: _importing,
-                  onImport: _importEpub,
-                  onOpenSample: _openSample,
-                ),
-                const SizedBox(height: 24),
                 Row(
                   children: [
                     Text('书架', style: Theme.of(context).textTheme.titleLarge),
@@ -355,8 +381,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   ],
                 ),
                 const SizedBox(height: 6),
-                if (books.isEmpty && collections.isEmpty)
-                  const _EmptyShelf()
+                if (books.isEmpty)
+                  _EmptyShelf(onOpenSample: _openSample)
                 else ...[
                   for (final collection in collections)
                     _CollectionSection(
@@ -385,90 +411,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       ),
                   ],
                 ],
-                const SizedBox(height: 24),
-                const _MilestoneCard(),
               ],
             ),
           );
         },
-      ),
-    );
-  }
-}
-
-class _IntroCard extends StatelessWidget {
-  const _IntroCard({
-    required this.importing,
-    required this.onImport,
-    required this.onOpenSample,
-  });
-
-  final bool importing;
-  final VoidCallback onImport;
-  final VoidCallback onOpenSample;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-        color: const Color(0xFF2B2118),
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '把专有名词留在它该在的地方。',
-            style: theme.textTheme.headlineSmall?.copyWith(
-              color: const Color(0xFFF6F0E4),
-              fontWeight: FontWeight.w700,
-              height: 1.3,
-            ),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'EPUB 原文阅读 · 本地 GGUF 翻译 · 术语选择性注入。'
-            'P0.8 已完成查词、术语库、已收藏单词与本地翻译。',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: const Color(0xFFF6F0E4).withValues(alpha: 0.72),
-            ),
-          ),
-          const SizedBox(height: 18),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              FilledButton.icon(
-                onPressed: importing ? null : onImport,
-                icon: importing
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.add_rounded),
-                label: Text(importing ? '导入中…' : '导入 EPUB'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFF6F0E4),
-                  foregroundColor: const Color(0xFF2B2118),
-                ),
-              ),
-              OutlinedButton.icon(
-                onPressed: onOpenSample,
-                icon: const Icon(Icons.menu_book_rounded),
-                label: const Text('打开内置样书'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFFF6F0E4),
-                  side: BorderSide(
-                    color: const Color(0xFFF6F0E4).withValues(alpha: 0.35),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }
@@ -699,7 +645,9 @@ class _EmptyCollection extends StatelessWidget {
 }
 
 class _EmptyShelf extends StatelessWidget {
-  const _EmptyShelf();
+  const _EmptyShelf({required this.onOpenSample});
+
+  final VoidCallback onOpenSample;
 
   @override
   Widget build(BuildContext context) {
@@ -711,73 +659,26 @@ class _EmptyShelf extends StatelessWidget {
           color: Theme.of(context).colorScheme.outlineVariant,
         ),
       ),
-      child: const Row(
+      child: Column(
         children: [
-          Icon(Icons.library_books_outlined),
-          SizedBox(width: 12),
-          Expanded(child: Text('还没有导入书籍。点上方“导入 EPUB”开始。')),
-        ],
-      ),
-    );
-  }
-}
-
-class _MilestoneCard extends StatelessWidget {
-  const _MilestoneCard();
-
-  @override
-  Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.check_circle_outline_rounded, size: 20),
-                const SizedBox(width: 8),
-                Text(
-                  'P0.8 能力',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            const _CheckLine('自绘阅读器 · 分页/滚动 · 进度恢复'),
-            const _CheckLine('ECDICT 查词 · 词形/难度 · 术语库匹配'),
-            const _CheckLine('已收藏单词 · 笔记 · 全屏详情'),
-            const _CheckLine('本地翻译 · 术语注入 · 译文缓存'),
-            const _CheckLine('正式签名 · 竖屏锁定 · EPUB 导入校验'),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CheckLine extends StatelessWidget {
-  const _CheckLine(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Padding(
-            padding: EdgeInsets.only(top: 6),
-            child: Icon(Icons.circle, size: 6),
+          const Icon(Icons.library_books_outlined, size: 32),
+          const SizedBox(height: 10),
+          const Text('书架还没有书'),
+          const SizedBox(height: 6),
+          Text(
+            '点右上角 + 导入 EPUB，或先打开内置样书。',
+            style: Theme.of(context).textTheme.bodySmall,
+            textAlign: TextAlign.center,
           ),
-          const SizedBox(width: 8),
-          Expanded(child: Text(text)),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: onOpenSample,
+            icon: const Icon(Icons.menu_book_rounded, size: 18),
+            label: const Text('打开样书'),
+          ),
         ],
       ),
     );
   }
 }
-
 

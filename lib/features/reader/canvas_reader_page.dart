@@ -16,9 +16,7 @@ import '../../data/services/dictionary_service.dart';
 import '../../data/services/translation_service.dart';
 import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
-import '../favorites/word_favorites_page.dart';
 import '../favorites/word_note_page.dart';
-import '../favorites/lookup_menu_settings_page.dart';
 import '../../data/services/translation_queue.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/reader/epub_document.dart';
@@ -1534,23 +1532,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               const SizedBox(height: 4),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('已收藏单词'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => WordFavoritesPage(
-                        repository: widget.favoritesRepository,
-                        bookId: widget.book.id,
-                        dictionaryService: widget.dictionaryService,
-                        glossaryRepository: widget.glossaryRepository,
-                      ),
-                    ),
-                  );
-                },
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
                 title: const Text('清理本书译文缓存'),
                 trailing: const Icon(Icons.delete_sweep_outlined),
                 onTap: () async {
@@ -1563,23 +1544,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   messenger.showSnackBar(
                     const SnackBar(content: Text('已清理本书译文缓存')),
                   );
-                },
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('查词菜单'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () async {
-                  final result = await Navigator.of(context).push<LookupMenuConfig>(
-                    MaterialPageRoute<LookupMenuConfig>(
-                      builder: (_) => LookupMenuSettingsPage(
-                        initial: _lookupMenus,
-                      ),
-                    ),
-                  );
-                  if (result == null) return;
-                  setState(() => _lookupMenus = result);
-                  await widget.repository.setLookupMenusRaw(result.encode());
                 },
               ),
               const Divider(),
