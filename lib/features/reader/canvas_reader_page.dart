@@ -1452,9 +1452,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         if (_verticalScroll) return;
         _turnPage(1);
       case ReaderAction.lookup:
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('取词功能将在 P0.7 提供')),
-        );
+        // 查词由正文点按触发；该动作保留给旧手势配置，不再显示调试提示。
+        return;
       case ReaderAction.continuousTranslate:
       case ReaderAction.translateParagraph:
         _showToolbar();
