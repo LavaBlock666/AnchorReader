@@ -669,7 +669,7 @@ class _TermEditorDialogState extends State<_TermEditorDialog> {
               ],
               TextField(
                 controller: _note,
-                decoration: const InputDecoration(labelText: '备注（可选）'),
+                decoration: const InputDecoration(labelText: '笔记（可选）'),
               ),
               TextField(
                 controller: _variants,
