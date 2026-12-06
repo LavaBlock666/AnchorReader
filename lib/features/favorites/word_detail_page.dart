@@ -4,6 +4,7 @@ import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
 import '../../data/services/dictionary_service.dart';
 import '../../domain/glossary/glossary_term.dart';
+import 'word_note_page.dart';
 
 class WordDetailPage extends StatefulWidget {
   const WordDetailPage({
@@ -72,6 +73,31 @@ class _WordDetailPageState extends State<WordDetailPage> {
     });
   }
 
+  Future<void> _editNote() async {
+    final result = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        builder: (_) => WordNotePage(word: widget.word, initialNote: _note),
+      ),
+    );
+    if (result == null || !mounted) return;
+    final term = _term;
+    if (term != null) {
+      await widget.glossaryRepository.updateNoteForWord(
+        widget.bookId ?? '',
+        term.source,
+        result,
+      );
+    } else {
+      await widget.favoritesRepository.setNote(
+        widget.word,
+        result,
+        bookId: widget.bookId,
+      );
+    }
+    if (!mounted) return;
+    setState(() => _note = result);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -137,9 +163,14 @@ class _WordDetailPageState extends State<WordDetailPage> {
     }
 
     addSection('笔记', [
-      Text(
-        _note.trim().isEmpty ? '暂无笔记' : _note,
-        style: theme.textTheme.bodyLarge,
+      InkWell(
+        onTap: _editNote,
+        child: Text(
+          _note.trim().isEmpty ? '点击编辑笔记' : _note,
+          style: theme.textTheme.bodyLarge?.copyWith(
+            color: _note.trim().isEmpty ? theme.colorScheme.primary : null,
+          ),
+        ),
       ),
     ]);
 
