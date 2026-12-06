@@ -87,6 +87,7 @@ adb push models\Hy-MT3-1.8B-Q8_0.gguf /data/local/tmp/
 - 运行时资产：`assets/dict/ecdict_mini.db`
 - 首次查词复制到应用私有目录，只读打开
 - 构建脚本：`tool/build_ecdict.py`，需要根目录 `dict/ecdict.csv`（未入库）
+- 运行时按资产 SHA-256 生成词典缓存文件名，更新资产后会自动替换并清理旧副本
 - 筛选规则：带考试标签或 BNC/FRQ ≤ 50000
 - 词条来源 ECDICT（MIT），数据版本较早；如需更新，重新生成并提升 `DictionaryService._version`
 
@@ -117,8 +118,7 @@ $env:JAVA_HOME = "D:\Java\JDK21"
 - 关闭书籍后模型仍驻留内存（计划后续处理）
 - 冻结视口会阻止旋转/分屏重新分页（计划修复）
 - 已收藏单词跨书删除、唯一约束与笔记迁移需修复
-- 词典初始化并发/原子复制、EPUB 导入预校验需加强
-- 大 EPUB 解析与哈希仍在主 isolate
+- EPUB 解析仍在主 isolate（P1）
 
 ## 文档
 

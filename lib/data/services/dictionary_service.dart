@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -32,31 +34,98 @@ class DictionaryEntry {
 
 class DictionaryService {
   static const assetPath = 'assets/dict/ecdict_mini.db';
-  static const _version = 1;
 
   Database? _db;
   int? _entryCount;
+  Future<void>? _readyFuture;
 
   bool get isReady => _db != null;
   int get entryCount => _entryCount ?? 0;
 
-  Future<void> ensureReady() async {
-    if (_db != null) return;
+  Future<void> ensureReady() {
+    if (_db != null) return Future<void>.value();
+    final pending = _readyFuture;
+    if (pending != null) return pending;
+    final future = _initialize();
+    _readyFuture = future;
+    unawaited(future.then<void>(
+      (_) {
+        if (identical(_readyFuture, future)) _readyFuture = null;
+      },
+      onError: (Object _) {
+        if (identical(_readyFuture, future)) _readyFuture = null;
+      },
+    ));
+    return future;
+  }
+
+  Future<void> _initialize() async {
     final dir = await getApplicationSupportDirectory();
     final dictDir = Directory('${dir.path}/dict');
     if (!await dictDir.exists()) await dictDir.create(recursive: true);
-    final file = File('${dictDir.path}/ecdict_mini_v$_version.db');
-    if (!await file.exists() || await file.length() < 100000) {
-      final data = await rootBundle.load(assetPath);
-      await file.writeAsBytes(
-        data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-        flush: true,
-      );
+
+    final data = await rootBundle.load(assetPath);
+    final bytes = data.buffer.asUint8List(
+      data.offsetInBytes,
+      data.lengthInBytes,
+    );
+    final digest = sha256.convert(bytes).toString().substring(0, 16);
+    final file = File('${dictDir.path}/ecdict_mini_$digest.db');
+
+    if (!await file.exists() || await file.length() != bytes.length) {
+      await _replaceWithAsset(dictDir, file, bytes);
     }
-    _db = sqlite3.open(file.path, mode: OpenMode.readOnly);
-    _entryCount = _db!
-        .select('SELECT COUNT(*) AS c FROM entries')
-        .first['c'] as int;
+
+    try {
+      _openAndValidate(file);
+    } catch (_) {
+      // 损坏/半截文件：删除后重新复制一次。
+      if (await file.exists()) await file.delete();
+      await _replaceWithAsset(dictDir, file, bytes);
+      _openAndValidate(file);
+    }
+  }
+
+  Future<void> _replaceWithAsset(
+    Directory dictDir,
+    File target,
+    Uint8List bytes,
+  ) async {
+    final temp = File('${target.path}.part');
+    if (await temp.exists()) await temp.delete();
+    await temp.writeAsBytes(bytes, flush: true);
+    if (await temp.length() != bytes.length) {
+      await temp.delete();
+      throw const FileSystemException('词典复制不完整');
+    }
+    if (await target.exists()) await target.delete();
+    await temp.rename(target.path);
+
+    // 清理旧版本词典文件。
+    await for (final entity in dictDir.list()) {
+      if (entity is File &&
+          entity.path != target.path &&
+          entity.path.contains('ecdict_mini_') &&
+          entity.path.endsWith('.db')) {
+        await entity.delete();
+      }
+    }
+  }
+
+  void _openAndValidate(File file) {
+    final db = sqlite3.open(file.path, mode: OpenMode.readOnly);
+    try {
+      final check = db.select('PRAGMA quick_check').first.values.first;
+      final count = db.select('SELECT COUNT(*) AS c FROM entries').first['c'];
+      if (check != 'ok' || (count as int) < 1000) {
+        throw const FormatException('词典完整性校验失败');
+      }
+      _db = db;
+      _entryCount = count;
+    } catch (_) {
+      db.close();
+      rethrow;
+    }
   }
 
   Future<DictionaryEntry?> lookup(String raw) async {
@@ -80,6 +149,9 @@ class DictionaryService {
           translation: row.translation,
           definition: row.definition,
           exchange: row.exchange,
+          tag: row.tag,
+          bnc: row.bnc,
+          frq: row.frq,
           matchedFrom: word,
         );
       }
@@ -205,5 +277,7 @@ class DictionaryService {
   void dispose() {
     _db?.close();
     _db = null;
+    _entryCount = null;
+    _readyFuture = null;
   }
 }
