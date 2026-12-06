@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/providers.dart';
 import '../../core/widgets/app_segmented_button.dart';
 import '../../data/services/model_manager.dart';
+import '../../domain/reader/typography_settings.dart';
+import 'typography_controls.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key, this.embedded = false});
@@ -19,11 +21,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   late Future<ModelStatus> _status;
   bool _importing = false;
   int _section = 0;
+  TypographySettings _typography = TypographySettings.defaults;
 
   @override
   void initState() {
     super.initState();
     _status = ref.read(modelManagerProvider).status();
+    _loadTypography();
+  }
+
+  Future<void> _loadTypography() async {
+    final settings = await ref.read(bookRepositoryProvider).getTypography();
+    if (!mounted) return;
+    setState(() => _typography = settings);
+  }
+
+  Future<void> _updateTypography(TypographySettings settings) async {
+    setState(() => _typography = settings);
+    await ref.read(bookRepositoryProvider).setTypography(settings);
   }
 
   void _refresh() {
@@ -104,14 +119,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Widget _layoutPanel(BuildContext context) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-      children: const [
-        _Section(
-          title: '布局设置',
-          children: [
-            Text('字号、行距、段距、页边距、翻页方式、滚动设置等后续集中到这里。'),
-            SizedBox(height: 8),
-            Text('当前可在阅读器内打开“阅读设置”进行调整。'),
-          ],
+      children: [
+        TypographyControls(
+          settings: _typography,
+          onChanged: _updateTypography,
         ),
       ],
     );

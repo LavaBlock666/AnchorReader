@@ -19,11 +19,13 @@ import '../../data/services/translation_service.dart';
 import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
 import '../favorites/word_note_page.dart';
+import '../settings/typography_controls.dart';
 import '../../data/services/translation_queue.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/reader_interaction.dart';
 import '../../domain/reader/lookup_menu.dart';
+import '../../domain/reader/typography_settings.dart';
 import '../glossary/glossary_page.dart';
 import 'chapter_paginator.dart';
 
@@ -103,6 +105,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   final GlobalKey _stackKey = GlobalKey();
   List<Rect> _wordHighlightRects = const <Rect>[];
   LookupMenuConfig _lookupMenus = LookupMenuConfig.initial();
+  TypographySettings _typography = TypographySettings.defaults;
   Size _lookupSize = const Size(340, 320);
   double _brightness = -1;
   bool _toolbarVisible = true;
@@ -1327,6 +1330,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getTranslationMode(widget.book.id),
         widget.repository.getLookupMenusRaw(),
         widget.repository.getLookupSizeRaw(),
+        widget.repository.getTypography(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -1344,6 +1348,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _translationMode = values[11] as bool;
         _lookupMenus = LookupMenuConfig.parse(values[12] as String?);
         _lookupSize = _parseLookupSize(values[13] as String?);
+        _typography = values[14] as TypographySettings;
         _interactionLoaded = true;
       });
       if (_brightness >= 0) {
@@ -1484,6 +1489,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return Color(preset.translation);
   }
 
+  Future<void> _updateTypography(TypographySettings settings) async {
+    setState(() => _typography = settings);
+    await widget.repository.setTypography(settings);
+  }
+
   Future<void> _showReaderSettings() async {
     var toolbarSeconds = _toolbarHideSeconds;
     var zonePercent = _tapZonePercent;
@@ -1593,6 +1603,11 @@ if (settingsSection == 0) ...[
               ),
 ],
 if (settingsSection == 1) ...[
+              TypographyControls(
+                settings: _typography,
+                onChanged: _updateTypography,
+              ),
+              const Divider(),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('上下滚动'),

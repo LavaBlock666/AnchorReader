@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
+import '../../domain/reader/typography_settings.dart';
 import '../models/shelf_book.dart';
 import '../services/book_import_service.dart';
 
@@ -24,6 +25,7 @@ class BookRepository {
   static const maxFontSize = 30.0;
   static const _sampleSeededKey = 'sample_seeded';
   static const _fontSizeKey = 'reader.font_size';
+  static const _typographyKey = 'reader.typography.v1';
   static const _flowKey = 'reader.flow';
   static const _styleKey = 'translation.style';
   static const _scrollSensitivityKey = 'reader.scroll_sensitivity';
@@ -406,6 +408,17 @@ class BookRepository {
     final progress = await _db.progressFor(bookId);
     return progress?.cfi;
   }
+
+  Future<TypographySettings> getTypography() async {
+    final raw = await _db.setting(_typographyKey);
+    return TypographySettings.parse(raw);
+  }
+
+  Future<void> setTypography(TypographySettings settings) =>
+      _db.setSetting(_typographyKey, settings.encode());
+
+  Future<void> resetTypography() =>
+      _db.setSetting(_typographyKey, TypographySettings.defaults.encode());
 
   Future<double> getFontSize() async {
     final raw = await _db.setting(_fontSizeKey);
