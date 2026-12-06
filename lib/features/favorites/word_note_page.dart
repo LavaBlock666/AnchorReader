@@ -22,7 +22,9 @@ class _WordNotePageState extends State<WordNotePage> {
 
   @override
   Widget build(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         title: Text('笔记 · ${widget.word}'),
         actions: [
@@ -37,7 +39,7 @@ class _WordNotePageState extends State<WordNotePage> {
         ],
       ),
       body: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + keyboard),
         child: TextField(
           controller: _controller,
           autofocus: true,
