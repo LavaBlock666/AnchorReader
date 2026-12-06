@@ -136,7 +136,45 @@ class BookRepository {
   Future<void> deleteBook(String bookId) async {
     final book = await _db.bookById(bookId);
     if (book == null) return;
+
+    final bookTerms = await (_db.select(_db.glossaryTerms)
+          ..where((term) => term.bookId.equals(bookId)))
+        .get();
+    final sources = bookTerms.map((term) => term.source).toSet();
+    final legacyFavorites = await (_db.select(_db.wordFavorites)
+          ..where((row) => row.bookId.equals(bookId)))
+        .get();
+
     await (_db.delete(_db.books)..where((row) => row.id.equals(bookId))).go();
+
+    Future<bool> hasRemainingTerm(String word) async {
+      final rows = await (_db.select(_db.glossaryTerms)
+            ..where((term) => term.source.lower().equals(word.toLowerCase()))
+            ..limit(1))
+          .get();
+      return rows.isNotEmpty;
+    }
+
+    Future<void> removeWordData(String word) async {
+      if (await hasRemainingTerm(word)) return;
+      await (_db.delete(_db.wordFavorites)
+            ..where((row) => row.word.equals(word)))
+          .go();
+      final escaped = word
+          .replaceAll('\\', '\\\\')
+          .replaceAll('%', '\\%')
+          .replaceAll('_', '\\_');
+      await _db.customStatement(
+        "DELETE FROM app_settings WHERE key LIKE 'word.note.%.$escaped' ESCAPE '\\'",
+      );
+    }
+
+    for (final source in sources) {
+      await removeWordData(source);
+    }
+    for (final favorite in legacyFavorites) {
+      await removeWordData(favorite.word);
+    }
 
     // Only delete the app's private copy. Never touch an imported original.
     try {

@@ -87,6 +87,9 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
     );
     if (confirmed != true) return;
     await ref.read(glossaryRepositoryProvider).delete(term.id);
+    final favorites = ref.read(wordFavoritesRepositoryProvider);
+    await favorites.removeWord(term.source);
+    await favorites.removeNote(term.source);
   }
 
   @override

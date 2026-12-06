@@ -97,7 +97,6 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
         row.word,
         phonetic: entry.phonetic,
         translation: entry.translation,
-        bookId: widget.bookId,
       );
       updated++;
     }
@@ -126,7 +125,7 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('生词本'),
+        title: const Text('已收藏单词'),
         actions: [
           IconButton(
             tooltip: '刷新释义',
@@ -151,7 +150,7 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
           ),
           Expanded(
             child: StreamBuilder<List<WordFavoriteRow>>(
-              stream: widget.repository.watch(bookId: widget.bookId),
+              stream: widget.repository.watch(),
               builder: (context, snapshot) {
                 if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
@@ -251,10 +250,7 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
                               }
                               final note = term != null
                                   ? term.note
-                                  : await widget.repository.getNote(
-                                      row.word,
-                                      bookId: bookId,
-                                    );
+                                  : await widget.repository.getNote(row.word);
                               if (!context.mounted) return;
                               final result =
                                   await Navigator.of(context).push<String>(
@@ -273,11 +269,7 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
                                   result,
                                 );
                               } else {
-                                await widget.repository.setNote(
-                                  row.word,
-                                  result,
-                                  bookId: bookId,
-                                );
+                                await widget.repository.setNote(row.word, result);
                               }
                             },
                           ),
@@ -286,6 +278,7 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
                             icon: const Icon(Icons.delete_outline),
                             onPressed: () async {
                               await widget.repository.remove(row.id);
+                              await widget.repository.removeNote(row.word);
                             },
                           ),
                         ],

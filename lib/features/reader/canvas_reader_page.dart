@@ -667,16 +667,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     } else if (found == null) {
       headerWord = word;
     }
-    final favorite = await widget.favoritesRepository.isFavorite(
-      headerWord,
-      bookId: widget.book.id,
-    );
+    final favorite =
+        await widget.favoritesRepository.isFavorite(headerWord);
     final note = glossaryTerm != null
         ? glossaryTerm.note
-        : await widget.favoritesRepository.getNote(
-            headerWord,
-            bookId: widget.book.id,
-          );
+        : await widget.favoritesRepository.getNote(headerWord);
     return _LookupSnapshot(
       entry: entry,
       dictionaryFound: found != null,
@@ -799,11 +794,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         result,
       );
     } else {
-      await widget.favoritesRepository.setNote(
-        entry.word,
-        result,
-        bookId: widget.book.id,
-      );
+      await widget.favoritesRepository.setNote(entry.word, result);
     }
     return result;
   }
@@ -826,7 +817,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       displayWord,
       phonetic: entry.phonetic,
       translation: translation,
-      bookId: widget.book.id,
     );
     return true;
   }
@@ -1545,7 +1535,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               const SizedBox(height: 4),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('生词本'),
+                title: const Text('已收藏单词'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () {
                   Navigator.of(context).push(
@@ -3816,7 +3806,7 @@ class _WordPopupState extends State<_WordPopup> {
                                     ),
                                   IconButton(
                                     tooltip:
-                                        _saved ? '取消收藏' : '加入生词本',
+                                        _saved ? '取消收藏' : '加入已收藏单词',
                                     visualDensity: VisualDensity.compact,
                                     onPressed: () async {
                                       final next = await widget

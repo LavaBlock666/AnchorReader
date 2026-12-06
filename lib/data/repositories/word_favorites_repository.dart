@@ -26,13 +26,10 @@ class WordFavoritesRepository {
   }
 
   Future<bool> isFavorite(String word, {String? bookId}) async {
-    final query = _db.select(_db.wordFavorites);
-    query.where((t) => t.word.equals(word));
-    if (bookId != null) {
-      query.where((t) => t.bookId.equals(bookId));
-    }
-    query.limit(1);
-    final rows = await query.get();
+    final rows = await (_db.select(_db.wordFavorites)
+          ..where((t) => t.word.equals(word))
+          ..limit(1))
+        .get();
     return rows.isNotEmpty;
   }
 
@@ -44,20 +41,17 @@ class WordFavoritesRepository {
   }) async {
     final normalized = word.trim();
     if (normalized.isEmpty) return;
-    final query = _db.select(_db.wordFavorites);
-    query.where((t) => t.word.equals(normalized));
-    if (bookId != null) {
-      query.where((t) => t.bookId.equals(bookId));
-    }
-    query.limit(1);
-    final existing = await query.get();
+    final existing = await (_db.select(_db.wordFavorites)
+          ..where((t) => t.word.equals(normalized))
+          ..limit(1))
+        .get();
     if (existing.isNotEmpty) return;
     await _db.into(_db.wordFavorites).insert(
       WordFavoritesCompanion.insert(
         word: normalized,
         phonetic: Value(phonetic),
         translation: translation,
-        bookId: Value(bookId),
+        bookId: const Value(null),
         createdAt: DateTime.now(),
       ),
     );
@@ -83,15 +77,32 @@ class WordFavoritesRepository {
   }) async {
     final query = _db.update(_db.wordFavorites);
     query.where((t) => t.word.equals(word));
-    if (bookId != null) {
-      query.where((t) => t.bookId.equals(bookId));
-    }
     await query.write(
       WordFavoritesCompanion(
         phonetic: Value(phonetic),
         translation: Value(translation),
       ),
     );
+  }
+
+  Future<void> removeNote(String word) async {
+    final escaped = word
+        .replaceAll('\\', '\\\\')
+        .replaceAll('%', '\\%')
+        .replaceAll('_', '\\_');
+    await _db.customStatement(
+      "DELETE FROM app_settings WHERE key LIKE 'word.note.%.$escaped' ESCAPE '\\'",
+    );
+  }
+
+  Future<void> removeByBook(String bookId) async {
+    final rows = await (_db.select(_db.wordFavorites)
+          ..where((t) => t.bookId.equals(bookId)))
+        .get();
+    for (final row in rows) {
+      await remove(row.id);
+      await removeNote(row.word);
+    }
   }
 
   Future<void> remove(int id) async {

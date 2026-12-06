@@ -60,10 +60,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
     }
     final note = term != null
         ? term.note
-        : await widget.favoritesRepository.getNote(
-            widget.word,
-            bookId: widget.bookId,
-          );
+        : await widget.favoritesRepository.getNote(widget.word);
     if (!mounted) return;
     setState(() {
       _entry = entry;
@@ -88,11 +85,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
         result,
       );
     } else {
-      await widget.favoritesRepository.setNote(
-        widget.word,
-        result,
-        bookId: widget.bookId,
-      );
+      await widget.favoritesRepository.setNote(widget.word, result);
     }
     if (!mounted) return;
     setState(() => _note = result);
