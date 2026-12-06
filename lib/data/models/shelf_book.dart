@@ -1,7 +1,3 @@
-import 'dart:io';
-
-import 'package:flutter_epub_viewer/flutter_epub_viewer.dart';
-
 /// A persisted book plus its latest reading progress.
 class ShelfBook {
   const ShelfBook({
@@ -35,8 +31,6 @@ class ShelfBook {
   final String? cfiEnd;
   final double progress;
   final String? chapterTitle;
-
-  EpubSource get source => EpubSource.fromFile(File(filePath));
 
   String get shortHash =>
       sha256.length >= 12 ? sha256.substring(0, 12) : sha256;

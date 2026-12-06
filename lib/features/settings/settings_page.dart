@@ -168,7 +168,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             title: '许可证',
             children: const [
               _KeyValueRow('Flutter', 'BSD-3-Clause'),
-              _KeyValueRow('flutter_epub_viewer', 'BSD-3-Clause'),
               _KeyValueRow('llamadart', 'MIT'),
               _KeyValueRow('llama.cpp', 'MIT'),
               _KeyValueRow('Hy-MT3', 'Apache-2.0'),

@@ -64,3 +64,9 @@ key.properties
 
 # Python tooling
 __pycache__/
+
+# Gradle module build output
+/android/build/
+
+# Local ECDICT source CSV (not distributed)
+/dict/

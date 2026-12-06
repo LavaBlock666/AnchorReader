@@ -1,10 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- WebView (flutter_inappwebview) requires INTERNET to initialize its
-         network-load blocker, even though AnchorReader never makes external
-         requests. Keep the permission; enforce offline behavior in code. -->
+    <!-- Reserved for future in-app model / dictionary downloads. The reader
+         and translation path itself stay fully offline. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="AnchorReader"
+        android:allowBackup="false"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:enableOnBackInvokedCallback="false">
