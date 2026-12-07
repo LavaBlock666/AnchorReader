@@ -21,9 +21,13 @@ class ReaderPreferences {
     this.translationMode = false,
     this.hideTranslations = false,
     this.doubleTapAction = 'translate',
+    this.translationQueueSize = defaultTranslationQueueSize,
   });
 
   static const defaults = ReaderPreferences();
+  static const defaultTranslationQueueSize = 4;
+  static const minTranslationQueueSize = 1;
+  static const maxTranslationQueueSize = 12;
 
   static const themeKey = 'reader.theme';
   static const fontSizeKey = 'reader.font_size';
@@ -40,6 +44,7 @@ class ReaderPreferences {
   static const translationModeKey = 'reader.translation_mode';
   static const hideTranslationsKey = 'reader.hide_translations';
   static const doubleTapKey = 'reader.double_tap_action';
+  static const translationQueueSizeKey = 'reader.translation_queue_size';
 
   final String themeId;
   final double fontSize;
@@ -56,6 +61,7 @@ class ReaderPreferences {
   final bool translationMode;
   final bool hideTranslations;
   final String doubleTapAction;
+  final int translationQueueSize;
 
   factory ReaderPreferences.fromSettingsMap(Map<String, String> map) {
     final fontSize = (double.tryParse(map[fontSizeKey] ?? '') ?? 18.0)
@@ -68,6 +74,10 @@ class ReaderPreferences {
         (double.tryParse(map[toolbarHideKey] ?? '') ?? 3.0)
             .clamp(0.0, 10.0)
             .toDouble();
+    final queueSize =
+        (int.tryParse(map[translationQueueSizeKey] ?? '') ??
+                defaultTranslationQueueSize)
+            .clamp(minTranslationQueueSize, maxTranslationQueueSize);
     return ReaderPreferences(
       themeId: map[themeKey] ?? 'paper',
       fontSize: fontSize,
@@ -84,6 +94,7 @@ class ReaderPreferences {
       translationMode: map[translationModeKey] == '1',
       hideTranslations: map[hideTranslationsKey] == '1',
       doubleTapAction: map[doubleTapKey] ?? 'translate',
+      translationQueueSize: queueSize,
     );
   }
 
@@ -103,6 +114,7 @@ class ReaderPreferences {
     bool? translationMode,
     bool? hideTranslations,
     String? doubleTapAction,
+    int? translationQueueSize,
   }) {
     return ReaderPreferences(
       themeId: themeId ?? this.themeId,
@@ -122,6 +134,9 @@ class ReaderPreferences {
       translationMode: translationMode ?? this.translationMode,
       hideTranslations: hideTranslations ?? this.hideTranslations,
       doubleTapAction: doubleTapAction ?? this.doubleTapAction,
+      translationQueueSize:
+          (translationQueueSize ?? this.translationQueueSize)
+              .clamp(minTranslationQueueSize, maxTranslationQueueSize),
     );
   }
 
@@ -143,7 +158,8 @@ class ReaderPreferences {
         other.keepTranslationTogether == keepTranslationTogether &&
         other.translationMode == translationMode &&
         other.hideTranslations == hideTranslations &&
-        other.doubleTapAction == doubleTapAction;
+        other.doubleTapAction == doubleTapAction &&
+        other.translationQueueSize == translationQueueSize;
   }
 
   @override
@@ -163,5 +179,6 @@ class ReaderPreferences {
         translationMode,
         hideTranslations,
         doubleTapAction,
+        translationQueueSize,
       ]);
 }

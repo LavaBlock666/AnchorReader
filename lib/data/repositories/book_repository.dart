@@ -47,6 +47,8 @@ class BookRepository {
   static const _scrollInertiaKey = 'reader.scroll_inertia';
   static const _translationModeKey = ReaderPreferences.translationModeKey;
   static const _hideTranslationsKey = ReaderPreferences.hideTranslationsKey;
+  static const _translationQueueSizeKey =
+      ReaderPreferences.translationQueueSizeKey;
 
   Stream<List<ShelfBook>> watchShelf() {
     final query = _db.select(_db.books).join([
@@ -372,6 +374,23 @@ class BookRepository {
 
   Future<void> setHideTranslations(bool value) =>
       _db.setSetting(_hideTranslationsKey, value ? '1' : '0');
+
+  Future<int> getTranslationQueueSize() async {
+    final raw = await _db.setting(_translationQueueSizeKey);
+    final parsed = int.tryParse(raw ?? '');
+    return (parsed ?? ReaderPreferences.defaultTranslationQueueSize).clamp(
+      ReaderPreferences.minTranslationQueueSize,
+      ReaderPreferences.maxTranslationQueueSize,
+    );
+  }
+
+  Future<void> setTranslationQueueSize(int value) {
+    final clamped = value.clamp(
+      ReaderPreferences.minTranslationQueueSize,
+      ReaderPreferences.maxTranslationQueueSize,
+    );
+    return _db.setSetting(_translationQueueSizeKey, clamped.toString());
+  }
 
   Stream<ReaderPreferences> watchReaderPreferences() =>
       _db.watchAllSettings().map(ReaderPreferences.fromSettingsMap);

@@ -85,7 +85,18 @@ class TranslationService {
     return file;
   }
 
-  void cancelPending() => _queue.cancelPending();
+  void cancelPending({bool abortActive = false}) =>
+      _queue.cancelPending(abortActive: abortActive);
+
+  int cancelTasksWhere(
+    bool Function({
+      required String? key,
+      required bool manual,
+      required bool isActive,
+    })
+    predicate,
+  ) =>
+      _queue.cancelWhere(predicate);
 
   Future<List<TranslationBlockResult>> translateBlocks({
     required String bookId,
@@ -94,18 +105,24 @@ class TranslationService {
     String? cfiEnd,
     bool force = false,
     TranslationStyle style = TranslationStyle.literary,
+    String? taskKey,
+    bool manual = false,
     void Function(int completed, int total, String status)? onProgress,
   }) {
-    return _queue.run(
-      () => _translateBlocks(
+    return _queue.runCancellable(
+      (isCancelled) => _translateBlocks(
         bookId: bookId,
         blocks: blocks,
         cfiStart: cfiStart,
         cfiEnd: cfiEnd,
         force: force,
         style: style,
+        isCancelled: isCancelled,
         onProgress: onProgress,
       ),
+      key: taskKey ?? cfiStart,
+      manual: manual,
+      onCancelActive: _engine.cancelGeneration,
     );
   }
 
@@ -116,16 +133,20 @@ class TranslationService {
     String? cfiEnd,
     bool force = false,
     TranslationStyle style = TranslationStyle.literary,
+    required bool Function() isCancelled,
     void Function(int completed, int total, String status)? onProgress,
   }) async {
+    if (isCancelled()) throw const TranslationCancelled();
     final model = await ensureModel(
       onStatus: (status, _) => onProgress?.call(0, blocks.length, status),
     );
+    if (isCancelled()) throw const TranslationCancelled();
     final modelId = _modelId ?? '${model.length}';
     final terms = await _glossary.termsForBook(bookId);
     final results = <TranslationBlockResult>[];
 
     for (var index = 0; index < blocks.length; index++) {
+      if (isCancelled()) throw const TranslationCancelled();
       final source = blocks[index].trim();
       if (source.isEmpty) {
         results.add(
@@ -207,6 +228,16 @@ class TranslationService {
         _engine.cancelGeneration();
         await Future<void>.delayed(const Duration(milliseconds: 300));
         throw TimeoutException('单段翻译超时（90 秒）');
+      } catch (error) {
+        if (isCancelled()) {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          throw const TranslationCancelled();
+        }
+        rethrow;
+      }
+      if (isCancelled()) {
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        throw const TranslationCancelled();
       }
       if (raw.trim().isEmpty) {
         throw StateError('模型返回空译文（第 ${index + 1} 段）。');

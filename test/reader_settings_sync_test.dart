@@ -86,10 +86,11 @@ void main() {
       expect(fontDropdown.isExpanded, isFalse);
       expect(find.text('翻译模式'), findsNothing);
 
-      // Switch to 翻译 tab: 翻译模式, 隐藏译文, 双击翻译段落 all live here.
+      // Switch to 翻译 tab: 翻译模式, 同时排队翻译数, 隐藏译文, 双击翻译段落 all live here.
       await tester.tap(find.text('翻译'));
       await tester.pumpAndSettle();
       expect(find.text('翻译模式'), findsOneWidget);
+      expect(find.text('同时排队翻译数：4 段'), findsOneWidget);
       expect(find.text('隐藏译文'), findsOneWidget);
       expect(find.text('双击翻译段落'), findsOneWidget);
     },
@@ -118,6 +119,7 @@ void main() {
     );
     await repo.setVerticalScroll(true);
     await repo.setHideTranslations(true);
+    await repo.setTranslationQueueSize(7);
     await repo.setKeepTranslationTogether(false);
     await repo.setTranslationMode('book-1', true);
     await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -130,6 +132,7 @@ void main() {
     expect(latest.typography.alignMode, TypographyAlignMode.justify);
     expect(latest.verticalScroll, isTrue);
     expect(latest.hideTranslations, isTrue);
+    expect(latest.translationQueueSize, 7);
     expect(latest.keepTranslationTogether, isFalse);
     expect(latest.translationMode, isTrue);
 

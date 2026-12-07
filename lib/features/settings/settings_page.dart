@@ -140,6 +140,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ReaderTranslationSettingsSection(
           translationMode: prefs.translationMode,
           onTranslationModeChanged: repo.setGlobalTranslationMode,
+          translationQueueSize: prefs.translationQueueSize,
+          onTranslationQueueSizeChanged: repo.setTranslationQueueSize,
           hideTranslations: prefs.hideTranslations,
           onHideTranslationsChanged: repo.setHideTranslations,
           doubleTapAction: prefs.doubleTapAction,

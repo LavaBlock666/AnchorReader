@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/widgets/app_segmented_button.dart';
 import '../../data/repositories/book_repository.dart';
 import '../../domain/reader/reader_interaction.dart';
+import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/typography_settings.dart';
 
 /// 阅读器设置与主页设置共用的三分段切换栏：「阅读」「布局」「翻译」。
@@ -381,12 +382,14 @@ class _ReaderReadingSettingsSectionState
   }
 }
 
-/// 共用的「翻译」设置项：翻译模式、隐藏译文、双击翻译段落，以及阅读器内的清理缓存操作。
-class ReaderTranslationSettingsSection extends StatelessWidget {
+/// 共用的「翻译」设置项：翻译模式、同时排队翻译数、隐藏译文、双击翻译段落，以及阅读器内的清理缓存操作。
+class ReaderTranslationSettingsSection extends StatefulWidget {
   const ReaderTranslationSettingsSection({
     super.key,
     required this.translationMode,
     required this.onTranslationModeChanged,
+    this.translationQueueSize = ReaderPreferences.defaultTranslationQueueSize,
+    this.onTranslationQueueSizeChanged,
     required this.hideTranslations,
     required this.onHideTranslationsChanged,
     required this.doubleTapAction,
@@ -396,11 +399,42 @@ class ReaderTranslationSettingsSection extends StatelessWidget {
 
   final bool translationMode;
   final ValueChanged<bool> onTranslationModeChanged;
+  final int translationQueueSize;
+  final ValueChanged<int>? onTranslationQueueSizeChanged;
   final bool hideTranslations;
   final ValueChanged<bool> onHideTranslationsChanged;
   final String doubleTapAction;
   final ValueChanged<String> onDoubleTapActionChanged;
   final VoidCallback? onClearBookCache;
+
+  @override
+  State<ReaderTranslationSettingsSection> createState() =>
+      _ReaderTranslationSettingsSectionState();
+}
+
+class _ReaderTranslationSettingsSectionState
+    extends State<ReaderTranslationSettingsSection> {
+  late int _draftQueueSize;
+
+  @override
+  void initState() {
+    super.initState();
+    _draftQueueSize = widget.translationQueueSize.clamp(
+      ReaderPreferences.minTranslationQueueSize,
+      ReaderPreferences.maxTranslationQueueSize,
+    );
+  }
+
+  @override
+  void didUpdateWidget(ReaderTranslationSettingsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.translationQueueSize != widget.translationQueueSize) {
+      _draftQueueSize = widget.translationQueueSize.clamp(
+        ReaderPreferences.minTranslationQueueSize,
+        ReaderPreferences.maxTranslationQueueSize,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -410,29 +444,47 @@ class ReaderTranslationSettingsSection extends StatelessWidget {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('翻译模式'),
-          value: translationMode,
-          onChanged: onTranslationModeChanged,
+          value: widget.translationMode,
+          onChanged: widget.onTranslationModeChanged,
+        ),
+        Text('同时排队翻译数：$_draftQueueSize 段'),
+        Slider(
+          value: _draftQueueSize.toDouble(),
+          min: ReaderPreferences.minTranslationQueueSize.toDouble(),
+          max: ReaderPreferences.maxTranslationQueueSize.toDouble(),
+          divisions: ReaderPreferences.maxTranslationQueueSize -
+              ReaderPreferences.minTranslationQueueSize,
+          onChanged: (value) =>
+              setState(() => _draftQueueSize = value.round()),
+          onChangeEnd: (value) {
+            final next = value.round().clamp(
+              ReaderPreferences.minTranslationQueueSize,
+              ReaderPreferences.maxTranslationQueueSize,
+            );
+            setState(() => _draftQueueSize = next);
+            widget.onTranslationQueueSizeChanged?.call(next);
+          },
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('隐藏译文'),
-          value: hideTranslations,
-          onChanged: onHideTranslationsChanged,
+          value: widget.hideTranslations,
+          onChanged: widget.onHideTranslationsChanged,
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('双击翻译段落'),
-          value: doubleTapAction == 'translate',
+          value: widget.doubleTapAction == 'translate',
           onChanged: (value) =>
-              onDoubleTapActionChanged(value ? 'translate' : 'lookup'),
+              widget.onDoubleTapActionChanged(value ? 'translate' : 'lookup'),
         ),
-        if (onClearBookCache != null) ...[
+        if (widget.onClearBookCache != null) ...[
           const Divider(),
           ListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('清理本书译文缓存'),
             trailing: const Icon(Icons.delete_sweep_outlined),
-            onTap: onClearBookCache,
+            onTap: widget.onClearBookCache,
           ),
         ],
       ],
