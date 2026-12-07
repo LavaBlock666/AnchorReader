@@ -62,8 +62,19 @@ void main() {
     );
     await repository.setTypography(settings);
     final loaded = await repository.getTypography();
+    expect(loaded, settings);
+    expect(loaded.hashCode, settings.hashCode);
     expect(loaded.lineHeight, 1.9);
     expect(loaded.hyphenation, isTrue);
     expect(loaded.marginTop, 30);
+  });
+
+  test('value equality distinguishes changes', () {
+    const a = TypographySettings(lineHeight: 1.8, marginLeft: 24);
+    final b = TypographySettings.parse(a.encode());
+    final c = a.copyWith(marginRight: 28);
+    expect(a, b);
+    expect(a.hashCode, b.hashCode);
+    expect(a, isNot(c));
   });
 }

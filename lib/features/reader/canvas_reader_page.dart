@@ -26,6 +26,7 @@ import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/first_line_indent.dart';
 import '../../domain/reader/reader_interaction.dart';
 import '../../domain/reader/lookup_menu.dart';
+import '../../domain/reader/reading_locator.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../glossary/glossary_page.dart';
 import 'chapter_paginator.dart';
@@ -91,6 +92,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   late List<int> _chapterStart;
   int _totalBlocks = 0;
   int? _jumpIndex;
+  double _jumpAlignment = 0.0;
+  double _lastScrollViewportWidth = 0;
+  double _lastScrollViewportHeight = 0;
   String _themeId = 'paper';
   String _doubleTapAction = 'translate';
   bool _showTopInfo = true;
@@ -147,8 +151,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   double _lastPagingWidth = 0;
   double _lastPagingHeight = 0;
   int _bookIndex = 0;
-  _ReadingLocator? _pendingLocator;
-  _ReadingLocator? _fontRestoreLocator;
+  ReadingLocator? _pendingLocator;
+  ReadingLocator? _fontRestoreLocator;
   bool _keepTogether = true;
 
   @override
@@ -222,13 +226,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _chapterStart = starts;
       _totalBlocks = acc;
       final progress = await widget.repository.getProgressCfi(widget.book.id);
-      final locator = _ReadingLocator.parse(progress);
+      final locator = ReadingLocator.parse(progress);
       if (locator != null) {
         _pendingLocator = locator;
         _chapterIndex = locator.chapter.clamp(0, doc.chapters.length - 1);
       } else {
         // Legacy epubcfi/canvas data: start from the first page.
-        _pendingLocator = const _ReadingLocator(
+        _pendingLocator = const ReadingLocator(
           chapter: 0,
           block: 0,
           offset: 0,
@@ -260,12 +264,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     }
   }
 
-  void _scrollToLocator(_ReadingLocator locator) {
+  void _scrollToLocator(ReadingLocator locator) {
     final doc = _doc;
     if (doc == null || _totalBlocks <= 0) return;
     _chapterIndex = locator.chapter.clamp(0, doc.chapters.length - 1);
-    _jumpIndex = _globalBlockIndex(_chapterIndex, locator.block)
-        .clamp(0, _totalBlocks - 1);
+    _pendingLocator = locator.copyWith(chapter: _chapterIndex);
     if (mounted) setState(() {});
   }
 
@@ -295,7 +298,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       });
       return;
     }
-    _scrollToLocator(_ReadingLocator(chapter: target, block: index));
+    _scrollToLocator(ReadingLocator(chapter: target, block: index));
   }
 
   Future<void> _openHref(String href) async {
@@ -391,44 +394,102 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return _chapterStart[c] + block;
   }
 
-  _ReadingLocator _captureLocator() {
+  ReadingLocator _captureLocator() {
     final doc = _doc;
     if (doc == null) {
-      return const _ReadingLocator(chapter: 0, block: 0, offset: 0);
+      return const ReadingLocator(chapter: 0, block: 0, offset: 0);
     }
     if (_verticalScroll) {
       if (_totalBlocks == 0) {
-        return const _ReadingLocator(chapter: 0, block: 0, offset: 0);
+        return const ReadingLocator(chapter: 0, block: 0, offset: 0);
       }
       final positions = _itemPositionsListener.itemPositions.value.toList();
-      int? top;
+      ItemPosition? topPosition;
       for (final p in positions) {
         if (p.itemLeadingEdge <= 0.0 && p.itemTrailingEdge > 0.0) {
-          top = p.index;
+          topPosition = p;
           break;
         }
       }
-      top ??= positions.isEmpty
-          ? 0
-          : positions.map((p) => p.index).reduce((a, b) => a < b ? a : b);
-      final g = top.clamp(0, _totalBlocks - 1);
-      final (chapter, block) = _factorizeIndex(g);
-      return _ReadingLocator(chapter: chapter, block: block, offset: 0);
+      if (topPosition == null && positions.isNotEmpty) {
+        topPosition = positions.reduce((a, b) => a.index < b.index ? a : b);
+      }
+      if (topPosition == null) {
+        return ReadingLocator(chapter: _chapterIndex, block: 0, offset: 0);
+      }
+      final g = topPosition.index.clamp(0, _totalBlocks - 1);
+      final (chapterIndex, blockIndex) = _factorizeIndex(g);
+      final scrolledPixels =
+          (-topPosition.itemLeadingEdge) * _lastScrollViewportHeight;
+      if (scrolledPixels <= 0.5 ||
+          _lastScrollViewportHeight <= 0 ||
+          _lastScrollViewportWidth <= 0) {
+        return ReadingLocator(
+          chapter: chapterIndex,
+          block: blockIndex,
+          offset: 0,
+          pixel: 0,
+        );
+      }
+      final chapter = doc.chapters[chapterIndex];
+      if (blockIndex < 0 || blockIndex >= chapter.blocks.length) {
+        return ReadingLocator(
+          chapter: chapterIndex,
+          block: 0,
+          offset: 0,
+          pixel: 0,
+        );
+      }
+      final block = chapter.blocks[blockIndex];
+      final pixelRounded = scrolledPixels.round().clamp(0, 1 << 30);
+      if (block.type == EpubBlockType.image ||
+          block.type == EpubBlockType.tableRow ||
+          block.text.trim().isEmpty) {
+        return ReadingLocator(
+          chapter: chapterIndex,
+          block: blockIndex,
+          offset: 0,
+          pixel: pixelRounded,
+        );
+      }
+      final topPadding = _scrollBlockTopPadding(chapterIndex, blockIndex, block);
+      final scrolledInText = (scrolledPixels - topPadding).clamp(0.0, double.infinity);
+      if (scrolledInText <= 0.5 || !mounted) {
+        return ReadingLocator(
+          chapter: chapterIndex,
+          block: blockIndex,
+          offset: 0,
+          pixel: pixelRounded,
+        );
+      }
+      final measured = measureScrollOffset(
+        text: block.text,
+        style: _styleForBlock(block, Theme.of(context)),
+        maxWidth: _scrollTextWidthForBlock(block, _lastScrollViewportWidth),
+        indentEm: _indentEmForBlock(block),
+        scrolledPixelsInText: scrolledInText,
+      );
+      return ReadingLocator(
+        chapter: chapterIndex,
+        block: blockIndex,
+        offset: measured.offset,
+        pixel: pixelRounded,
+      );
     }
     final pages = _pageCache[_chapterIndex] ?? const <ChapterPage>[];
     if (pages.isEmpty) {
-      return _ReadingLocator(chapter: _chapterIndex, block: 0, offset: 0);
+      return ReadingLocator(chapter: _chapterIndex, block: 0, offset: 0);
     }
     final page = pages[_pageIndex.clamp(0, pages.length - 1)];
     if (page.entries.isEmpty) {
-      return _ReadingLocator(
+      return ReadingLocator(
         chapter: _chapterIndex,
         block: page.firstBlock,
         offset: 0,
       );
     }
     final entry = page.entries.first;
-    return _ReadingLocator(
+    return ReadingLocator(
       chapter: _chapterIndex,
       block: entry.index,
       offset: entry.translation ? 0 : entry.startOffset,
@@ -436,10 +497,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
   }
 
-  Future<void> _savePosition() async {
-    if (!_readyToSave) return;
-    if (_verticalScroll && !_itemScrollController.isAttached) return;
-    final locator = _captureLocator();
+  Future<void> _saveLocator(ReadingLocator locator) async {
     await widget.repository.saveProgress(
       bookId: widget.book.id,
       cfi: locator.encode(),
@@ -450,49 +508,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
   }
 
-
-
-
-  int? _pageStartingAt(int chapter, int block) {
-    final pages = _pageCache[chapter] ?? const <ChapterPage>[];
-    for (var i = 0; i < pages.length; i++) {
-      PagedEntry? first;
-      for (final entry in pages[i].entries) {
-        if (entry.translation) continue;
-        first = entry;
-        break;
-      }
-      if (first != null && first.index == block && first.startOffset <= 0) {
-        return i;
-      }
-    }
-    return null;
+  Future<void> _savePosition() async {
+    if (!_readyToSave) return;
+    if (_verticalScroll && !_itemScrollController.isAttached) return;
+    await _saveLocator(_captureLocator());
   }
 
-  int _pageForOffset(int chapter, int block, int offset) {
-    final pages = _pageCache[chapter] ?? const <ChapterPage>[];
-    for (var i = 0; i < pages.length; i++) {
-      for (final entry in pages[i].entries) {
-        if (entry.translation) continue;
-        if (entry.index != block) continue;
-        if (offset >= entry.startOffset &&
-            offset < entry.startOffset + entry.text.length) {
-          return i;
-        }
-      }
-    }
-    return _localPageForBlock(chapter, block);
-  }
-
-  int _localPageForBlock(int chapter, int block) {
-    final pages = _pageCache[chapter] ?? const <ChapterPage>[];
-    for (var i = 0; i < pages.length; i++) {
-      if (pages[i].entries.any((e) => !e.translation && e.index == block)) {
-        return i;
-      }
-      if (pages[i].firstBlock > block) return i;
-    }
-    return 0;
+  int _pageForLocator(ReadingLocator locator) {
+    final pages = _pageCache[locator.chapter] ?? const <ChapterPage>[];
+    return pageIndexForLocator(pages, locator);
   }
 
 
@@ -1029,6 +1053,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Future<void> _toggleFlow() async {
     final locator = _captureLocator();
     _pendingLocator = locator;
+    _fontRestoreLocator = null;
     _chapterIndex = locator.chapter;
     setState(() {
       _verticalScroll = !_verticalScroll;
@@ -1036,14 +1061,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _pagingRevision = -1;
     });
     await widget.repository.setVerticalScroll(_verticalScroll);
-    await widget.repository.saveProgress(
-      bookId: widget.book.id,
-      cfi: locator.encode(),
-      progress: _progress(
-        EpubLocator(chapter: locator.chapter, paragraph: locator.block),
-      ),
-      chapterTitle: _chapterTitle,
-    );
+    await _saveLocator(locator);
     _syncVolumeKeys();
   }
 
@@ -1491,11 +1509,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   Future<void> _updateTypography(TypographySettings settings) async {
-    final locator = _verticalScroll ? null : _captureLocator();
+    final locator = _captureLocator();
+    if (_readyToSave) {
+      unawaited(_saveLocator(locator));
+    }
     setState(() {
       _typography = settings;
-      if (locator != null) _pendingLocator = locator;
-      _pagingRevision = -1;
+      _pendingLocator = locator;
+      if (!_verticalScroll) {
+        _fontRestoreLocator = locator;
+        _pagingRevision = -1;
+      }
     });
     await widget.repository.setTypography(settings);
   }
@@ -1732,8 +1756,8 @@ if (settingsSection == 1) ...[
                   final next = value.roundToDouble();
                   final locator = _captureLocator();
                   _pendingLocator = locator;
-                  _fontRestoreLocator = locator;
-                  unawaited(_savePosition());
+                  if (!_verticalScroll) _fontRestoreLocator = locator;
+                  if (_readyToSave) unawaited(_saveLocator(locator));
                   setState(() {
                     _fontSize = next;
                     _pagingRevision = -1;
@@ -1973,26 +1997,75 @@ if (settingsSection == 1) ...[
 
 
 
-  Widget _buildScroll(EpubDocument doc, ThemeData theme) {
-    if (_pendingLocator != null) {
-      final locator = _pendingLocator!;
-      _chapterIndex = locator.chapter.clamp(0, doc.chapters.length - 1);
-      _jumpIndex = _globalBlockIndex(_chapterIndex, locator.block)
-          .clamp(0, _totalBlocks - 1);
-      _pendingLocator = null;
+  double _scrollBlockTopPadding(int chapterIndex, int blockIndex, EpubBlock block) {
+    final chapterGap = blockIndex == 0 && chapterIndex > 0 ? 24.0 : 0.0;
+    return chapterGap + 7.0 + block.marginTopEm * _fontSize;
+  }
+
+  double _scrollTextWidthForBlock(EpubBlock block, double viewportWidth) {
+    var width = viewportWidth - _horizontalPadding * 2;
+    switch (block.type) {
+      case EpubBlockType.quote:
+        width -= 15;
+        break;
+      case EpubBlockType.pre:
+        width -= 16;
+        break;
+      case EpubBlockType.listItem:
+        width -= _fontSize * 1.1;
+        break;
+      default:
+        break;
     }
-    final jump = _jumpIndex;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _finishEntry();
-      if (jump != null && _itemScrollController.isAttached) {
-        _itemScrollController.jumpTo(
-          index: jump.clamp(0, _totalBlocks),
-          alignment: 0.0,
-        );
-        if (_jumpIndex == jump) _jumpIndex = null;
-      }
-    });
+    return width;
+  }
+
+  double _computeScrollAlignment(
+    EpubDocument doc,
+    ReadingLocator locator,
+    ThemeData theme,
+    double viewportWidth,
+    double viewportHeight,
+  ) {
+    if (viewportHeight <= 0 || (locator.offset <= 0 && locator.pixel <= 0)) {
+      return 0.0;
+    }
+    final chapterIndex = locator.chapter.clamp(0, doc.chapters.length - 1);
+    final blocks = doc.chapters[chapterIndex].blocks;
+    if (blocks.isEmpty) return 0.0;
+    final blockIndex = locator.block.clamp(0, blocks.length - 1);
+    final block = blocks[blockIndex];
+    final topPadding = _scrollBlockTopPadding(chapterIndex, blockIndex, block);
+
+    if (locator.offset > 0 &&
+        block.type != EpubBlockType.image &&
+        block.type != EpubBlockType.tableRow &&
+        block.text.trim().isNotEmpty &&
+        viewportWidth > 40) {
+      final textPixel = measurePixelForOffset(
+        text: block.text,
+        style: _styleForBlock(block, theme),
+        maxWidth: _scrollTextWidthForBlock(block, viewportWidth),
+        indentEm: _indentEmForBlock(block),
+        charOffset: locator.offset,
+      );
+      final totalPixel = textPixel > 0 ? topPadding + textPixel : 0.0;
+      return scrollAlignmentForPixel(
+        blockPixelOffset: totalPixel,
+        viewportHeight: viewportHeight,
+      );
+    }
+
+    if (locator.pixel > 0) {
+      return scrollAlignmentForPixel(
+        blockPixelOffset: locator.pixel.toDouble(),
+        viewportHeight: viewportHeight,
+      );
+    }
+    return 0.0;
+  }
+
+  Widget _buildScroll(EpubDocument doc, ThemeData theme) {
     return Padding(
       padding: EdgeInsets.only(
         top: MediaQuery.paddingOf(context).top + _extraTopPadding,
@@ -2001,39 +2074,78 @@ if (settingsSection == 1) ...[
             16 +
             _extraBottomPadding,
       ),
-      child: NotificationListener<ScrollNotification>(
-      onNotification: (notification) {
-        _onScroll();
-        return false;
-      },
-      child: ScrollablePositionedList.builder(
-      itemCount: _totalBlocks + 1,
-      initialScrollIndex: jump ?? 0,
-      initialAlignment: 0.0,
-      itemScrollController: _itemScrollController,
-      itemPositionsListener: _itemPositionsListener,
-      padding: EdgeInsets.symmetric(horizontal: _horizontalPadding),
-      physics: const _ReaderScrollPhysics(),
-      itemBuilder: (context, globalIndex) {
-        if (globalIndex >= _totalBlocks) {
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 32),
-            child: Center(
-              child: Text('全书完', style: theme.textTheme.bodySmall),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          _lastScrollViewportWidth = constraints.maxWidth;
+          _lastScrollViewportHeight = constraints.maxHeight;
+          if (_pendingLocator != null) {
+            final locator = _pendingLocator!;
+            _chapterIndex = locator.chapter.clamp(0, doc.chapters.length - 1);
+            final maxBlock =
+                (doc.chapters[_chapterIndex].blocks.length - 1).clamp(0, 1 << 30);
+            final blockIndex = locator.block.clamp(0, maxBlock);
+            _jumpIndex = _globalBlockIndex(_chapterIndex, blockIndex)
+                .clamp(0, _totalBlocks - 1);
+            _jumpAlignment = _computeScrollAlignment(
+              doc,
+              locator.copyWith(chapter: _chapterIndex, block: blockIndex),
+              theme,
+              constraints.maxWidth,
+              constraints.maxHeight,
+            );
+            _pendingLocator = null;
+          }
+          final jump = _jumpIndex;
+          final alignment = _jumpAlignment;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            _finishEntry();
+            if (jump != null && _itemScrollController.isAttached) {
+              _itemScrollController.jumpTo(
+                index: jump.clamp(0, _totalBlocks),
+                alignment: alignment,
+              );
+              if (_jumpIndex == jump) {
+                _jumpIndex = null;
+                _jumpAlignment = 0.0;
+              }
+            }
+          });
+          return NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              _onScroll();
+              return false;
+            },
+            child: ScrollablePositionedList.builder(
+              itemCount: _totalBlocks + 1,
+              initialScrollIndex: jump ?? 0,
+              initialAlignment: alignment,
+              itemScrollController: _itemScrollController,
+              itemPositionsListener: _itemPositionsListener,
+              padding: EdgeInsets.symmetric(horizontal: _horizontalPadding),
+              physics: const _ReaderScrollPhysics(),
+              itemBuilder: (context, globalIndex) {
+                if (globalIndex >= _totalBlocks) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 32),
+                    child: Center(
+                      child: Text('全书完', style: theme.textTheme.bodySmall),
+                    ),
+                  );
+                }
+                final (chapterIndex, blockIndex) = _factorizeIndex(globalIndex);
+                final chapter = doc.chapters[chapterIndex];
+                final block = chapter.blocks[blockIndex];
+                return Padding(
+                  padding: EdgeInsets.only(
+                    top: blockIndex == 0 && chapterIndex > 0 ? 24 : 0,
+                  ),
+                  child: _blockView(chapter, block, blockIndex, theme),
+                );
+              },
             ),
           );
-        }
-        final (chapterIndex, blockIndex) = _factorizeIndex(globalIndex);
-        final chapter = doc.chapters[chapterIndex];
-        final block = chapter.blocks[blockIndex];
-        return Padding(
-          padding: EdgeInsets.only(
-            top: blockIndex == 0 && chapterIndex > 0 ? 24 : 0,
-          ),
-          child: _blockView(chapter, block, blockIndex, theme),
-        );
-      },
-      ),
+        },
       ),
     );
   }
@@ -2184,7 +2296,7 @@ if (settingsSection == 1) ...[
                 theme,
                 align,
                 indent: block.type == EpubBlockType.paragraph && firstFragment,
-                firstLineIndentEm: firstLineIndentEm,
+                firstLineIndentEm: effectiveIndent,
               )
             : _richText(
                 block,
@@ -2194,7 +2306,7 @@ if (settingsSection == 1) ...[
                 start: sliceStart,
                 length: overrideText.length,
                 indent: block.type == EpubBlockType.paragraph && firstFragment,
-                firstLineIndentEm: firstLineIndentEm,
+                firstLineIndentEm: effectiveIndent,
               );
         break;
     }
@@ -2373,11 +2485,7 @@ if (settingsSection == 1) ...[
       if (!mounted || _fontRestoreLocator != locator || remaining <= 0) return;
       final pages = _pageCache[locator.chapter];
       if (pages != null && pages.isNotEmpty && _totalPages > 0) {
-        final page = _pageForOffset(
-          locator.chapter,
-          locator.block,
-          locator.offset,
-        );
+        final page = _pageForLocator(locator);
         final global = _globalIndex(locator.chapter, page);
         _pageController?.jumpToPage(global.clamp(0, _totalPages - 1));
         _fontRestoreLocator = null;
@@ -2429,35 +2537,7 @@ if (settingsSection == 1) ...[
           _ensureChapter(doc, theme, _chapterIndex);
           final pending = _pendingLocator;
           if (pending != null && pending.chapter == _chapterIndex) {
-            final starting = _pageStartingAt(
-              pending.chapter,
-              pending.block,
-            );
-            if (starting != null) {
-              _pageIndex = starting;
-            } else {
-              final pages = _pageCache[pending.chapter] ?? const <ChapterPage>[];
-              var page = _pageForOffset(
-                pending.chapter,
-                pending.block,
-                pending.offset,
-              );
-              // 目标段落从上一页延续进来时，前进一页，避免切回翻页后先看到已读内容。
-              PagedEntry? firstEntry;
-              if (page >= 0 && page < pages.length) {
-                for (final entry in pages[page].entries) {
-                  if (entry.translation) continue;
-                  firstEntry = entry;
-                  break;
-                }
-              }
-              if (firstEntry != null &&
-                  firstEntry.index != pending.block &&
-                  page + 1 < pages.length) {
-                page++;
-              }
-              _pageIndex = page;
-            }
+            _pageIndex = _pageForLocator(pending);
             _pendingLocator = null;
           }
           _bookIndex = _globalIndex(_chapterIndex, _pageIndex);
@@ -2703,6 +2783,40 @@ if (settingsSection == 1) ...[
         block.marginTopEm * _fontSize;
   }
 
+  TextStyle _styleForBlock(EpubBlock block, ThemeData theme) {
+    final base = theme.textTheme.bodyLarge!.copyWith(
+      fontSize: _fontSize,
+      height: _typography.lineHeight,
+      fontFamily: _readerFontFamily,
+      letterSpacing: _typography.letterSpacingEm * _fontSize,
+      wordSpacing: _typography.wordSpacingEm * _fontSize,
+    );
+    final scaled = base.copyWith(
+      fontSize: _fontSize * block.fontScale,
+      height: _typography.lineHeight,
+      fontFamily: _readerFontFamily ?? block.fontFamily,
+      letterSpacing: _typography.letterSpacingEm * _fontSize,
+      wordSpacing: _typography.wordSpacingEm * _fontSize,
+      color: block.colorValue == null ? null : Color(block.colorValue!),
+    );
+    if (block.type == EpubBlockType.heading) {
+      return scaled.copyWith(
+        fontSize: _fontSize * 1.2,
+        fontWeight: FontWeight.w600,
+      );
+    }
+    if (block.type == EpubBlockType.quote) {
+      return scaled.copyWith(fontStyle: FontStyle.italic);
+    }
+    if (block.type == EpubBlockType.pre) {
+      return scaled.copyWith(
+        fontFamily: 'monospace',
+        fontSize: _fontSize * 0.9,
+      );
+    }
+    return scaled;
+  }
+
   List<ChapterPage> _paginateChapter(
     EpubChapter chapter,
     ThemeData theme,
@@ -2718,13 +2832,6 @@ if (settingsSection == 1) ...[
         }
       }
     }
-    final base = theme.textTheme.bodyLarge!.copyWith(
-      fontSize: _fontSize,
-      height: _typography.lineHeight,
-      fontFamily: _readerFontFamily,
-      letterSpacing: _typography.letterSpacingEm * _fontSize,
-      wordSpacing: _typography.wordSpacingEm * _fontSize,
-    );
     final translationStyle = theme.textTheme.bodyMedium!.copyWith(
       height: 1.6,
       fontFamily: _readerFontFamily,
@@ -2732,29 +2839,7 @@ if (settingsSection == 1) ...[
     return _paginator.paginate(
       blocks: chapter.blocks,
       translations: translations,
-      styleFor: (block) {
-        final scaled = base.copyWith(
-          fontSize: _fontSize * block.fontScale,
-          height: _typography.lineHeight,
-          fontFamily: _readerFontFamily ?? block.fontFamily,
-          letterSpacing: _typography.letterSpacingEm * _fontSize,
-          wordSpacing: _typography.wordSpacingEm * _fontSize,
-          color: block.colorValue == null ? null : Color(block.colorValue!),
-        );
-        if (block.type == EpubBlockType.heading) {
-          return scaled.copyWith(
-            fontSize: _fontSize * 1.2,
-            fontWeight: FontWeight.w600,
-          );
-        }
-        if (block.type == EpubBlockType.pre) {
-          return scaled.copyWith(
-            fontFamily: 'monospace',
-            fontSize: _fontSize * 0.9,
-          );
-        }
-        return scaled;
-      },
+      styleFor: (block) => _styleForBlock(block, theme),
       translationStyle: translationStyle,
       width: width,
       height: height,
@@ -2771,6 +2856,7 @@ if (settingsSection == 1) ...[
   ) async {
     if (_lastPagingWidth <= 0 || _lastPagingHeight <= 0) return;
     final chapter = _chapterIndex.clamp(0, doc.chapters.length - 1);
+    final anchor = _captureLocator();
     final pages = _paginateChapter(
       doc.chapters[chapter],
       theme,
@@ -2780,9 +2866,9 @@ if (settingsSection == 1) ...[
     if (!mounted) return;
     _pageCache[chapter] = pages;
     _recount(doc);
-    // Keep the same page slot: translation insertion changes page content
-    // below the current page start, not the page the reader is looking at.
-    final local = _pageIndex.clamp(0, pages.length - 1);
+    final local = anchor.chapter == chapter
+        ? pageIndexForLocator(pages, anchor).clamp(0, pages.length - 1)
+        : _pageIndex.clamp(0, pages.length - 1);
     final target = _globalIndex(chapter, local);
     final samePage = local == _pageIndex;
     if (!samePage) {
@@ -2906,74 +2992,6 @@ if (settingsSection == 1) ...[
     );
   }
 
-}
-
-class _ReadingLocator {
-  const _ReadingLocator({
-    required this.chapter,
-    required this.block,
-    this.offset = 0,
-    this.pixel = 0,
-    this.translation = false,
-  });
-
-  final int chapter;
-  final int block;
-
-  /// Character offset inside [block] (0..text.length).
-  final int offset;
-
-  /// Pixel offset inside [block], measured with the current font metrics.
-  final int pixel;
-  final bool translation;
-
-  String encode() => 'arpos:3:$chapter:$block:$offset:$pixel';
-
-  static _ReadingLocator? parse(String? raw) {
-    if (raw == null || raw.isEmpty) return null;
-    if (raw.startsWith('arpos:3:')) {
-      final parts = raw.split(':');
-      if (parts.length < 6) return null;
-      final chapter = int.tryParse(parts[2]);
-      final block = int.tryParse(parts[3]);
-      final offset = int.tryParse(parts[4]);
-      final pixel = int.tryParse(parts[5]);
-      if (chapter == null || block == null) return null;
-      return _ReadingLocator(
-        chapter: chapter,
-        block: block,
-        offset: (offset ?? 0).clamp(0, 1 << 30),
-        pixel: (pixel ?? 0).clamp(0, 1 << 30),
-      );
-    }
-    if (raw.startsWith('arpos:2:')) {
-      final parts = raw.split(':');
-      if (parts.length < 5) return null;
-      final chapter = int.tryParse(parts[2]);
-      final block = int.tryParse(parts[3]);
-      final offset = int.tryParse(parts[4]);
-      if (chapter == null || block == null) return null;
-      return _ReadingLocator(
-        chapter: chapter,
-        block: block,
-        offset: (offset ?? 0).clamp(0, 1 << 30),
-      );
-    }
-    if (raw.startsWith('arpos:1:')) {
-      final parts = raw.split(':');
-      if (parts.length != 8) return null;
-      final chapter = int.tryParse(parts[3]);
-      final block = int.tryParse(parts[4]);
-      if (chapter == null || block == null) return null;
-      return _ReadingLocator(
-        chapter: chapter,
-        block: block,
-        offset: int.tryParse(parts[5]) ?? 0,
-        translation: parts[7] == '1',
-      );
-    }
-    return null;
-  }
 }
 
 class _LoadingIndicator extends StatelessWidget {

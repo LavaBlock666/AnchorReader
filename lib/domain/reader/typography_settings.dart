@@ -160,4 +160,42 @@ class TypographySettings {
       return defaults;
     }
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is TypographySettings &&
+        other.lineHeight == lineHeight &&
+        other.paragraphSpacingEm == paragraphSpacingEm &&
+        other.letterSpacingEm == letterSpacingEm &&
+        other.wordSpacingEm == wordSpacingEm &&
+        other.firstLineIndentMode == firstLineIndentMode &&
+        other.firstLineIndentEm == firstLineIndentEm &&
+        other.firstLineIndentFallbackEm == firstLineIndentFallbackEm &&
+        other.marginTop == marginTop &&
+        other.marginBottom == marginBottom &&
+        other.marginLeft == marginLeft &&
+        other.marginRight == marginRight &&
+        other.hyphenation == hyphenation &&
+        other.alignMode == alignMode &&
+        other.fontFamily == fontFamily;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        lineHeight,
+        paragraphSpacingEm,
+        letterSpacingEm,
+        wordSpacingEm,
+        firstLineIndentMode,
+        firstLineIndentEm,
+        firstLineIndentFallbackEm,
+        marginTop,
+        marginBottom,
+        marginLeft,
+        marginRight,
+        hyphenation,
+        alignMode,
+        fontFamily,
+      );
 }
