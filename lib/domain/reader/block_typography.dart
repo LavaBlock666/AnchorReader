@@ -1,0 +1,44 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'epub_document.dart';
+import 'typography_settings.dart';
+
+/// 解析阅读块的最终对齐方式。
+/// 原生居中或右对齐的块（如居中标题、副标题、分割符 `<p class="center">`）始终保留其原生对齐，
+/// 不被全局「左对齐 / 两端对齐」覆盖。
+TextAlign resolveBlockTextAlign(EpubBlock block, TypographyAlignMode alignMode) {
+  final bookAlign = switch (block.align) {
+    'center' => TextAlign.center,
+    'right' => TextAlign.end,
+    'justify' => TextAlign.justify,
+    _ => block.centered ? TextAlign.center : TextAlign.start,
+  };
+  if (bookAlign == TextAlign.center || bookAlign == TextAlign.end) {
+    return bookAlign;
+  }
+  if (block.type != EpubBlockType.paragraph &&
+      block.type != EpubBlockType.quote &&
+      block.type != EpubBlockType.listItem) {
+    return bookAlign;
+  }
+  return switch (alignMode) {
+    TypographyAlignMode.followBook => bookAlign,
+    TypographyAlignMode.start => TextAlign.start,
+    TypographyAlignMode.justify => TextAlign.justify,
+  };
+}
+
+/// 解析阅读块的首行缩进 em。
+/// 仅普通左/两端对齐的正文段落使用首行缩进；原生居中或右对齐的段落不缩进。
+double resolveBlockIndentEm(EpubBlock block, TypographySettings typography) {
+  if (block.type != EpubBlockType.paragraph) return 0;
+  if (block.centered || block.align == 'center' || block.align == 'right') {
+    return 0;
+  }
+  if (typography.firstLineIndentMode == FirstLineIndentMode.custom) {
+    return typography.firstLineIndentEm;
+  }
+  return block.indentEm > 0
+      ? block.indentEm
+      : typography.firstLineIndentFallbackEm;
+}

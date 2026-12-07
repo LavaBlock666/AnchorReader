@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../features/reader/chapter_paginator.dart';
+import 'epub_document.dart';
 import 'first_line_indent.dart';
 import 'hyphenator.dart';
 
@@ -150,11 +153,21 @@ int pageIndexForLocator(List<ChapterPage> pages, ReadingLocator locator) {
     }
   }
 
+  int? bestTablePage;
+  var bestTableOffset = -1;
   int? lastBlockPage;
   for (var i = 0; i < pages.length; i++) {
     for (final entry in pages[i].entries) {
       if (entry.translation || entry.index != locator.block) continue;
       lastBlockPage = i;
+      if (entry.cellRanges != null) {
+        if (entry.startOffset <= locator.offset &&
+            entry.startOffset >= bestTableOffset) {
+          bestTableOffset = entry.startOffset;
+          bestTablePage = i;
+        }
+        continue;
+      }
       if (entry.text.isEmpty) {
         if (locator.offset <= 0) return i;
         continue;
@@ -165,6 +178,7 @@ int pageIndexForLocator(List<ChapterPage> pages, ReadingLocator locator) {
       }
     }
   }
+  if (bestTablePage != null) return bestTablePage;
   if (lastBlockPage != null) return lastBlockPage;
 
   for (var i = 0; i < pages.length; i++) {
@@ -177,8 +191,281 @@ int pageIndexForLocator(List<ChapterPage> pages, ReadingLocator locator) {
   return pages.length - 1;
 }
 
-/// Maps how many pixels of a text block have scrolled past the top of the
-/// scroll viewport to the first visible line's character offset in [text].
+/// Captures a character-level [ReadingLocator] inside [page] anchored to the
+/// first line intersecting the visible window `[visibleTopInPage, visibleBottomInPage]`.
+///
+/// Used both for normal page-top persistence (`0..pageHeight`) and for anchoring
+/// the first exposed line below the top toolbar / above the settings sheet.
+ReadingLocator captureVisiblePagedLocator({
+  required ChapterPage page,
+  required int chapterIndex,
+  required double pageWidth,
+  required double visibleTopInPage,
+  required double visibleBottomInPage,
+  required TextStyle Function(EpubBlock) styleFor,
+  required TextStyle translationStyle,
+  required double Function(EpubBlock) indentEmFor,
+  required TextAlign Function(EpubBlock) textAlignFor,
+  required String Function(EpubBlock) displayTextFor,
+  required FontWeight boldFontWeight,
+  List<FontVariation>? boldFontVariations,
+}) {
+  if (page.entries.isEmpty) {
+    return ReadingLocator(
+      chapter: chapterIndex,
+      block: page.firstBlock,
+      offset: 0,
+    );
+  }
+
+  final top = visibleTopInPage;
+  final bottom = math.max(top, visibleBottomInPage);
+  var y = 0.0;
+
+  for (final entry in page.entries) {
+    y += entry.spacingBefore;
+    if (entry.translation) {
+      y += ChapterPaginator.measureTextHeight(
+            entry.text,
+            translationStyle,
+            (pageWidth - 30).clamp(40.0, pageWidth).toDouble(),
+          ) +
+          30;
+      continue;
+    }
+
+    final block = entry.block;
+    if (block.type == EpubBlockType.image) {
+      y += ChapterPaginator.imageDisplayHeight(block, pageWidth) + 16;
+      continue;
+    }
+
+    if (block.type == EpubBlockType.tableRow && block.cells.isNotEmpty) {
+      final style = styleFor(block);
+      final cellCount = block.cells.length;
+      final cellWidth = (pageWidth / cellCount).clamp(24.0, pageWidth).toDouble();
+      var rowHeight = 0.0;
+      for (var c = 0; c < cellCount; c++) {
+        final range = entry.cellRanges != null && c < entry.cellRanges!.length
+            ? entry.cellRanges![c]
+            : null;
+        final span = _buildCellSliceSpan(
+          block.cells[c],
+          style,
+          boldFontWeight,
+          boldFontVariations,
+          range: range,
+        );
+        if (span == null) continue;
+        final painter = TextPainter(
+          text: span,
+          textDirection: TextDirection.ltr,
+          maxLines: null,
+        )..layout(maxWidth: cellWidth);
+        rowHeight = math.max(rowHeight, painter.height);
+      }
+      if (y + rowHeight > top + 1 && y < bottom) {
+        return ReadingLocator(
+          chapter: chapterIndex,
+          block: entry.index,
+          offset: entry.startOffset,
+        );
+      }
+      y += rowHeight;
+      continue;
+    }
+
+    final style = styleFor(block);
+    final effectiveWidth =
+        ChapterPaginator.effectiveWidthForBlock(block, style, pageWidth);
+    final align = textAlignFor(block);
+    final indentEm = entry.startsParagraph && entry.startOffset == 0
+        ? indentEmFor(block)
+        : 0.0;
+    final indentChars = firstLineIndentCodeUnits(indentEm);
+    final fontSize = style.fontSize ?? 18;
+    final placeholders =
+        firstLineIndentPlaceholderDimensions(indentEm, fontSize);
+    final prePad = block.type == EpubBlockType.pre ? 8.0 : 0.0;
+
+    final built = _buildEntrySliceSpan(
+      entry: entry,
+      style: style,
+      indentEm: indentEm,
+      displayText: displayTextFor(block),
+      boldFontWeight: boldFontWeight,
+      boldFontVariations: boldFontVariations,
+    );
+
+    final painter = TextPainter(
+      text: built.span,
+      textAlign: align,
+      textDirection: TextDirection.ltr,
+      maxLines: null,
+    );
+    if (placeholders.isNotEmpty) {
+      painter.setPlaceholderDimensions(placeholders);
+    }
+    painter.layout(maxWidth: effectiveWidth);
+
+    final metrics = painter.computeLineMetrics();
+    var localY = 0.0;
+    for (final metric in metrics) {
+      final lineTop = y + prePad + localY;
+      final lineMid = lineTop + metric.height * 0.5;
+      if (lineMid >= top && lineTop < bottom) {
+        final pos = painter.getPositionForOffset(
+          Offset(0, localY + metric.height * 0.5),
+        );
+        final range = painter.getLineBoundary(pos);
+        final displayStart =
+            (range.start - indentChars).clamp(0, built.sliceDisplay.length);
+        final origInSlice =
+            displayOffsetToOriginal(built.sliceDisplay, displayStart)
+                .clamp(0, entry.text.length);
+        return ReadingLocator(
+          chapter: chapterIndex,
+          block: entry.index,
+          offset: entry.startOffset + origInSlice,
+        );
+      }
+      localY += metric.height;
+    }
+    y += prePad * 2 + painter.height;
+  }
+
+  for (final entry in page.entries) {
+    if (!entry.translation) {
+      return ReadingLocator(
+        chapter: chapterIndex,
+        block: entry.index,
+        offset: entry.startOffset,
+      );
+    }
+  }
+  return ReadingLocator(
+    chapter: chapterIndex,
+    block: page.firstBlock,
+    offset: 0,
+  );
+}
+
+TextSpan? _buildCellSliceSpan(
+  List<EpubInline> runs,
+  TextStyle style,
+  FontWeight boldFontWeight,
+  List<FontVariation>? boldFontVariations, {
+  ({int start, int end})? range,
+}) {
+  if (range != null && range.end <= range.start) return null;
+  final children = <InlineSpan>[];
+  var cursor = 0;
+  for (final run in runs) {
+    final runStart = cursor;
+    cursor += run.text.length;
+    if (range != null) {
+      if (runStart >= range.end) break;
+      if (cursor <= range.start) continue;
+    }
+    final localStart =
+        range == null || range.start <= runStart ? 0 : range.start - runStart;
+    final localEnd = range == null
+        ? run.text.length
+        : (range.end - runStart).clamp(0, run.text.length);
+    if (localStart >= localEnd) continue;
+    children.add(
+      TextSpan(
+        text: run.text.substring(localStart, localEnd),
+        style: TextStyle(
+          fontWeight: run.bold ? boldFontWeight : null,
+          fontVariations: run.bold ? boldFontVariations : null,
+          fontStyle: run.italic ? FontStyle.italic : null,
+          decoration: run.underline ? TextDecoration.underline : null,
+        ),
+      ),
+    );
+  }
+  if (children.isEmpty) return null;
+  return TextSpan(style: style, children: children);
+}
+
+({TextSpan span, String sliceDisplay}) _buildEntrySliceSpan({
+  required PagedEntry entry,
+  required TextStyle style,
+  required double indentEm,
+  required String displayText,
+  required FontWeight boldFontWeight,
+  List<FontVariation>? boldFontVariations,
+}) {
+  final block = entry.block;
+  final origText = block.text;
+  final start = entry.startOffset.clamp(0, origText.length);
+  final end = (start + entry.text.length).clamp(start, origText.length);
+  final baseFontSize = style.fontSize ?? 18;
+  final indentSpan = buildFirstLineIndentSpan(indentEm, baseFontSize);
+  final usesInlines =
+      (block.type == EpubBlockType.paragraph ||
+              block.type == EpubBlockType.quote ||
+              block.type == EpubBlockType.listItem) &&
+          block.inlines.isNotEmpty;
+
+  if (!usesInlines || block.inlines.map((i) => i.text).join() != origText) {
+    final sliceDisplay = displayText == origText
+        ? entry.text
+        : sliceDisplayByOriginalRange(displayText, start, end);
+    return (
+      span: indentSpan == null
+          ? TextSpan(text: sliceDisplay, style: style)
+          : TextSpan(
+              style: style,
+              children: [indentSpan, TextSpan(text: sliceDisplay)],
+            ),
+      sliceDisplay: sliceDisplay,
+    );
+  }
+
+  final children = <InlineSpan>[
+    ?indentSpan,
+  ];
+  final buffer = StringBuffer();
+  var cursor = 0;
+  for (final inline in block.inlines) {
+    final runStart = cursor;
+    cursor += inline.text.length;
+    if (runStart >= end) break;
+    if (cursor <= start) continue;
+    final localStart = start <= runStart ? 0 : start - runStart;
+    final localEnd = (end - runStart).clamp(0, inline.text.length);
+    if (localStart >= localEnd) continue;
+    final runText = displayText == origText
+        ? inline.text.substring(localStart, localEnd)
+        : sliceDisplayByOriginalRange(
+            displayText,
+            runStart + localStart,
+            runStart + localEnd,
+          );
+    buffer.write(runText);
+    children.add(
+      TextSpan(
+        text: runText,
+        style: TextStyle(
+          fontWeight: inline.bold ? boldFontWeight : null,
+          fontVariations: inline.bold ? boldFontVariations : null,
+          fontStyle: inline.italic ? FontStyle.italic : null,
+          decoration: inline.underline ? TextDecoration.underline : null,
+          fontSize: baseFontSize * inline.fontScale,
+        ),
+      ),
+    );
+  }
+  return (
+    span: TextSpan(style: style, children: children),
+    sliceDisplay: buffer.toString(),
+  );
+}
+
+/// Maps how many pixels of a text block have scrolled past the anchor line to
+/// the visible line's character offset in [text].
 ScrollIntraBlockOffset measureScrollOffset({
   required String text,
   required TextStyle style,
@@ -192,13 +479,26 @@ ScrollIntraBlockOffset measureScrollOffset({
     return const ScrollIntraBlockOffset(offset: 0, pixel: 0);
   }
   final rendered = displayText ?? text;
-  final indent = firstLineIndentText(indentEm);
+  final fontSize = style.fontSize ?? 18;
+  final indentSpan = buildFirstLineIndentSpan(indentEm, fontSize);
+  final indentChars = firstLineIndentCodeUnits(indentEm);
+  final placeholders =
+      firstLineIndentPlaceholderDimensions(indentEm, fontSize);
   final painter = TextPainter(
-    text: TextSpan(text: '$indent$rendered', style: style),
+    text: indentSpan == null
+        ? TextSpan(text: rendered, style: style)
+        : TextSpan(
+            style: style,
+            children: [indentSpan, TextSpan(text: rendered)],
+          ),
     textAlign: textAlign,
     textDirection: TextDirection.ltr,
     maxLines: null,
-  )..layout(maxWidth: maxWidth);
+  );
+  if (placeholders.isNotEmpty) {
+    painter.setPlaceholderDimensions(placeholders);
+  }
+  painter.layout(maxWidth: maxWidth);
   final metrics = painter.computeLineMetrics();
   if (metrics.isEmpty) {
     return ScrollIntraBlockOffset(
@@ -230,7 +530,7 @@ ScrollIntraBlockOffset measureScrollOffset({
     Offset(0, selectedTop + selectedHeight / 2),
   );
   final range = painter.getLineBoundary(position);
-  final displayOffset = (range.start - indent.length).clamp(0, rendered.length);
+  final displayOffset = (range.start - indentChars).clamp(0, rendered.length);
   final charOffset = displayText == null
       ? displayOffset
       : displayOffsetToOriginal(displayText, displayOffset)
@@ -254,13 +554,26 @@ double measurePixelForOffset({
 }) {
   if (text.isEmpty || maxWidth <= 20 || charOffset <= 0) return 0;
   final rendered = displayText ?? text;
-  final indent = firstLineIndentText(indentEm);
+  final fontSize = style.fontSize ?? 18;
+  final indentSpan = buildFirstLineIndentSpan(indentEm, fontSize);
+  final indentChars = firstLineIndentCodeUnits(indentEm);
+  final placeholders =
+      firstLineIndentPlaceholderDimensions(indentEm, fontSize);
   final painter = TextPainter(
-    text: TextSpan(text: '$indent$rendered', style: style),
+    text: indentSpan == null
+        ? TextSpan(text: rendered, style: style)
+        : TextSpan(
+            style: style,
+            children: [indentSpan, TextSpan(text: rendered)],
+          ),
     textAlign: textAlign,
     textDirection: TextDirection.ltr,
     maxLines: null,
-  )..layout(maxWidth: maxWidth);
+  );
+  if (placeholders.isNotEmpty) {
+    painter.setPlaceholderDimensions(placeholders);
+  }
+  painter.layout(maxWidth: maxWidth);
   final metrics = painter.computeLineMetrics();
   if (metrics.isEmpty) return 0;
 
@@ -272,7 +585,7 @@ double measurePixelForOffset({
           preferAfterSoftHyphen: true,
         );
   final target =
-      (displayCharOffset + indent.length).clamp(0, indent.length + rendered.length);
+      (displayCharOffset + indentChars).clamp(0, indentChars + rendered.length);
   var y = 0.0;
   for (var i = 0; i < metrics.length; i++) {
     final metric = metrics[i];
@@ -288,12 +601,14 @@ double measurePixelForOffset({
   return 0;
 }
 
-/// Converts a positive pixel offset inside a scrolled list item into the
-/// `alignment` value expected by `ScrollablePositionedList`.
+/// Converts a pixel offset inside a scrolled list item into the `alignment`
+/// expected by `ScrollablePositionedList` so that the target line sits at
+/// [originFraction] of the scroll viewport height.
 double scrollAlignmentForPixel({
   required double blockPixelOffset,
   required double viewportHeight,
+  double originFraction = 0.0,
 }) {
-  if (viewportHeight <= 0 || blockPixelOffset <= 0) return 0;
-  return -(blockPixelOffset / viewportHeight);
+  if (viewportHeight <= 0) return originFraction.clamp(0.0, 1.0);
+  return originFraction - (blockPixelOffset / viewportHeight);
 }

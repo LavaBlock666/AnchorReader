@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/reader/epub_document.dart';
@@ -13,6 +15,7 @@ class PagedEntry {
     this.startsParagraph = true,
     this.startOffset = 0,
     this.spacingBefore = 0,
+    this.cellRanges,
   });
 
   final EpubBlock block;
@@ -22,6 +25,7 @@ class PagedEntry {
   final bool startsParagraph;
   final int startOffset;
   final double spacingBefore;
+  final List<({int start, int end})>? cellRanges;
 }
 
 class ChapterPage {
@@ -48,6 +52,8 @@ class ChapterPaginator {
     required double Function(EpubBlock) paragraphSpacingFor,
     TextAlign Function(EpubBlock)? textAlignFor,
     String Function(EpubBlock)? displayTextFor,
+    FontWeight? boldFontWeight,
+    List<FontVariation>? boldFontVariations,
     bool keepTranslationTogether = true,
   }) {
     if (width <= 40 || height <= 40) {
@@ -71,11 +77,16 @@ class ChapterPaginator {
       final paragraphSpacing = paragraphSpacingFor(block);
 
       if (block.type == EpubBlockType.image) {
-        final imageHeight = _imageDisplayHeight(block, width) + 16;
+        final imageHeight = ChapterPaginator.imageDisplayHeight(block, width) + 16;
         final translated = translations[index];
         final tHeight = translated == null
             ? 0.0
-            : _measure(translated, translationStyle, width - 30) + 30;
+            : ChapterPaginator.measureTextHeight(
+                  translated,
+                  translationStyle,
+                  width - 30,
+                ) +
+                30;
         if (keepTranslationTogether &&
             translated != null &&
             entries.isNotEmpty &&
@@ -114,28 +125,227 @@ class ChapterPaginator {
         continue;
       }
 
+      if (block.type == EpubBlockType.tableRow && block.cells.isNotEmpty) {
+        final style = styleFor(block);
+        final cellCount = block.cells.length;
+        final cellWidth = (width / cellCount).clamp(24.0, width).toDouble();
+        final cellLines = <List<({int start, int end, double height})>>[];
+        var totalRowHeight = 0.0;
+
+        for (final runs in block.cells) {
+          final plain = runs.map((r) => r.text).join();
+          if (plain.isEmpty) {
+            cellLines.add(const []);
+            continue;
+          }
+          final painter = TextPainter(
+            text: TextSpan(
+              style: style,
+              children: [
+                for (final run in runs)
+                  TextSpan(
+                    text: run.text,
+                    style: TextStyle(
+                      fontWeight: run.bold
+                          ? (boldFontWeight ?? FontWeight.bold)
+                          : null,
+                      fontVariations: run.bold ? boldFontVariations : null,
+                      fontStyle: run.italic ? FontStyle.italic : null,
+                      decoration:
+                          run.underline ? TextDecoration.underline : null,
+                    ),
+                  ),
+              ],
+            ),
+            textDirection: TextDirection.ltr,
+            maxLines: null,
+          )..layout(maxWidth: cellWidth);
+
+          final metrics = painter.computeLineMetrics();
+          final lines = <({int start, int end, double height})>[];
+          var y = 0.0;
+          var cellHeight = 0.0;
+          for (final metric in metrics) {
+            final pos = painter.getPositionForOffset(
+              Offset(0, y + metric.height / 2),
+            );
+            final range = painter.getLineBoundary(pos);
+            final start = range.start.clamp(0, plain.length);
+            final end = range.end.clamp(start, plain.length);
+            y += metric.height;
+            if (end > start) {
+              lines.add((start: start, end: end, height: metric.height));
+              cellHeight += metric.height;
+            }
+          }
+          cellLines.add(lines);
+          totalRowHeight = math.max(totalRowHeight, cellHeight);
+        }
+
+        if (totalRowHeight <= 0) continue;
+
+        final translated = translations[index];
+        final tHeight = translated == null
+            ? 0.0
+            : ChapterPaginator.measureTextHeight(
+                  translated,
+                  translationStyle,
+                  width - 30,
+                ) +
+                30;
+        if (keepTranslationTogether &&
+            translated != null &&
+            entries.isNotEmpty &&
+            totalRowHeight + tHeight <= height &&
+            used + paragraphSpacing + totalRowHeight + tHeight > height) {
+          flush(index);
+        }
+
+        final lineCursors = List<int>.filled(cellCount, 0);
+        var firstSlice = true;
+        while (true) {
+          var minStepHeight = 0.0;
+          var hasRemaining = false;
+          for (var c = 0; c < cellCount; c++) {
+            final cur = lineCursors[c];
+            if (cur < cellLines[c].length) {
+              hasRemaining = true;
+              minStepHeight =
+                  math.max(minStepHeight, cellLines[c][cur].height);
+            }
+          }
+          if (!hasRemaining) break;
+
+          var spacingBefore = 0.0;
+          if (entries.isNotEmpty) {
+            final extra = firstSlice ? paragraphSpacing : 0.0;
+            if (used + extra + minStepHeight > height) {
+              flush(index);
+            } else if (firstSlice) {
+              used += paragraphSpacing;
+              spacingBefore = paragraphSpacing;
+            }
+          }
+
+          final available = height - used;
+          final cellRanges = <({int start, int end})>[];
+          var sliceHeight = 0.0;
+
+          for (var c = 0; c < cellCount; c++) {
+            final lines = cellLines[c];
+            var cur = lineCursors[c];
+            if (cur >= lines.length) {
+              cellRanges.add(const (start: 0, end: 0));
+              continue;
+            }
+            final startIdx = lines[cur].start;
+            var endIdx = startIdx;
+            var colHeight = 0.0;
+            while (cur < lines.length) {
+              final lineH = lines[cur].height;
+              if ((entries.isNotEmpty || colHeight > 0) &&
+                  colHeight + lineH > available + 0.01) {
+                break;
+              }
+              endIdx = lines[cur].end;
+              colHeight += lineH;
+              cur++;
+            }
+            lineCursors[c] = cur;
+            cellRanges.add((start: startIdx, end: endIdx));
+            sliceHeight = math.max(sliceHeight, colHeight);
+          }
+
+          final sliceStartOffset = firstSlice
+              ? 0
+              : cellRanges.fold<int>(0, (sum, r) => sum + r.start);
+          entries.add(
+            PagedEntry(
+              block: block,
+              index: index,
+              text: block.text,
+              startsParagraph: firstSlice,
+              startOffset: sliceStartOffset,
+              spacingBefore: spacingBefore,
+              cellRanges: cellRanges,
+            ),
+          );
+          used += sliceHeight;
+          firstSlice = false;
+
+          var stillMore = false;
+          for (var c = 0; c < cellCount; c++) {
+            if (lineCursors[c] < cellLines[c].length) {
+              stillMore = true;
+              break;
+            }
+          }
+          if (stillMore) {
+            flush(index);
+          }
+        }
+
+        if (translated != null) {
+          if (entries.isNotEmpty && used + tHeight > height) {
+            flush(index);
+          }
+          entries.add(
+            PagedEntry(
+              block: block,
+              index: index,
+              text: translated,
+              translation: true,
+            ),
+          );
+          used += tHeight;
+        }
+        continue;
+      }
+
       final style = styleFor(block);
       final origText = block.text;
       if (origText.trim().isEmpty) continue;
       final displayText = displayTextFor?.call(block) ?? origText;
       final align = textAlignFor?.call(block) ?? TextAlign.start;
       final indentEm = indentEmFor(block);
-      final indent = firstLineIndentText(indentEm);
+      final indentChars = firstLineIndentCodeUnits(indentEm);
+      final fontSize = style.fontSize ?? 18;
+      final placeholders =
+          firstLineIndentPlaceholderDimensions(indentEm, fontSize);
+      final effectiveWidth = effectiveWidthForBlock(block, style, width);
+      final preVerticalPadding = block.type == EpubBlockType.pre ? 16.0 : 0.0;
+
+      final builtSpan = buildMeasuredSpan(
+        block: block,
+        origText: origText,
+        displayText: displayText,
+        style: style,
+        indentEm: indentEm,
+        boldFontWeight: boldFontWeight ?? FontWeight.bold,
+        boldFontVariations: boldFontVariations,
+      );
+      final measuredDisplayText = builtSpan.measuredDisplayText;
+
       final painter = TextPainter(
-        text: TextSpan(text: '$indent$displayText', style: style),
+        text: builtSpan.span,
         textAlign: align,
         textDirection: TextDirection.ltr,
         maxLines: null,
-      )..layout(maxWidth: width);
+      );
+      if (placeholders.isNotEmpty) {
+        painter.setPlaceholderDimensions(placeholders);
+      }
+      painter.layout(maxWidth: effectiveWidth);
       final metrics = painter.computeLineMetrics();
       if (metrics.isEmpty) continue;
 
       final translated = translations[index];
       final tHeight = translated == null
           ? 0.0
-          : _measure(translated, translationStyle, width - 30) + 30;
+          : measureTextHeight(translated, translationStyle, width - 30) + 30;
       if (keepTranslationTogether && translated != null && entries.isNotEmpty) {
         final blockTotalHeight =
+            preVerticalPadding +
             metrics.fold<double>(0.0, (sum, m) => sum + m.height);
         if (blockTotalHeight + tHeight <= height &&
             used + paragraphSpacing + blockTotalHeight + tHeight > height) {
@@ -144,7 +354,8 @@ class ChapterPaginator {
       }
 
       if (entries.isNotEmpty) {
-        if (used + paragraphSpacing + metrics.first.height > height) {
+        if (used + paragraphSpacing + preVerticalPadding + metrics.first.height >
+            height) {
           flush(index);
         } else {
           used += paragraphSpacing;
@@ -182,19 +393,21 @@ class ChapterPaginator {
             painter.getPositionForOffset(Offset(0, y + metric.height / 2));
         final range = painter.getLineBoundary(position);
         final displayLineStart =
-            (range.start - indent.length).clamp(0, displayText.length);
-        final displayLineEnd = (range.end - indent.length)
-            .clamp(displayLineStart, displayText.length);
+            (range.start - indentChars).clamp(0, measuredDisplayText.length);
+        final displayLineEnd = (range.end - indentChars)
+            .clamp(displayLineStart, measuredDisplayText.length);
         final origLineStart =
-            displayOffsetToOriginal(displayText, displayLineStart)
+            displayOffsetToOriginal(measuredDisplayText, displayLineStart)
                 .clamp(0, origText.length);
-        final origLineEnd = displayOffsetToOriginal(displayText, displayLineEnd)
-            .clamp(origLineStart, origText.length);
+        final origLineEnd =
+            displayOffsetToOriginal(measuredDisplayText, displayLineEnd)
+                .clamp(origLineStart, origText.length);
         y += metric.height;
         lineIndex++;
         if (origLineEnd <= origLineStart) continue;
+        final chunkExtra = chunkStart == null ? preVerticalPadding : 0.0;
         if ((entries.isNotEmpty || chunkStart != null) &&
-            used + metric.height > height) {
+            used + chunkExtra + metric.height > height) {
           emitChunk();
           flush(index);
         }
@@ -204,6 +417,7 @@ class ChapterPaginator {
           chunkStartsParagraph = lineIndex == 1;
           chunkSpacingBefore =
               lineIndex == 1 ? (entries.isEmpty ? 0 : paragraphSpacing) : 0;
+          used += preVerticalPadding;
         } else {
           chunkEnd = origLineEnd;
         }
@@ -233,7 +447,102 @@ class ChapterPaginator {
     return pages;
   }
 
-  double _imageDisplayHeight(EpubBlock block, double width) {
+  static double effectiveWidthForBlock(
+    EpubBlock block,
+    TextStyle style,
+    double width,
+  ) {
+    switch (block.type) {
+      case EpubBlockType.quote:
+        return (width - 15).clamp(40.0, width).toDouble();
+      case EpubBlockType.pre:
+        return (width - 16).clamp(40.0, width).toDouble();
+      case EpubBlockType.listItem:
+        final bulletPainter = TextPainter(
+          text: TextSpan(text: '• ', style: style),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final bulletReserve =
+            math.max(bulletPainter.width, (style.fontSize ?? 18) * 0.8);
+        return (width - bulletReserve).clamp(40.0, width).toDouble();
+      default:
+        return width;
+    }
+  }
+
+  static ({TextSpan span, String measuredDisplayText}) buildMeasuredSpan({
+    required EpubBlock block,
+    required String origText,
+    required String displayText,
+    required TextStyle style,
+    required double indentEm,
+    required FontWeight boldFontWeight,
+    List<FontVariation>? boldFontVariations,
+  }) {
+    final baseFontSize = style.fontSize ?? 18;
+    final indentSpan = buildFirstLineIndentSpan(indentEm, baseFontSize);
+    final usesInlines =
+        (block.type == EpubBlockType.paragraph ||
+                block.type == EpubBlockType.quote ||
+                block.type == EpubBlockType.listItem) &&
+            block.inlines.isNotEmpty;
+    if (!usesInlines) {
+      return (
+        span: indentSpan == null
+            ? TextSpan(text: displayText, style: style)
+            : TextSpan(
+                style: style,
+                children: [indentSpan, TextSpan(text: displayText)],
+              ),
+        measuredDisplayText: displayText,
+      );
+    }
+
+    final joined = block.inlines.map((i) => i.text).join();
+    if (joined != origText) {
+      return (
+        span: indentSpan == null
+            ? TextSpan(text: displayText, style: style)
+            : TextSpan(
+                style: style,
+                children: [indentSpan, TextSpan(text: displayText)],
+              ),
+        measuredDisplayText: displayText,
+      );
+    }
+
+    final children = <InlineSpan>[
+      ?indentSpan,
+    ];
+    final buffer = StringBuffer();
+    var cursor = 0;
+    for (final inline in block.inlines) {
+      final runStart = cursor;
+      cursor += inline.text.length;
+      final runText = displayText == origText
+          ? inline.text
+          : sliceDisplayByOriginalRange(displayText, runStart, cursor);
+      buffer.write(runText);
+      children.add(
+        TextSpan(
+          text: runText,
+          style: TextStyle(
+            fontWeight: inline.bold ? boldFontWeight : null,
+            fontVariations: inline.bold ? boldFontVariations : null,
+            fontStyle: inline.italic ? FontStyle.italic : null,
+            decoration: inline.underline ? TextDecoration.underline : null,
+            fontSize: baseFontSize * inline.fontScale,
+          ),
+        ),
+      );
+    }
+    return (
+      span: TextSpan(style: style, children: children),
+      measuredDisplayText: buffer.toString(),
+    );
+  }
+
+  static double imageDisplayHeight(EpubBlock block, double width) {
     final w = block.imageWidth;
     final h = block.imageHeight;
     if (w > 0 && h > 0) {
@@ -245,7 +554,7 @@ class ChapterPaginator {
     return 220;
   }
 
-  double _measure(String text, TextStyle style, double width) {
+  static double measureTextHeight(String text, TextStyle style, double width) {
     final painter = TextPainter(
       text: TextSpan(text: text, style: style),
       textDirection: TextDirection.ltr,

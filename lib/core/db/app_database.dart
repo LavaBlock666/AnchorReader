@@ -123,4 +123,15 @@ class AppDatabase extends _$AppDatabase {
       AppSettingsCompanion.insert(key: key, value: value),
     );
   }
+
+  Stream<Map<String, String>> watchAllSettings() {
+    return select(appSettings).watch().map(
+      (rows) => {for (final row in rows) row.key: row.value},
+    );
+  }
+
+  Future<Map<String, String>> allSettings() async {
+    final rows = await select(appSettings).get();
+    return {for (final row in rows) row.key: row.value};
+  }
 }

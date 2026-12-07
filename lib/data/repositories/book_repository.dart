@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
+import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../models/shelf_book.dart';
 import '../services/book_import_service.dart';
@@ -21,29 +22,31 @@ class BookRepository {
   static const sampleTitle = 'AnchorReader P0 Sample';
   static const sampleAuthor = 'AnchorReader';
   static const defaultFontSize = 18.0;
-  static const minFontSize = 14.0;
-  static const maxFontSize = 30.0;
+  static const minFontSize = 16.0;
+  static const maxFontSize = 40.0;
   static const _sampleSeededKey = 'sample_seeded';
-  static const _fontSizeKey = 'reader.font_size';
-  static const _typographyKey = 'reader.typography.v1';
-  static const _flowKey = 'reader.flow';
+  static const _fontSizeKey = ReaderPreferences.fontSizeKey;
+  static const _typographyKey = ReaderPreferences.typographyKey;
+  static const _flowKey = ReaderPreferences.flowKey;
   static const _styleKey = 'translation.style';
   static const _scrollSensitivityKey = 'reader.scroll_sensitivity';
-  static const _keepTogetherKey = 'reader.keep_translation_page';
-  static const _toolbarHideKey = 'reader.toolbar_hide_seconds';
+  static const _keepTogetherKey = ReaderPreferences.keepTogetherKey;
+  static const _toolbarHideKey = ReaderPreferences.toolbarHideKey;
   static const _tapZoneKey = 'reader.tap_zone_percent';
-  static const _volumePagingKey = 'reader.volume_paging';
+  static const _volumePagingKey = ReaderPreferences.volumePagingKey;
   static const _gesturesKey = 'reader.gestures';
-  static const _doubleTapKey = 'reader.double_tap_action';
-  static const _edgePagingKey = 'reader.edge_paging';
-  static const _edgeLeftNextKey = 'reader.edge_left_next';
-  static const _showTopKey = 'reader.show_top_info';
-  static const _showBottomKey = 'reader.show_bottom_info';
-  static const _themeKey = 'reader.theme';
+  static const _doubleTapKey = ReaderPreferences.doubleTapKey;
+  static const _edgePagingKey = ReaderPreferences.edgePagingKey;
+  static const _edgeLeftNextKey = ReaderPreferences.edgeLeftNextKey;
+  static const _showTopKey = ReaderPreferences.showTopKey;
+  static const _showBottomKey = ReaderPreferences.showBottomKey;
+  static const _themeKey = ReaderPreferences.themeKey;
   static const _lookupMenusKey = 'reader.lookup_menus';
   static const _lookupSizeKey = 'reader.lookup_size';
-  static const _brightnessKey = 'reader.brightness';
+  static const _brightnessKey = ReaderPreferences.brightnessKey;
   static const _scrollInertiaKey = 'reader.scroll_inertia';
+  static const _translationModeKey = ReaderPreferences.translationModeKey;
+  static const _hideTranslationsKey = ReaderPreferences.hideTranslationsKey;
 
   Stream<List<ShelfBook>> watchShelf() {
     final query = _db.select(_db.books).join([
@@ -346,11 +349,35 @@ class BookRepository {
   Future<void> setEdgeLeftNext(bool value) =>
       _db.setSetting(_edgeLeftNextKey, value ? '1' : '0');
 
-  Future<bool> getTranslationMode(String bookId) async =>
-      await _db.setting('translation.mode.$bookId') == '1';
+  Future<bool> getGlobalTranslationMode() async =>
+      await _db.setting(_translationModeKey) == '1';
 
-  Future<void> setTranslationMode(String bookId, bool value) =>
-      _db.setSetting('translation.mode.$bookId', value ? '1' : '0');
+  Future<void> setGlobalTranslationMode(bool value) =>
+      _db.setSetting(_translationModeKey, value ? '1' : '0');
+
+  Future<bool> getTranslationMode(String bookId) async {
+    final global = await _db.setting(_translationModeKey);
+    if (global != null) return global == '1';
+    return await _db.setting('translation.mode.$bookId') == '1';
+  }
+
+  Future<void> setTranslationMode(String bookId, bool value) async {
+    final encoded = value ? '1' : '0';
+    await _db.setSetting(_translationModeKey, encoded);
+    await _db.setSetting('translation.mode.$bookId', encoded);
+  }
+
+  Future<bool> getHideTranslations() async =>
+      await _db.setting(_hideTranslationsKey) == '1';
+
+  Future<void> setHideTranslations(bool value) =>
+      _db.setSetting(_hideTranslationsKey, value ? '1' : '0');
+
+  Stream<ReaderPreferences> watchReaderPreferences() =>
+      _db.watchAllSettings().map(ReaderPreferences.fromSettingsMap);
+
+  Future<ReaderPreferences> getReaderPreferences() async =>
+      ReaderPreferences.fromSettingsMap(await _db.allSettings());
 
   Future<bool> getShowTopInfo() async =>
       await _db.setting(_showTopKey) != '0';

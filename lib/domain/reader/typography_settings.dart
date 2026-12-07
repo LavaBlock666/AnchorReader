@@ -1,10 +1,47 @@
 import 'dart:convert';
+import 'dart:ui' show FontVariation, FontWeight;
 
 enum FirstLineIndentMode { followBook, custom }
 
 enum TypographyAlignMode { followBook, start, justify }
 
-enum ReaderFontFamily { system, serif, sansSerif }
+enum ReaderFontFamily {
+  system(
+    label: '系统默认',
+    fontFamily: null,
+    supportsFontWeight: true,
+    minWeight: 100,
+    maxWeight: 900,
+  ),
+  serif(
+    label: '衬线 Serif',
+    fontFamily: 'serif',
+    supportsFontWeight: true,
+    minWeight: 100,
+    maxWeight: 900,
+  ),
+  sansSerif(
+    label: '无衬线 Sans',
+    fontFamily: 'sans-serif',
+    supportsFontWeight: false,
+    minWeight: 400,
+    maxWeight: 400,
+  );
+
+  const ReaderFontFamily({
+    required this.label,
+    required this.fontFamily,
+    required this.supportsFontWeight,
+    required this.minWeight,
+    required this.maxWeight,
+  });
+
+  final String label;
+  final String? fontFamily;
+  final bool supportsFontWeight;
+  final int minWeight;
+  final int maxWeight;
+}
 
 class TypographySettings {
   const TypographySettings({
@@ -12,6 +49,7 @@ class TypographySettings {
     this.paragraphSpacingEm = 0.6,
     this.letterSpacingEm = 0,
     this.wordSpacingEm = 0,
+    this.fontWeight = 400,
     this.firstLineIndentMode = FirstLineIndentMode.followBook,
     this.firstLineIndentEm = 0,
     this.firstLineIndentFallbackEm = 1.5,
@@ -19,6 +57,7 @@ class TypographySettings {
     this.marginBottom = 12,
     this.marginLeft = 20,
     this.marginRight = 20,
+    this.syncHorizontalMargins = true,
     this.hyphenation = false,
     this.alignMode = TypographyAlignMode.followBook,
     this.fontFamily = ReaderFontFamily.system,
@@ -28,6 +67,7 @@ class TypographySettings {
   final double paragraphSpacingEm;
   final double letterSpacingEm;
   final double wordSpacingEm;
+  final int fontWeight;
   final FirstLineIndentMode firstLineIndentMode;
   final double firstLineIndentEm;
   final double firstLineIndentFallbackEm;
@@ -35,6 +75,7 @@ class TypographySettings {
   final double marginBottom;
   final double marginLeft;
   final double marginRight;
+  final bool syncHorizontalMargins;
   final bool hyphenation;
   final TypographyAlignMode alignMode;
   final ReaderFontFamily fontFamily;
@@ -46,8 +87,8 @@ class TypographySettings {
     paragraphSpacingEm: 0.3,
     marginTop: 8,
     marginBottom: 8,
-    marginLeft: 12,
-    marginRight: 12,
+    marginLeft: 20,
+    marginRight: 20,
   );
 
   static const loose = TypographySettings(
@@ -58,6 +99,46 @@ class TypographySettings {
     marginLeft: 28,
     marginRight: 28,
   );
+
+  FontWeight get textFontWeight =>
+      FontWeight.values[((fontWeight ~/ 100) - 1).clamp(0, 8)];
+
+  FontWeight get boldFontWeight =>
+      FontWeight.values[(((fontWeight + 300).clamp(600, 900) ~/ 100) - 1).clamp(0, 8)];
+
+  FontWeight get headingFontWeight =>
+      FontWeight.values[(((fontWeight + 200).clamp(600, 900) ~/ 100) - 1).clamp(0, 8)];
+
+  List<FontVariation> get textFontVariations =>
+      <FontVariation>[FontVariation.weight(fontWeight.toDouble())];
+
+  List<FontVariation> get boldFontVariations => <FontVariation>[
+        FontVariation.weight((fontWeight + 300).clamp(600, 900).toDouble()),
+      ];
+
+  List<FontVariation> get headingFontVariations => <FontVariation>[
+        FontVariation.weight((fontWeight + 200).clamp(600, 900).toDouble()),
+      ];
+
+  bool get supportsFontWeight => fontFamily.supportsFontWeight;
+
+  FontWeight? get effectiveTextFontWeight =>
+      supportsFontWeight ? textFontWeight : null;
+
+  List<FontVariation>? get effectiveTextFontVariations =>
+      supportsFontWeight ? textFontVariations : null;
+
+  FontWeight get effectiveBoldFontWeight =>
+      supportsFontWeight ? boldFontWeight : FontWeight.bold;
+
+  List<FontVariation>? get effectiveBoldFontVariations =>
+      supportsFontWeight ? boldFontVariations : null;
+
+  FontWeight get effectiveHeadingFontWeight =>
+      supportsFontWeight ? headingFontWeight : FontWeight.w600;
+
+  List<FontVariation>? get effectiveHeadingFontVariations =>
+      supportsFontWeight ? headingFontVariations : null;
 
   bool matchesDensityPreset(TypographySettings preset) {
     return (lineHeight - preset.lineHeight).abs() < 1e-6 &&
@@ -84,6 +165,7 @@ class TypographySettings {
     double? paragraphSpacingEm,
     double? letterSpacingEm,
     double? wordSpacingEm,
+    int? fontWeight,
     FirstLineIndentMode? firstLineIndentMode,
     double? firstLineIndentEm,
     double? firstLineIndentFallbackEm,
@@ -91,6 +173,7 @@ class TypographySettings {
     double? marginBottom,
     double? marginLeft,
     double? marginRight,
+    bool? syncHorizontalMargins,
     bool? hyphenation,
     TypographyAlignMode? alignMode,
     ReaderFontFamily? fontFamily,
@@ -100,6 +183,7 @@ class TypographySettings {
       paragraphSpacingEm: paragraphSpacingEm ?? this.paragraphSpacingEm,
       letterSpacingEm: letterSpacingEm ?? this.letterSpacingEm,
       wordSpacingEm: wordSpacingEm ?? this.wordSpacingEm,
+      fontWeight: fontWeight ?? this.fontWeight,
       firstLineIndentMode:
           firstLineIndentMode ?? this.firstLineIndentMode,
       firstLineIndentEm: firstLineIndentEm ?? this.firstLineIndentEm,
@@ -109,6 +193,8 @@ class TypographySettings {
       marginBottom: marginBottom ?? this.marginBottom,
       marginLeft: marginLeft ?? this.marginLeft,
       marginRight: marginRight ?? this.marginRight,
+      syncHorizontalMargins:
+          syncHorizontalMargins ?? this.syncHorizontalMargins,
       hyphenation: hyphenation ?? this.hyphenation,
       alignMode: alignMode ?? this.alignMode,
       fontFamily: fontFamily ?? this.fontFamily,
@@ -120,6 +206,7 @@ class TypographySettings {
         'paragraphSpacingEm': paragraphSpacingEm,
         'letterSpacingEm': letterSpacingEm,
         'wordSpacingEm': wordSpacingEm,
+        'fontWeight': fontWeight,
         'firstLineIndentMode': firstLineIndentMode.name,
         'firstLineIndentEm': firstLineIndentEm,
         'firstLineIndentFallbackEm': firstLineIndentFallbackEm,
@@ -127,6 +214,7 @@ class TypographySettings {
         'marginBottom': marginBottom,
         'marginLeft': marginLeft,
         'marginRight': marginRight,
+        'syncHorizontalMargins': syncHorizontalMargins,
         'hyphenation': hyphenation,
         'alignMode': alignMode.name,
         'fontFamily': fontFamily.name,
@@ -140,6 +228,11 @@ class TypographySettings {
       final json = jsonDecode(raw) as Map<String, dynamic>;
       double number(String key, double fallback) =>
           (json[key] as num?)?.toDouble() ?? fallback;
+      int parseWeight() {
+        final rawWeight = json['fontWeight'];
+        if (rawWeight is! num) return defaults.fontWeight;
+        return ((rawWeight.toDouble() / 100).round() * 100).clamp(100, 900);
+      }
       T? enumValue<T extends Enum>(String key, List<T> values) {
         final name = json[key] as String?;
         for (final value in values) {
@@ -149,11 +242,11 @@ class TypographySettings {
       }
 
       return TypographySettings(
-        lineHeight: number('lineHeight', defaults.lineHeight).clamp(1.2, 2.5),
+        lineHeight: number('lineHeight', defaults.lineHeight).clamp(1.2, 3.0),
         paragraphSpacingEm: number(
           'paragraphSpacingEm',
           defaults.paragraphSpacingEm,
-        ).clamp(0, 3),
+        ).clamp(0, 4.0),
         letterSpacingEm: number(
           'letterSpacingEm',
           defaults.letterSpacingEm,
@@ -162,6 +255,7 @@ class TypographySettings {
           'wordSpacingEm',
           defaults.wordSpacingEm,
         ).clamp(0, 0.5),
+        fontWeight: parseWeight(),
         firstLineIndentMode: enumValue(
               'firstLineIndentMode',
               FirstLineIndentMode.values,
@@ -180,8 +274,11 @@ class TypographySettings {
           'marginBottom',
           defaults.marginBottom,
         ).clamp(0, 80),
-        marginLeft: number('marginLeft', defaults.marginLeft).clamp(0, 80),
-        marginRight: number('marginRight', defaults.marginRight).clamp(0, 80),
+        marginLeft: number('marginLeft', defaults.marginLeft).clamp(20, 80),
+        marginRight: number('marginRight', defaults.marginRight).clamp(20, 80),
+        syncHorizontalMargins:
+            json['syncHorizontalMargins'] as bool? ??
+            defaults.syncHorizontalMargins,
         hyphenation: json['hyphenation'] as bool? ?? defaults.hyphenation,
         alignMode: enumValue(
               'alignMode',
@@ -207,6 +304,7 @@ class TypographySettings {
         other.paragraphSpacingEm == paragraphSpacingEm &&
         other.letterSpacingEm == letterSpacingEm &&
         other.wordSpacingEm == wordSpacingEm &&
+        other.fontWeight == fontWeight &&
         other.firstLineIndentMode == firstLineIndentMode &&
         other.firstLineIndentEm == firstLineIndentEm &&
         other.firstLineIndentFallbackEm == firstLineIndentFallbackEm &&
@@ -214,6 +312,7 @@ class TypographySettings {
         other.marginBottom == marginBottom &&
         other.marginLeft == marginLeft &&
         other.marginRight == marginRight &&
+        other.syncHorizontalMargins == syncHorizontalMargins &&
         other.hyphenation == hyphenation &&
         other.alignMode == alignMode &&
         other.fontFamily == fontFamily;
@@ -225,6 +324,7 @@ class TypographySettings {
         paragraphSpacingEm,
         letterSpacingEm,
         wordSpacingEm,
+        fontWeight,
         firstLineIndentMode,
         firstLineIndentEm,
         firstLineIndentFallbackEm,
@@ -232,6 +332,7 @@ class TypographySettings {
         marginBottom,
         marginLeft,
         marginRight,
+        syncHorizontalMargins,
         hyphenation,
         alignMode,
         fontFamily,

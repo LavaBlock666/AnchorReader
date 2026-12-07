@@ -3,9 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
-import '../../core/widgets/app_segmented_button.dart';
 import '../../data/services/model_manager.dart';
-import '../../domain/reader/typography_settings.dart';
+import '../../domain/reader/reader_preferences.dart';
+import 'reader_settings_widgets.dart';
 import 'typography_controls.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -21,24 +21,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   late Future<ModelStatus> _status;
   bool _importing = false;
   int _section = 0;
-  TypographySettings _typography = TypographySettings.defaults;
 
   @override
   void initState() {
     super.initState();
     _status = ref.read(modelManagerProvider).status();
-    _loadTypography();
-  }
-
-  Future<void> _loadTypography() async {
-    final settings = await ref.read(bookRepositoryProvider).getTypography();
-    if (!mounted) return;
-    setState(() => _typography = settings);
-  }
-
-  Future<void> _updateTypography(TypographySettings settings) async {
-    setState(() => _typography = settings);
-    await ref.read(bookRepositoryProvider).setTypography(settings);
   }
 
   void _refresh() {
@@ -67,31 +54,27 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final prefs =
+        ref.watch(readerPreferencesProvider).value ??
+        ReaderPreferences.defaults;
     return Scaffold(
       appBar: widget.embedded ? null : AppBar(title: const Text('设置')),
       body: Column(
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 10, 20, 6),
-            child: AppSegmentedButton<int>(
-              expandedInsets: EdgeInsets.zero,
-              segments: const [
-                ButtonSegment(value: 0, label: Text('阅读设置')),
-                ButtonSegment(value: 1, label: Text('布局设置')),
-                ButtonSegment(value: 2, label: Text('翻译设置')),
-              ],
-              selected: {_section},
-              onSelectionChanged: (values) =>
-                  setState(() => _section = values.first),
+            child: ReaderSettingsSegmentedBar(
+              selected: _section,
+              onChanged: (section) => setState(() => _section = section),
             ),
           ),
           Expanded(
             child: IndexedStack(
               index: _section,
               children: [
-                _readingPanel(context),
-                _layoutPanel(context),
-                _translationPanel(context),
+                _readingPanel(context, prefs),
+                _layoutPanel(context, prefs),
+                _translationPanel(context, prefs),
               ],
             ),
           ),
@@ -100,38 +83,69 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  Widget _readingPanel(BuildContext context) {
+  Widget _readingPanel(BuildContext context, ReaderPreferences prefs) {
+    final repo = ref.read(bookRepositoryProvider);
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-      children: const [
-        _Section(
-          title: '阅读设置',
-          children: [
-            Text('字体、字号、主题、行距、边距、翻页方式等后续集中到这里。'),
-            SizedBox(height: 8),
-            Text('当前可在阅读器内点击右上角“阅读设置”进行调整。'),
-          ],
+      children: [
+        ReaderReadingSettingsSection(
+          themeId: prefs.themeId,
+          onThemeChanged: repo.setThemeId,
+          typography: prefs.typography,
+          onTypographyChanged: repo.setTypography,
+          fontSize: prefs.fontSize,
+          onFontSizeChanged: repo.setFontSize,
+          brightness: prefs.brightness,
+          onBrightnessChanged: repo.setBrightness,
+          showTopInfo: prefs.showTopInfo,
+          onShowTopInfoChanged: repo.setShowTopInfo,
+          showBottomInfo: prefs.showBottomInfo,
+          onShowBottomInfoChanged: repo.setShowBottomInfo,
+          verticalScroll: prefs.verticalScroll,
+          onVerticalScrollChanged: repo.setVerticalScroll,
+          volumePaging: prefs.volumePaging,
+          onVolumePagingChanged: repo.setVolumePaging,
+          edgePaging: prefs.edgePaging,
+          onEdgePagingChanged: repo.setEdgePaging,
+          edgeLeftNext: prefs.edgeLeftNext,
+          onEdgeLeftNextChanged: repo.setEdgeLeftNext,
+          toolbarHideSeconds: prefs.toolbarHideSeconds,
+          onToolbarHideSecondsChanged: repo.setToolbarHideSeconds,
         ),
       ],
     );
   }
 
-  Widget _layoutPanel(BuildContext context) {
+  Widget _layoutPanel(BuildContext context, ReaderPreferences prefs) {
+    final repo = ref.read(bookRepositoryProvider);
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
       children: [
         TypographyControls(
-          settings: _typography,
-          onChanged: _updateTypography,
+          settings: prefs.typography,
+          verticalScroll: prefs.verticalScroll,
+          keepTranslationTogether: prefs.keepTranslationTogether,
+          onChanged: repo.setTypography,
+          onKeepTranslationTogetherChanged: repo.setKeepTranslationTogether,
         ),
       ],
     );
   }
 
-  Widget _translationPanel(BuildContext context) {
+  Widget _translationPanel(BuildContext context, ReaderPreferences prefs) {
+    final repo = ref.read(bookRepositoryProvider);
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
       children: [
+        ReaderTranslationSettingsSection(
+          translationMode: prefs.translationMode,
+          onTranslationModeChanged: repo.setGlobalTranslationMode,
+          hideTranslations: prefs.hideTranslations,
+          onHideTranslationsChanged: repo.setHideTranslations,
+          doubleTapAction: prefs.doubleTapAction,
+          onDoubleTapActionChanged: repo.setDoubleTapAction,
+        ),
+        const SizedBox(height: 12),
         Align(
           alignment: Alignment.centerRight,
           child: IconButton(

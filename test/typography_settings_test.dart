@@ -10,6 +10,8 @@ void main() {
     expect(settings.lineHeight, 1.7);
     expect(settings.paragraphSpacingEm, 0.6);
     expect(settings.marginLeft, 20);
+    expect(settings.fontWeight, 400);
+    expect(settings.syncHorizontalMargins, isTrue);
     expect(settings.firstLineIndentMode, FirstLineIndentMode.followBook);
     expect(settings.firstLineIndentFallbackEm, 1.5);
   });
@@ -20,18 +22,22 @@ void main() {
       paragraphSpacingEm: 1.2,
       letterSpacingEm: 0.05,
       wordSpacingEm: 0.1,
+      fontWeight: 600,
       firstLineIndentMode: FirstLineIndentMode.custom,
       firstLineIndentEm: 2,
       marginTop: 24,
       marginBottom: 30,
       marginLeft: 32,
       marginRight: 36,
+      syncHorizontalMargins: false,
       hyphenation: true,
       alignMode: TypographyAlignMode.justify,
       fontFamily: ReaderFontFamily.serif,
     );
     final parsed = TypographySettings.parse(settings.encode());
     expect(parsed.lineHeight, 2.1);
+    expect(parsed.fontWeight, 600);
+    expect(parsed.syncHorizontalMargins, isFalse);
     expect(parsed.firstLineIndentMode, FirstLineIndentMode.custom);
     expect(parsed.firstLineIndentEm, 2);
     expect(parsed.hyphenation, isTrue);
@@ -41,14 +47,21 @@ void main() {
 
   test('invalid values are clamped/fallback', () {
     final parsed = TypographySettings.parse(
-      '{"lineHeight":99,"paragraphSpacingEm":-1,"marginLeft":999,'
-      '"firstLineIndentMode":"unknown","alignMode":"unknown"}',
+      '{"lineHeight":99,"paragraphSpacingEm":99,"marginLeft":0,"marginRight":999,'
+      '"fontWeight":650,"firstLineIndentMode":"unknown","alignMode":"unknown"}',
     );
-    expect(parsed.lineHeight, 2.5);
-    expect(parsed.paragraphSpacingEm, 0);
-    expect(parsed.marginLeft, 80);
+    expect(parsed.lineHeight, 3.0);
+    expect(parsed.paragraphSpacingEm, 4.0);
+    expect(parsed.marginLeft, 20);
+    expect(parsed.marginRight, 80);
+    expect(parsed.fontWeight, 700);
     expect(parsed.firstLineIndentMode, FirstLineIndentMode.followBook);
     expect(parsed.alignMode, TypographyAlignMode.followBook);
+
+    final lowWeight = TypographySettings.parse('{"fontWeight":10}');
+    final highWeight = TypographySettings.parse('{"fontWeight":1500}');
+    expect(lowWeight.fontWeight, 100);
+    expect(highWeight.fontWeight, 900);
   });
 
   test('repository persists typography', () async {
@@ -98,5 +111,41 @@ void main() {
     expect(applied.hyphenation, isTrue);
     expect(applied.firstLineIndentMode, FirstLineIndentMode.custom);
     expect(applied.firstLineIndentEm, 2.0);
+  });
+
+  test('fontVariation getters match fontWeight and bold/heading clamp', () {
+    const light = TypographySettings(fontWeight: 200);
+    expect(light.textFontVariations.single.axis, 'wght');
+    expect(light.textFontVariations.single.value, 200);
+    expect(light.boldFontVariations.single.value, 600);
+    expect(light.headingFontVariations.single.value, 600);
+
+    const heavy = TypographySettings(fontWeight: 800);
+    expect(heavy.textFontVariations.single.value, 800);
+    expect(heavy.boldFontVariations.single.value, 900);
+    expect(heavy.headingFontVariations.single.value, 900);
+  });
+
+  test('fontFamily capability metadata gates effective fontWeight safely', () {
+    expect(ReaderFontFamily.system.supportsFontWeight, isTrue);
+    expect(ReaderFontFamily.system.fontFamily, isNull);
+    expect(ReaderFontFamily.serif.supportsFontWeight, isTrue);
+    expect(ReaderFontFamily.serif.fontFamily, 'serif');
+    expect(ReaderFontFamily.sansSerif.supportsFontWeight, isFalse);
+    expect(ReaderFontFamily.sansSerif.fontFamily, 'sans-serif');
+
+    const sansWithCustomWeight = TypographySettings(
+      fontFamily: ReaderFontFamily.sansSerif,
+      fontWeight: 700,
+    );
+    expect(sansWithCustomWeight.supportsFontWeight, isFalse);
+    expect(sansWithCustomWeight.effectiveTextFontWeight, isNull);
+    expect(sansWithCustomWeight.effectiveTextFontVariations, isNull);
+    expect(sansWithCustomWeight.fontWeight, 700);
+
+    final switchedBack =
+        sansWithCustomWeight.copyWith(fontFamily: ReaderFontFamily.serif);
+    expect(switchedBack.supportsFontWeight, isTrue);
+    expect(switchedBack.effectiveTextFontVariations?.single.value, 700);
   });
 }

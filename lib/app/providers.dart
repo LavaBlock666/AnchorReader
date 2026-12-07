@@ -11,6 +11,7 @@ import '../data/services/model_manager.dart';
 import '../data/services/dictionary_service.dart';
 import '../data/services/translation_service.dart';
 import '../domain/glossary/glossary_term.dart';
+import '../domain/reader/reader_preferences.dart';
 
 final databaseProvider = Provider<AppDatabase>((ref) {
   final database = AppDatabase();
@@ -72,4 +73,8 @@ final collectionsProvider = StreamProvider<List<CollectionRow>>((ref) {
 final glossaryTermsProvider =
     StreamProvider.family<List<GlossaryTerm>, String>((ref, bookId) {
   return ref.watch(glossaryRepositoryProvider).watchForBook(bookId);
+});
+
+final readerPreferencesProvider = StreamProvider<ReaderPreferences>((ref) {
+  return ref.watch(bookRepositoryProvider).watchReaderPreferences();
 });

@@ -9,7 +9,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../../app/palette.dart';
-import '../../core/widgets/app_segmented_button.dart';
 import '../../core/widgets/fixed_viewport.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_repository.dart';
@@ -19,9 +18,11 @@ import '../../data/services/translation_service.dart';
 import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
 import '../favorites/word_note_page.dart';
+import '../settings/reader_settings_widgets.dart';
 import '../settings/typography_controls.dart';
 import '../../data/services/translation_queue.dart';
 import '../../domain/glossary/glossary_term.dart';
+import '../../domain/reader/block_typography.dart';
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/first_line_indent.dart';
 import '../../domain/reader/hyphenator.dart';
@@ -80,7 +81,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Timer? _toolbarTimer;
   ReaderGestures _gestures = ReaderGestures.defaults();
   double _toolbarHideSeconds = 3;
-  double _tapZonePercent = 15;
   bool _volumePaging = true;
   bool _edgePaging = true;
   bool _edgeLeftNext = false;
@@ -121,7 +121,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   int _lastParagraphTapMs = 0;
   String? _lastParagraphKey;
   static const _brightnessChannel = MethodChannel('anchorreader/brightness');
+  static const double _topToolbarHeight = 40;
   static const double _bottomBarHeight = 48;
+  static const double _settingsSheetHeightRatio = 0.7;
   // Reserved knobs for extra dynamic viewport insets.
   // ignore: prefer_final_fields
   double _extraTopPadding = 0;
@@ -146,19 +148,24 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   double _charsPerPage = 1200;
   final Set<int> _prefetching = {};
   int _pagingRevision = -1;
+  int _pagingEpoch = 0;
+  bool _suppressPageChange = false;
   int _totalPages = 0;
   int _currentChapterCount = 0;
   double _lastPagingWidth = 0;
   double _lastPagingHeight = 0;
   int _bookIndex = 0;
   ReadingLocator? _pendingLocator;
-  ReadingLocator? _fontRestoreLocator;
+  ReadingLocator? _settingsAnchorLocator;
+  double _pendingScrollOriginFraction = 0.0;
   bool _keepTogether = true;
 
   @override
   void initState() {
     super.initState();
-    _fontSize = widget.initialFontSize;
+    _fontSize = widget.initialFontSize
+        .clamp(BookRepository.minFontSize, BookRepository.maxFontSize)
+        .toDouble();
     _verticalScroll = widget.initialVerticalScroll;
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -209,6 +216,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   Future<void> _load() async {
+    _settingsAnchorLocator = null;
     try {
       final doc = await _parser.parseFile(File(widget.book.filePath));
       if (!mounted) return;
@@ -273,6 +281,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   void _jumpToBlock(int chapter, int index) {
+    _settingsAnchorLocator = null;
     final target = chapter.clamp(0, (_doc?.chapters.length ?? 1) - 1);
     final doc = _doc;
     if (doc != null && target < doc.chapters.length) {
@@ -361,6 +370,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   void _onScroll() {
     _resetToolbarTimer();
     if (!_verticalScroll) return;
+    _settingsAnchorLocator = null;
     _readyToSave = true;
     if (_saveThrottle != null) return;
     _saveThrottle = Timer(const Duration(milliseconds: 250), () {
@@ -394,109 +404,182 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return _chapterStart[c] + block;
   }
 
-  ReadingLocator _captureLocator() {
+  double _settingsScrollOriginFraction() {
+    if (!mounted || _lastScrollViewportHeight <= 0) return 0.2;
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final safeTop = MediaQuery.paddingOf(context).top;
+    final viewportTop = safeTop + _extraTopPadding;
+    final visibleTop = safeTop + _topToolbarHeight;
+    final visibleBottom = screenHeight * (1.0 - _settingsSheetHeightRatio);
+    final originScreenY = (visibleTop + visibleBottom) * 0.5;
+    return ((originScreenY - viewportTop) / _lastScrollViewportHeight)
+        .clamp(0.05, 0.45)
+        .toDouble();
+  }
+
+  ReadingLocator _captureScrollLocator({double originFraction = 0.0}) {
     final doc = _doc;
-    if (doc == null) {
+    if (doc == null || _totalBlocks == 0) {
       return const ReadingLocator(chapter: 0, block: 0, offset: 0);
     }
-    if (_verticalScroll) {
-      if (_totalBlocks == 0) {
-        return const ReadingLocator(chapter: 0, block: 0, offset: 0);
+    final positions = _itemPositionsListener.itemPositions.value.toList();
+    ItemPosition? targetPosition;
+    for (final p in positions) {
+      if (p.itemLeadingEdge <= originFraction &&
+          p.itemTrailingEdge > originFraction) {
+        targetPosition = p;
+        break;
       }
-      final positions = _itemPositionsListener.itemPositions.value.toList();
-      ItemPosition? topPosition;
-      for (final p in positions) {
-        if (p.itemLeadingEdge <= 0.0 && p.itemTrailingEdge > 0.0) {
-          topPosition = p;
-          break;
-        }
-      }
-      if (topPosition == null && positions.isNotEmpty) {
-        topPosition = positions.reduce((a, b) => a.index < b.index ? a : b);
-      }
-      if (topPosition == null) {
-        return ReadingLocator(chapter: _chapterIndex, block: 0, offset: 0);
-      }
-      final g = topPosition.index.clamp(0, _totalBlocks - 1);
-      final (chapterIndex, blockIndex) = _factorizeIndex(g);
-      final scrolledPixels =
-          (-topPosition.itemLeadingEdge) * _lastScrollViewportHeight;
-      if (scrolledPixels <= 0.5 ||
-          _lastScrollViewportHeight <= 0 ||
-          _lastScrollViewportWidth <= 0) {
-        return ReadingLocator(
-          chapter: chapterIndex,
-          block: blockIndex,
-          offset: 0,
-          pixel: 0,
-        );
-      }
-      final chapter = doc.chapters[chapterIndex];
-      if (blockIndex < 0 || blockIndex >= chapter.blocks.length) {
-        return ReadingLocator(
-          chapter: chapterIndex,
-          block: 0,
-          offset: 0,
-          pixel: 0,
-        );
-      }
-      final block = chapter.blocks[blockIndex];
-      final pixelRounded = scrolledPixels.round().clamp(0, 1 << 30);
-      if (block.type == EpubBlockType.image ||
-          block.type == EpubBlockType.tableRow ||
-          block.text.trim().isEmpty) {
-        return ReadingLocator(
-          chapter: chapterIndex,
-          block: blockIndex,
-          offset: 0,
-          pixel: pixelRounded,
-        );
-      }
-      final topPadding = _scrollBlockTopPadding(chapterIndex, blockIndex, block);
-      final scrolledInText = (scrolledPixels - topPadding).clamp(0.0, double.infinity);
-      if (scrolledInText <= 0.5 || !mounted) {
-        return ReadingLocator(
-          chapter: chapterIndex,
-          block: blockIndex,
-          offset: 0,
-          pixel: pixelRounded,
-        );
-      }
-      final measured = measureScrollOffset(
-        text: block.text,
-        style: _styleForBlock(block, Theme.of(context)),
-        maxWidth: _scrollTextWidthForBlock(block, _lastScrollViewportWidth),
-        indentEm: _indentEmForBlock(block),
-        scrolledPixelsInText: scrolledInText,
-        displayText: _displayTextForBlock(block),
-        textAlign: _alignForBlock(block),
-      );
+    }
+    if (targetPosition == null && positions.isNotEmpty) {
+      targetPosition = positions.reduce((a, b) {
+        final distA = (a.itemLeadingEdge - originFraction).abs();
+        final distB = (b.itemLeadingEdge - originFraction).abs();
+        return distA <= distB ? a : b;
+      });
+    }
+    if (targetPosition == null) {
+      return ReadingLocator(chapter: _chapterIndex, block: 0, offset: 0);
+    }
+    final g = targetPosition.index.clamp(0, _totalBlocks - 1);
+    final (chapterIndex, blockIndex) = _factorizeIndex(g);
+    final scrolledPixels =
+        ((originFraction - targetPosition.itemLeadingEdge) *
+                _lastScrollViewportHeight)
+            .clamp(0.0, double.infinity);
+    if (scrolledPixels <= 0.5 ||
+        _lastScrollViewportHeight <= 0 ||
+        _lastScrollViewportWidth <= 0) {
       return ReadingLocator(
         chapter: chapterIndex,
         block: blockIndex,
-        offset: measured.offset,
+        offset: 0,
+        pixel: 0,
+      );
+    }
+    final chapter = doc.chapters[chapterIndex];
+    if (blockIndex < 0 || blockIndex >= chapter.blocks.length) {
+      return ReadingLocator(
+        chapter: chapterIndex,
+        block: 0,
+        offset: 0,
+        pixel: 0,
+      );
+    }
+    final block = chapter.blocks[blockIndex];
+    final pixelRounded = scrolledPixels.round().clamp(0, 1 << 30);
+    if (block.type == EpubBlockType.image ||
+        block.type == EpubBlockType.tableRow ||
+        block.text.trim().isEmpty) {
+      return ReadingLocator(
+        chapter: chapterIndex,
+        block: blockIndex,
+        offset: 0,
         pixel: pixelRounded,
       );
     }
+    final topPadding = _scrollBlockTopPadding(chapterIndex, blockIndex, block);
+    final scrolledInText =
+        (scrolledPixels - topPadding).clamp(0.0, double.infinity);
+    if (scrolledInText <= 0.5 || !mounted) {
+      return ReadingLocator(
+        chapter: chapterIndex,
+        block: blockIndex,
+        offset: 0,
+        pixel: pixelRounded,
+      );
+    }
+    final measured = measureScrollOffset(
+      text: block.text,
+      style: _styleForBlock(block, Theme.of(context)),
+      maxWidth: _scrollTextWidthForBlock(block, _lastScrollViewportWidth),
+      indentEm: _indentEmForBlock(block),
+      scrolledPixelsInText: scrolledInText,
+      displayText: _displayTextForBlock(block),
+      textAlign: _alignForBlock(block),
+    );
+    return ReadingLocator(
+      chapter: chapterIndex,
+      block: blockIndex,
+      offset: measured.offset,
+      pixel: pixelRounded,
+    );
+  }
+
+  ReadingLocator _capturePagedLocator({required bool forSettingsSheet}) {
     final pages = _pageCache[_chapterIndex] ?? const <ChapterPage>[];
     if (pages.isEmpty) {
       return ReadingLocator(chapter: _chapterIndex, block: 0, offset: 0);
     }
     final page = pages[_pageIndex.clamp(0, pages.length - 1)];
-    if (page.entries.isEmpty) {
+    if (!mounted || _lastPagingWidth <= 40 || _lastPagingHeight <= 40) {
+      if (page.entries.isEmpty) {
+        return ReadingLocator(
+          chapter: _chapterIndex,
+          block: page.firstBlock,
+          offset: 0,
+        );
+      }
+      final entry = page.entries.first;
       return ReadingLocator(
         chapter: _chapterIndex,
-        block: page.firstBlock,
-        offset: 0,
+        block: entry.index,
+        offset: entry.translation ? 0 : entry.startOffset,
+        translation: entry.translation,
       );
     }
-    final entry = page.entries.first;
-    return ReadingLocator(
-      chapter: _chapterIndex,
-      block: entry.index,
-      offset: entry.translation ? 0 : entry.startOffset,
-      translation: entry.translation,
+    double visibleTopInPage = 0.0;
+    double visibleBottomInPage = _lastPagingHeight;
+    if (forSettingsSheet) {
+      final media = MediaQuery.of(context);
+      final topInset =
+          media.padding.top + _typography.marginTop + _extraTopPadding;
+      final visibleTopScreen = media.padding.top + _topToolbarHeight;
+      final visibleBottomScreen =
+          media.size.height * (1.0 - _settingsSheetHeightRatio);
+      visibleTopInPage =
+          (visibleTopScreen - topInset).clamp(0.0, _lastPagingHeight);
+      visibleBottomInPage = (visibleBottomScreen - topInset)
+          .clamp(visibleTopInPage, _lastPagingHeight);
+    }
+    final theme = Theme.of(context);
+    final translationStyle = theme.textTheme.bodyMedium!.copyWith(
+      height: 1.6,
+      fontFamily: _readerFontFamily,
     );
+    return captureVisiblePagedLocator(
+      page: page,
+      chapterIndex: _chapterIndex,
+      pageWidth: _lastPagingWidth,
+      visibleTopInPage: visibleTopInPage,
+      visibleBottomInPage: visibleBottomInPage,
+      styleFor: (block) => _styleForBlock(block, theme),
+      translationStyle: translationStyle,
+      indentEmFor: _indentEmForBlock,
+      textAlignFor: _alignForBlock,
+      displayTextFor: _displayTextForBlock,
+      boldFontWeight: _typography.effectiveBoldFontWeight,
+      boldFontVariations: _typography.effectiveBoldFontVariations,
+    );
+  }
+
+  ReadingLocator _captureSettingsAnchor() {
+    if (_verticalScroll) {
+      return _captureScrollLocator(
+        originFraction: _settingsScrollOriginFraction(),
+      );
+    }
+    return _capturePagedLocator(forSettingsSheet: true);
+  }
+
+  ReadingLocator _captureLocator() {
+    if (_doc == null) {
+      return const ReadingLocator(chapter: 0, block: 0, offset: 0);
+    }
+    if (_verticalScroll) {
+      return _captureScrollLocator(originFraction: 0.0);
+    }
+    return _capturePagedLocator(forSettingsSheet: false);
   }
 
   Future<void> _saveLocator(ReadingLocator locator) async {
@@ -634,7 +717,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final renderedPlain = paragraph.text.toPlainText();
     final safeIndent = leadingIndentChars.clamp(0, renderedPlain.length);
     final sliceDisplay = renderedPlain.substring(safeIndent);
-    // 首行缩进使用 Unicode 空格，映射回原文时要减去缩进字符数，再把软连字符偏移还原到原文。
+    // 首行缩进使用零高 WidgetSpan 占位（在 plainText 中占 1 个 U+FFFC 字符），映射回原文时减去它，再还原软连字符偏移。
     final localDisplayOffset =
         (position.offset - safeIndent).clamp(0, sliceDisplay.length);
     final localOrigOffset =
@@ -1069,9 +1152,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
 
   Future<void> _toggleFlow() async {
-    final locator = _captureLocator();
+    final locator = _settingsAnchorLocator ?? _captureLocator();
     _pendingLocator = locator;
-    _fontRestoreLocator = null;
+    _pendingScrollOriginFraction =
+        _settingsAnchorLocator != null ? _settingsScrollOriginFraction() : 0.0;
     _chapterIndex = locator.chapter;
     setState(() {
       _verticalScroll = !_verticalScroll;
@@ -1107,7 +1191,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       extendBody: true,
       backgroundColor: _themeBackground,
       appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(kToolbarHeight),
+        preferredSize: const Size.fromHeight(_topToolbarHeight),
         child: IgnorePointer(
           ignoring: !_toolbarVisible,
           child: AnimatedOpacity(
@@ -1120,7 +1204,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 onTap: () {},
                 child: AppBar(
         automaticallyImplyLeading: false,
-        toolbarHeight: 40,
+        toolbarHeight: _topToolbarHeight,
         leading: IconButton(
           tooltip: '返回书架',
           onPressed: () => unawaited(_exitReader()),
@@ -1281,7 +1365,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               left: 0,
               top: MediaQuery.paddingOf(context).top + kToolbarHeight,
               bottom: _bottomBarHeight + MediaQuery.paddingOf(context).bottom,
-              width: MediaQuery.sizeOf(context).width * _tapZonePercent / 100,
+              width: _typography.marginLeft,
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 onTap: () => _performAction(
@@ -1295,7 +1379,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               right: 0,
               top: MediaQuery.paddingOf(context).top + kToolbarHeight,
               bottom: _bottomBarHeight + MediaQuery.paddingOf(context).bottom,
-              width: MediaQuery.sizeOf(context).width * _tapZonePercent / 100,
+              width: _typography.marginRight,
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 onTap: () => _performAction(ReaderAction.nextPage),
@@ -1354,7 +1438,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     try {
       final values = await Future.wait<Object?>([
         widget.repository.getToolbarHideSeconds(),
-        widget.repository.getTapZonePercent(),
         widget.repository.getVolumePaging(),
         widget.repository.getGesturesRaw(),
         widget.repository.getThemeId(),
@@ -1368,24 +1451,25 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getLookupMenusRaw(),
         widget.repository.getLookupSizeRaw(),
         widget.repository.getTypography(),
+        widget.repository.getHideTranslations(),
       ]);
       if (!mounted) return;
       setState(() {
         _toolbarHideSeconds = values[0] as double;
-        _tapZonePercent = values[1] as double;
-        _volumePaging = values[2] as bool;
-        _gestures = ReaderGestures.parse(values[3] as String?);
-        _themeId = values[4] as String;
-        _brightness = values[5] as double;
-        _doubleTapAction = values[6] as String;
-        _showTopInfo = values[7] as bool;
-        _showBottomInfo = values[8] as bool;
-        _edgePaging = values[9] as bool;
-        _edgeLeftNext = values[10] as bool;
-        _translationMode = values[11] as bool;
-        _lookupMenus = LookupMenuConfig.parse(values[12] as String?);
-        _lookupSize = _parseLookupSize(values[13] as String?);
-        _typography = values[14] as TypographySettings;
+        _volumePaging = values[1] as bool;
+        _gestures = ReaderGestures.parse(values[2] as String?);
+        _themeId = values[3] as String;
+        _brightness = values[4] as double;
+        _doubleTapAction = values[5] as String;
+        _showTopInfo = values[6] as bool;
+        _showBottomInfo = values[7] as bool;
+        _edgePaging = values[8] as bool;
+        _edgeLeftNext = values[9] as bool;
+        _translationMode = values[10] as bool;
+        _lookupMenus = LookupMenuConfig.parse(values[11] as String?);
+        _lookupSize = _parseLookupSize(values[12] as String?);
+        _typography = values[13] as TypographySettings;
+        _hideTranslations = values[14] as bool;
         _interactionLoaded = true;
       });
       if (_typography.hyphenation) {
@@ -1539,12 +1623,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     unawaited(Hyphenator.loadBundled().then((loaded) {
       if (!mounted) return;
       final shouldReflow = _typography.hyphenation;
-      final locator = shouldReflow ? _captureLocator() : null;
+      final locator = shouldReflow
+          ? (_settingsAnchorLocator ?? _captureLocator())
+          : null;
       setState(() {
         _hyphenator = loaded;
         if (shouldReflow && locator != null) {
           _pendingLocator = locator;
-          if (!_verticalScroll) _fontRestoreLocator = locator;
+          if (_verticalScroll && _settingsAnchorLocator != null) {
+            _pendingScrollOriginFraction = _settingsScrollOriginFraction();
+          }
           _pagingRevision = -1;
         }
       });
@@ -1552,8 +1640,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   Future<void> _updateTypography(TypographySettings settings) async {
-    final locator = _captureLocator();
-    if (_readyToSave) {
+    final locator = _settingsAnchorLocator ?? _captureLocator();
+    if (_readyToSave && _settingsAnchorLocator == null) {
       unawaited(_saveLocator(locator));
     }
     if (settings.hyphenation) {
@@ -1562,8 +1650,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     setState(() {
       _typography = settings;
       _pendingLocator = locator;
-      if (!_verticalScroll) {
-        _fontRestoreLocator = locator;
+      if (_verticalScroll) {
+        _pendingScrollOriginFraction = _settingsAnchorLocator != null
+            ? _settingsScrollOriginFraction()
+            : 0.0;
+      } else {
         _pagingRevision = -1;
       }
     });
@@ -1571,320 +1662,226 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   Future<void> _showReaderSettings() async {
-    var toolbarSeconds = _toolbarHideSeconds;
-    var zonePercent = _tapZonePercent;
-    var volumePaging = _volumePaging;
-    var themeId = _themeId;
-    var brightness = _brightness;
-    var lastBrightness = _brightness >= 0 ? _brightness : 0.5;
-    var keepTogether = _keepTogether;
-    var doubleTapAction = _doubleTapAction;
-    var hideTranslations = _hideTranslations;
-    var showTopInfo = _showTopInfo;
-    var showBottomInfo = _showBottomInfo;
-    var edgePaging = _edgePaging;
-    var leftNext = _edgeLeftNext;
-    var fontSize = _fontSize;
     var settingsSection = 0;
-    await _withToolbarPinned(() => showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      isDismissible: true,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setSheetState) => SizedBox(
-          height: MediaQuery.sizeOf(context).height * 0.7,
-          child: SafeArea(
-          child: Column(
-            children: [
-              Align(
-                alignment: Alignment.centerRight,
-                child: IconButton(
-                  tooltip: '返回',
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.close),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-                child: AppSegmentedButton<int>(
-                  expandedInsets: EdgeInsets.zero,
-                  segments: const [
-                    ButtonSegment(value: 0, label: Text('阅读设置')),
-                    ButtonSegment(value: 1, label: Text('布局设置')),
-                    ButtonSegment(value: 2, label: Text('翻译设置')),
-                  ],
-                  selected: {settingsSection},
-                  onSelectionChanged: (values) =>
-                      setSheetState(() => settingsSection = values.first),
-                ),
-              ),
-              Expanded(
-                child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-            children: [
-if (settingsSection == 2) ...[
-              const SizedBox(height: 4),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('清理本书译文缓存'),
-                trailing: const Icon(Icons.delete_sweep_outlined),
-                onTap: () async {
-                  final messenger = ScaffoldMessenger.of(context);
-                  await widget.translationService.clearBookCache(widget.book.id);
-                  if (!mounted) return;
-                  setState(() {
-                    _translations.clear();
-                  });
-                  messenger.showSnackBar(
-                    const SnackBar(content: Text('已清理本书译文缓存')),
-                  );
-                },
-              ),
-              const Divider(),
-],
-if (settingsSection == 0) ...[
-              Text('主题'),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final preset in readerThemePresets)
-                    ChoiceChip(
-                      label: Text(preset.name),
-                      selected: themeId == preset.id,
-                      onSelected: (_) async {
-                        setSheetState(() => themeId = preset.id);
-                        setState(() => _themeId = preset.id);
-                        await widget.repository.setThemeId(preset.id);
-                      },
+    if (_verticalScroll) {
+      _settingsAnchorLocator = _captureSettingsAnchor();
+    } else {
+      _settingsAnchorLocator ??= _captureSettingsAnchor();
+    }
+    try {
+      await _withToolbarPinned(() => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        isDismissible: true,
+        builder: (context) => StatefulBuilder(
+          builder: (context, setSheetState) {
+            return SizedBox(
+              height: MediaQuery.sizeOf(context).height * _settingsSheetHeightRatio,
+              child: SafeArea(
+                child: Column(
+                  children: [
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: IconButton(
+                        tooltip: '返回',
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.close),
+                      ),
                     ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Text(
-                toolbarSeconds <= 0
-                    ? '工具栏自动隐藏：禁用'
-                    : '工具栏自动隐藏：${toolbarSeconds.toStringAsFixed(1)} 秒',
-              ),
-              Slider(
-                value: toolbarSeconds,
-                min: 0,
-                max: 10,
-                divisions: 20,
-                onChanged: (value) async {
-                  setSheetState(() => toolbarSeconds = value);
-                  setState(() => _toolbarHideSeconds = value);
-                  _resetToolbarTimer();
-                  await widget.repository.setToolbarHideSeconds(value);
-                },
-              ),
-],
-if (settingsSection == 1) ...[
-              TypographyControls(
-                settings: _typography,
-                onChanged: (settings) {
-                  setSheetState(() {});
-                  _updateTypography(settings);
-                },
-              ),
-              const Divider(),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('上下滚动'),
-                value: _verticalScroll,
-                onChanged: (value) async {
-                  await _toggleFlow();
-                  setSheetState(() {});
-                },
-              ),
-              if (!_verticalScroll)
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('音量键翻页'),
-                  value: volumePaging,
-                  onChanged: (value) async {
-                    setSheetState(() => volumePaging = value);
-                    setState(() => _volumePaging = value);
-                    await widget.repository.setVolumePaging(value);
-                    _syncVolumeKeys();
-                  },
-                ),
-              if (!_verticalScroll)
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('点击边缘翻页'),
-                  value: edgePaging,
-                  onChanged: (value) async {
-                    setSheetState(() => edgePaging = value);
-                    setState(() => _edgePaging = value);
-                    await widget.repository.setEdgePaging(value);
-                  },
-                ),
-              if (!_verticalScroll && edgePaging)
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('点击屏幕左侧进入下一页'),
-                  value: leftNext,
-                  onChanged: (value) async {
-                    setSheetState(() => leftNext = value);
-                    setState(() => _edgeLeftNext = value);
-                    await widget.repository.setEdgeLeftNext(value);
-                  },
-                ),
-              if (!_verticalScroll && edgePaging) ...[
-                Text('左右点击区宽度：${zonePercent.round()}%'),
-                Slider(
-                  value: zonePercent,
-                  min: 5,
-                  max: 40,
-                  divisions: 35,
-                  onChanged: (value) async {
-                    setSheetState(() => zonePercent = value);
-                    setState(() => _tapZonePercent = value);
-                    await widget.repository.setTapZonePercent(value);
-                  },
-                ),
-              ],
-],
-if (settingsSection == 0) ...[
-              Text(
-                '亮度：${brightness < 0 ? '跟随系统' : '${(brightness * 100).round()}%'}',
-              ),
-              Slider(
-                value: brightness < 0 ? 0 : brightness,
-                min: 0,
-                max: 1,
-                onChanged: (value) {
-                  final stepped = (value * 100).round() / 100;
-                  lastBrightness = stepped;
-                  setSheetState(() => brightness = stepped);
-                  setState(() => _brightness = stepped);
-                  unawaited(_setBrightness(stepped));
-                },
-                onChangeEnd: (value) async {
-                  final stepped = (value * 100).round() / 100;
-                  await widget.repository.setBrightness(stepped);
-                },
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('亮度跟随系统'),
-                value: brightness < 0,
-                onChanged: (value) async {
-                  if (value) {
-                    setSheetState(() => brightness = -1);
-                    setState(() => _brightness = -1);
-                    await _restoreBrightness();
-                    await widget.repository.setBrightness(-1);
-                  } else {
-                    final restore = lastBrightness <= 0 ? 0.5 : lastBrightness;
-                    setSheetState(() => brightness = restore);
-                    setState(() => _brightness = restore);
-                    await _setBrightness(restore);
-                    await widget.repository.setBrightness(restore);
-                  }
-                },
-              ),
-],
-              if (settingsSection == 1) const Divider(),
-if (settingsSection == 1) ...[
-              Text('字号：${fontSize.round()}'),
-              Slider(
-                value: fontSize,
-                min: BookRepository.minFontSize,
-                max: BookRepository.maxFontSize,
-                divisions: (BookRepository.maxFontSize -
-                        BookRepository.minFontSize)
-                    .round(),
-                onChanged: (value) {
-                  setSheetState(() => fontSize = value.roundToDouble());
-                },
-                onChangeEnd: (value) async {
-                  final next = value.roundToDouble();
-                  final locator = _captureLocator();
-                  _pendingLocator = locator;
-                  if (!_verticalScroll) _fontRestoreLocator = locator;
-                  if (_readyToSave) unawaited(_saveLocator(locator));
-                  setState(() {
-                    _fontSize = next;
-                    _pagingRevision = -1;
-                  });
-                  await widget.repository.setFontSize(next);
-                },
-              ),
-],
-if (settingsSection == 0) ...[
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('显示顶部信息（书名·章节）'),
-                value: showTopInfo,
-                onChanged: (value) async {
-                  setSheetState(() => showTopInfo = value);
-                  setState(() => _showTopInfo = value);
-                  await widget.repository.setShowTopInfo(value);
-                },
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('显示底部信息（进度）'),
-                value: showBottomInfo,
-                onChanged: (value) async {
-                  setSheetState(() => showBottomInfo = value);
-                  setState(() => _showBottomInfo = value);
-                  await widget.repository.setShowBottomInfo(value);
-                },
-              ),
-],
-if (settingsSection == 2) ...[
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('隐藏译文'),
-                value: hideTranslations,
-                onChanged: (value) async {
-                  setSheetState(() => hideTranslations = value);
-                  setState(() {
-                    _hideTranslations = value;
-                  });
-                  if (!_verticalScroll) {
-                    final doc = _doc;
-                    if (doc != null) {
-                      await _repaginateCurrentChapter(doc, Theme.of(context));
-                    }
-                  }
-                },
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('双击翻译段落'),
-                value: doubleTapAction == 'translate',
-                onChanged: (value) async {
-                  final action = value ? 'translate' : 'lookup';
-                  setSheetState(() => doubleTapAction = action);
-                  setState(() => _doubleTapAction = action);
-                  await widget.repository.setDoubleTapAction(action);
-                },
-              ),
-],
-if (settingsSection == 1) ...[
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('译文与段落同页'),
-                value: keepTogether,
-                onChanged: (value) async {
-                  setSheetState(() => keepTogether = value);
-                  setState(() => _keepTogether = value);
-                  await widget.repository.setKeepTranslationTogether(value);
-                },
-              ),],
-
-            ],
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                      child: ReaderSettingsSegmentedBar(
+                        selected: settingsSection,
+                        onChanged: (section) =>
+                            setSheetState(() => settingsSection = section),
+                      ),
+                    ),
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+                        children: [
+                          if (settingsSection == 0)
+                            ReaderReadingSettingsSection(
+                              themeId: _themeId,
+                              onThemeChanged: (id) async {
+                                setState(() => _themeId = id);
+                                setSheetState(() {});
+                                await widget.repository.setThemeId(id);
+                              },
+                              typography: _typography,
+                              onTypographyChanged: (next) async {
+                                setSheetState(() {});
+                                await _updateTypography(next);
+                              },
+                              fontSize: _fontSize,
+                              onFontSizeChanged: (next) async {
+                                final locator =
+                                    _settingsAnchorLocator ?? _captureLocator();
+                                _pendingLocator = locator;
+                                if (_verticalScroll) {
+                                  _pendingScrollOriginFraction =
+                                      _settingsAnchorLocator != null
+                                          ? _settingsScrollOriginFraction()
+                                          : 0.0;
+                                }
+                                if (_readyToSave &&
+                                    _settingsAnchorLocator == null) {
+                                  unawaited(_saveLocator(locator));
+                                }
+                                setState(() {
+                                  _fontSize = next;
+                                  _pagingRevision = -1;
+                                });
+                                setSheetState(() {});
+                                await widget.repository.setFontSize(next);
+                              },
+                              brightness: _brightness,
+                              onBrightnessPreview: (value) {
+                                setState(() => _brightness = value);
+                                setSheetState(() {});
+                                unawaited(_setBrightness(value));
+                              },
+                              onBrightnessChanged: (value) async {
+                                setState(() => _brightness = value);
+                                setSheetState(() {});
+                                if (value < 0) {
+                                  await _restoreBrightness();
+                                } else {
+                                  await _setBrightness(value);
+                                }
+                                await widget.repository.setBrightness(value);
+                              },
+                              showTopInfo: _showTopInfo,
+                              onShowTopInfoChanged: (value) async {
+                                setState(() => _showTopInfo = value);
+                                setSheetState(() {});
+                                await widget.repository.setShowTopInfo(value);
+                              },
+                              showBottomInfo: _showBottomInfo,
+                              onShowBottomInfoChanged: (value) async {
+                                setState(() => _showBottomInfo = value);
+                                setSheetState(() {});
+                                await widget.repository.setShowBottomInfo(value);
+                              },
+                              verticalScroll: _verticalScroll,
+                              onVerticalScrollChanged: (_) async {
+                                await _toggleFlow();
+                                setSheetState(() {});
+                              },
+                              volumePaging: _volumePaging,
+                              onVolumePagingChanged: (value) async {
+                                setState(() => _volumePaging = value);
+                                setSheetState(() {});
+                                await widget.repository.setVolumePaging(value);
+                                _syncVolumeKeys();
+                              },
+                              edgePaging: _edgePaging,
+                              onEdgePagingChanged: (value) async {
+                                setState(() => _edgePaging = value);
+                                setSheetState(() {});
+                                await widget.repository.setEdgePaging(value);
+                              },
+                              edgeLeftNext: _edgeLeftNext,
+                              onEdgeLeftNextChanged: (value) async {
+                                setState(() => _edgeLeftNext = value);
+                                setSheetState(() {});
+                                await widget.repository.setEdgeLeftNext(value);
+                              },
+                              toolbarHideSeconds: _toolbarHideSeconds,
+                              onToolbarHideSecondsChanged: (value) async {
+                                setState(() => _toolbarHideSeconds = value);
+                                setSheetState(() {});
+                                _resetToolbarTimer();
+                                await widget.repository
+                                    .setToolbarHideSeconds(value);
+                              },
+                            ),
+                          if (settingsSection == 1)
+                            TypographyControls(
+                              settings: _typography,
+                              verticalScroll: _verticalScroll,
+                              keepTranslationTogether: _keepTogether,
+                              onChanged: (settings) {
+                                setSheetState(() {});
+                                _updateTypography(settings);
+                              },
+                              onKeepTranslationTogetherChanged: (value) async {
+                                setState(() => _keepTogether = value);
+                                setSheetState(() {});
+                                await widget.repository
+                                    .setKeepTranslationTogether(value);
+                              },
+                            ),
+                          if (settingsSection == 2)
+                            ReaderTranslationSettingsSection(
+                              translationMode: _translationMode,
+                              onTranslationModeChanged: (_) {
+                                _toggleTranslationMode();
+                                setSheetState(() {});
+                              },
+                              hideTranslations: _hideTranslations,
+                              onHideTranslationsChanged: (value) async {
+                                setState(() => _hideTranslations = value);
+                                setSheetState(() {});
+                                await widget.repository
+                                    .setHideTranslations(value);
+                                if (!_verticalScroll) {
+                                  final doc = _doc;
+                                  if (doc != null && mounted) {
+                                    await _repaginateCurrentChapter(
+                                      doc,
+                                      Theme.of(this.context),
+                                    );
+                                  }
+                                }
+                              },
+                              doubleTapAction: _doubleTapAction,
+                              onDoubleTapActionChanged: (action) async {
+                                setState(() => _doubleTapAction = action);
+                                setSheetState(() {});
+                                await widget.repository
+                                    .setDoubleTapAction(action);
+                              },
+                              onClearBookCache: () async {
+                                final messenger = ScaffoldMessenger.of(context);
+                                await widget.translationService
+                                    .clearBookCache(widget.book.id);
+                                if (!mounted) return;
+                                setState(() {
+                                  _translations.clear();
+                                });
+                                messenger.showSnackBar(
+                                  const SnackBar(content: Text('已清理本书译文缓存')),
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
+            );
+          },
         ),
-      ),
-    ),
-    ));
+      ));
+    } finally {
+      if (_verticalScroll) {
+        _settingsAnchorLocator = null;
+      }
+      final doc = _doc;
+      if (mounted && doc != null && !_verticalScroll && _deferredPrefetch.isNotEmpty) {
+        final theme = Theme.of(context);
+        final pending = _deferredPrefetch.toList();
+        _deferredPrefetch.clear();
+        for (final chapter in pending) {
+          unawaited(_prefetch(doc, theme, chapter));
+        }
+      }
+      if (mounted && _readyToSave) {
+        unawaited(_savePosition());
+      }
+    }
   }
 
   Future<void> _openGlossary() async {
@@ -2077,11 +2074,10 @@ if (settingsSection == 1) ...[
     ReadingLocator locator,
     ThemeData theme,
     double viewportWidth,
-    double viewportHeight,
-  ) {
-    if (viewportHeight <= 0 || (locator.offset <= 0 && locator.pixel <= 0)) {
-      return 0.0;
-    }
+    double viewportHeight, {
+    double originFraction = 0.0,
+  }) {
+    if (viewportHeight <= 0) return 0.0;
     final chapterIndex = locator.chapter.clamp(0, doc.chapters.length - 1);
     final blocks = doc.chapters[chapterIndex].blocks;
     if (blocks.isEmpty) return 0.0;
@@ -2089,6 +2085,7 @@ if (settingsSection == 1) ...[
     final block = blocks[blockIndex];
     final topPadding = _scrollBlockTopPadding(chapterIndex, blockIndex, block);
 
+    var blockPixelOffset = 0.0;
     if (locator.offset > 0 &&
         block.type != EpubBlockType.image &&
         block.type != EpubBlockType.tableRow &&
@@ -2103,31 +2100,50 @@ if (settingsSection == 1) ...[
         displayText: _displayTextForBlock(block),
         textAlign: _alignForBlock(block),
       );
-      final totalPixel = textPixel > 0 ? topPadding + textPixel : 0.0;
-      return scrollAlignmentForPixel(
-        blockPixelOffset: totalPixel,
-        viewportHeight: viewportHeight,
-      );
+      blockPixelOffset = textPixel > 0 ? topPadding + textPixel : 0.0;
+    } else if (locator.pixel > 0) {
+      blockPixelOffset = locator.pixel.toDouble();
     }
 
-    if (locator.pixel > 0) {
-      return scrollAlignmentForPixel(
-        blockPixelOffset: locator.pixel.toDouble(),
-        viewportHeight: viewportHeight,
-      );
+    var alignment = scrollAlignmentForPixel(
+      blockPixelOffset: blockPixelOffset,
+      viewportHeight: viewportHeight,
+      originFraction: originFraction,
+    );
+
+    // Avoid pulling the very start of the book down below the viewport top.
+    if (chapterIndex == 0 && alignment > 0) {
+      if (blockIndex == 0) {
+        alignment = 0.0;
+      } else {
+        var precedingHeight = 0.0;
+        for (var i = 0; i < blockIndex; i++) {
+          final prev = blocks[i];
+          precedingHeight += _scrollBlockTopPadding(0, i, prev);
+          if (prev.type == EpubBlockType.image) {
+            precedingHeight +=
+                ChapterPaginator.imageDisplayHeight(prev, viewportWidth) + 16;
+          } else if (prev.text.trim().isNotEmpty) {
+            precedingHeight += ChapterPaginator.measureTextHeight(
+              prev.text,
+              _styleForBlock(prev, theme),
+              _scrollTextWidthForBlock(prev, viewportWidth),
+            );
+          }
+          if (precedingHeight >= alignment * viewportHeight) break;
+        }
+        final maxAlignment = precedingHeight / viewportHeight;
+        if (alignment > maxAlignment) alignment = maxAlignment;
+      }
     }
-    return 0.0;
+    return alignment;
   }
 
   Widget _buildScroll(EpubDocument doc, ThemeData theme) {
     return Padding(
       padding: EdgeInsets.only(
-        top: MediaQuery.paddingOf(context).top +
-            _typography.marginTop +
-            _extraTopPadding,
-        bottom: MediaQuery.paddingOf(context).bottom +
-            _typography.marginBottom +
-            _extraBottomPadding,
+        top: MediaQuery.paddingOf(context).top + _extraTopPadding,
+        bottom: MediaQuery.paddingOf(context).bottom + _extraBottomPadding,
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -2147,8 +2163,10 @@ if (settingsSection == 1) ...[
               theme,
               constraints.maxWidth,
               constraints.maxHeight,
+              originFraction: _pendingScrollOriginFraction,
             );
             _pendingLocator = null;
+            _pendingScrollOriginFraction = 0.0;
           }
           final jump = _jumpIndex;
           final alignment = _jumpAlignment;
@@ -2224,6 +2242,7 @@ if (settingsSection == 1) ...[
     bool paged = false,
     double firstLineIndentEm = 0,
     double? scrollTopPadding,
+    List<({int start, int end})>? cellRanges,
   }) {
     final effectiveIndent = firstLineIndentEm > 0
         ? firstLineIndentEm
@@ -2234,6 +2253,8 @@ if (settingsSection == 1) ...[
     final base = theme.textTheme.bodyLarge?.copyWith(
       fontSize: _fontSize * block.fontScale,
       height: _typography.lineHeight,
+      fontWeight: _typography.effectiveTextFontWeight,
+      fontVariations: _typography.effectiveTextFontVariations,
       fontFamily: _readerFontFamily ?? block.fontFamily,
       letterSpacing: _typography.letterSpacingEm * _fontSize,
       wordSpacing: _typography.wordSpacingEm * _fontSize,
@@ -2248,13 +2269,7 @@ if (settingsSection == 1) ...[
         content = Text(
           overrideText ?? block.text,
           textAlign: align,
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontSize: _fontSize * 1.2,
-            height: _typography.lineHeight,
-            fontFamily: _readerFontFamily,
-            fontWeight: FontWeight.w600,
-            color: _originalColor,
-          ),
+          style: _styleForBlock(block, theme).copyWith(color: _originalColor),
         );
         break;
       case EpubBlockType.quote:
@@ -2316,27 +2331,14 @@ if (settingsSection == 1) ...[
         content = Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final cell in block.cells)
+            for (var c = 0; c < block.cells.length; c++)
               Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    style: base,
-                    children: [
-                      for (final run in cell)
-                        TextSpan(
-                          text: run.text,
-                          style: TextStyle(
-                            fontWeight:
-                                run.bold ? FontWeight.bold : null,
-                            fontStyle:
-                                run.italic ? FontStyle.italic : null,
-                            decoration: run.underline
-                                ? TextDecoration.underline
-                                : null,
-                          ),
-                        ),
-                    ],
-                  ),
+                child: _tableCellText(
+                  block.cells[c],
+                  base,
+                  range: cellRanges != null && c < cellRanges.length
+                      ? cellRanges[c]
+                      : null,
                 ),
               ),
           ],
@@ -2392,7 +2394,7 @@ if (settingsSection == 1) ...[
                         block.text,
                         sliceStart,
                         leadingIndentChars: firstFragment && sliceStart == 0
-                            ? firstLineIndentText(effectiveIndent).length
+                            ? firstLineIndentCodeUnits(effectiveIndent)
                             : 0,
                       );
                       _scheduleParagraphTap(
@@ -2461,6 +2463,12 @@ if (settingsSection == 1) ...[
     double firstLineIndentEm = 0,
   }) {
     final hyphenate = _shouldHyphenateBlock(block);
+    final indentSpan = indent && start == 0
+        ? buildFirstLineIndentSpan(
+            firstLineIndentEm,
+            base?.fontSize ?? _fontSize,
+          )
+        : null;
     if (block.inlines.isEmpty) {
       final displayFull = _displayTextForBlock(block);
       final text = length == null
@@ -2474,8 +2482,7 @@ if (settingsSection == 1) ...[
         TextSpan(
           style: base,
           children: [
-            if (indent && start == 0 && firstLineIndentEm > 0)
-              TextSpan(text: firstLineIndentText(firstLineIndentEm)),
+            ?indentSpan,
             TextSpan(text: text),
           ],
         ),
@@ -2485,12 +2492,11 @@ if (settingsSection == 1) ...[
     final displayJoined = hyphenate
         ? _hyphenator!.hyphenateText(block.inlines.map((i) => i.text).join())
         : null;
-    final spans = <InlineSpan>[];
+    final spans = <InlineSpan>[
+      ?indentSpan,
+    ];
     final end = length == null ? null : start + length;
     var cursor = 0;
-    if (indent && start == 0 && firstLineIndentEm > 0) {
-      spans.add(TextSpan(text: firstLineIndentText(firstLineIndentEm)));
-    }
     for (final inline in block.inlines) {
       final runStart = cursor;
       cursor += inline.text.length;
@@ -2514,7 +2520,10 @@ if (settingsSection == 1) ...[
           TextSpan(
             text: runText,
             style: TextStyle(
-              fontWeight: inline.bold ? FontWeight.bold : null,
+              fontWeight:
+                  inline.bold ? _typography.effectiveBoldFontWeight : null,
+              fontVariations:
+                  inline.bold ? _typography.effectiveBoldFontVariations : null,
               fontStyle: inline.italic ? FontStyle.italic : null,
               decoration:
                   inline.underline ? TextDecoration.underline : null,
@@ -2537,7 +2546,10 @@ if (settingsSection == 1) ...[
           style: TextStyle(
             color: AnchorColors.of(context).brand,
             decoration: TextDecoration.underline,
-            fontWeight: inline.bold ? FontWeight.bold : null,
+            fontWeight:
+                inline.bold ? _typography.effectiveBoldFontWeight : null,
+            fontVariations:
+                inline.bold ? _typography.effectiveBoldFontVariations : null,
             fontStyle: inline.italic ? FontStyle.italic : null,
             fontSize: (base?.fontSize ?? _fontSize) * inline.fontScale,
           ),
@@ -2550,31 +2562,63 @@ if (settingsSection == 1) ...[
     );
   }
 
-  void _scheduleFontRestore() {
-    final locator = _fontRestoreLocator;
-    if (locator == null) return;
-    Future<void> attempt(int remaining) async {
-      if (!mounted || _fontRestoreLocator != locator || remaining <= 0) return;
-      final pages = _pageCache[locator.chapter];
-      if (pages != null && pages.isNotEmpty && _totalPages > 0) {
-        final page = _pageForLocator(locator);
-        final global = _globalIndex(locator.chapter, page);
-        _pageController?.jumpToPage(global.clamp(0, _totalPages - 1));
-        _fontRestoreLocator = null;
-        if (mounted) {
-          setState(() {
-            _bookIndex = global;
-            _pageIndex = page;
-            _chapterIndex = locator.chapter;
-          });
-        }
-        return;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 120));
-      await attempt(remaining - 1);
+  Widget _tableCellText(
+    List<EpubInline> cell,
+    TextStyle? base, {
+    ({int start, int end})? range,
+  }) {
+    if (range == null) {
+      return Text.rich(
+        TextSpan(
+          style: base,
+          children: [
+            for (final run in cell)
+              TextSpan(
+                text: run.text,
+                style: TextStyle(
+                  fontWeight:
+                      run.bold ? _typography.effectiveBoldFontWeight : null,
+                  fontVariations: run.bold
+                      ? _typography.effectiveBoldFontVariations
+                      : null,
+                  fontStyle: run.italic ? FontStyle.italic : null,
+                  decoration: run.underline ? TextDecoration.underline : null,
+                ),
+              ),
+          ],
+        ),
+      );
     }
-
-    unawaited(attempt(8));
+    if (range.end <= range.start) {
+      return const SizedBox.shrink();
+    }
+    final children = <InlineSpan>[];
+    var cursor = 0;
+    for (final run in cell) {
+      final runStart = cursor;
+      cursor += run.text.length;
+      if (runStart >= range.end) break;
+      if (cursor <= range.start) continue;
+      final localStart = range.start <= runStart ? 0 : range.start - runStart;
+      final localEnd = (range.end - runStart).clamp(0, run.text.length);
+      if (localStart >= localEnd) continue;
+      children.add(
+        TextSpan(
+          text: run.text.substring(localStart, localEnd),
+          style: TextStyle(
+            fontWeight: run.bold ? _typography.effectiveBoldFontWeight : null,
+            fontVariations:
+                run.bold ? _typography.effectiveBoldFontVariations : null,
+            fontStyle: run.italic ? FontStyle.italic : null,
+            decoration: run.underline ? TextDecoration.underline : null,
+          ),
+        ),
+      );
+    }
+    if (children.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return Text.rich(TextSpan(style: base, children: children));
   }
 
   Widget _buildPaged(EpubDocument doc, ThemeData theme) {
@@ -2603,6 +2647,7 @@ if (settingsSection == 1) ...[
         );
         if (revision != _pagingRevision) {
           _pagingRevision = revision;
+          _pagingEpoch++;
           _pageCache = {};
           _chapterChars = {};
           _charsPerPage = 1200;
@@ -2630,7 +2675,6 @@ if (settingsSection == 1) ...[
         }
         _bookIndex = _bookIndex.clamp(0, _totalPages - 1);
         _pageController ??= PageController(initialPage: _bookIndex);
-        if (_fontRestoreLocator != null) _scheduleFontRestore();
         WidgetsBinding.instance.addPostFrameCallback((_) => _finishEntry());
         return NotificationListener<ScrollNotification>(
           onNotification: (notification) {
@@ -2649,9 +2693,12 @@ if (settingsSection == 1) ...[
             return false;
           },
           child: PageView.builder(
+          key: ValueKey(_pagingEpoch),
           controller: _pageController,
           itemCount: _totalPages,
           onPageChanged: (index) {
+            if (_suppressPageChange) return;
+            _settingsAnchorLocator = null;
             _readyToSave = true;
             final location = _locate(index);
             if (location == null) return;
@@ -2778,7 +2825,7 @@ if (settingsSection == 1) ...[
     );
     _pageCache[chapter] = pages;
     final chars = _chapterTextLength(doc.chapters[chapter]);
-    if (pages.isNotEmpty && chars > 0) {
+    if (_pageCache.length == 1 && pages.isNotEmpty && chars > 0) {
       _charsPerPage = (chars / pages.length).clamp(200, 4000).toDouble();
     }
     _recount(doc);
@@ -2787,7 +2834,7 @@ if (settingsSection == 1) ...[
 
   Future<void> _prefetch(EpubDocument doc, ThemeData theme, int chapter) async {
     if (chapter < 0 || chapter >= doc.chapters.length) return;
-    if (_gestureActive) {
+    if (_gestureActive || _modalOpen) {
       _deferredPrefetch.add(chapter);
       return;
     }
@@ -2797,26 +2844,34 @@ if (settingsSection == 1) ...[
     _prefetching.add(chapter);
     await Future<void>.delayed(Duration.zero);
     if (!mounted) return;
+    final oldGlobal = _bookIndex;
     _ensureChapter(doc, theme, chapter);
     _prefetching.remove(chapter);
     if (!mounted) return;
-    final target = _globalIndex(_chapterIndex, _pageIndex);
-    setState(() {
-      _bookIndex = target.clamp(0, _totalPages - 1);
-    });
-    // Only pages before the current chapter change the user's page index.
-    // Jumping while a swipe is in flight would cut the gesture short.
-    final affectsBefore = chapter < _chapterIndex;
+    final newGlobal =
+        _globalIndex(_chapterIndex, _pageIndex).clamp(0, _totalPages - 1);
     final scrolling =
         _pageController?.position.isScrollingNotifier.value ?? false;
-    if (affectsBefore && !scrolling) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _pageController != null && _pageController!.hasClients) {
-          _pageController!.jumpToPage(
-            _bookIndex.clamp(0, _totalPages - 1),
-          );
-        }
+    if (newGlobal != oldGlobal) {
+      setState(() {
+        _bookIndex = newGlobal;
       });
+      if (!scrolling) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              _pageController != null &&
+              _pageController!.hasClients) {
+            _suppressPageChange = true;
+            try {
+              _pageController!.jumpToPage(
+                _bookIndex.clamp(0, _totalPages - 1),
+              );
+            } finally {
+              _suppressPageChange = false;
+            }
+          }
+        });
+      }
     }
   }
 
@@ -2833,24 +2888,8 @@ if (settingsSection == 1) ...[
     return _globalIndex(chapter, 0);
   }
 
-  TextAlign _alignForBlock(EpubBlock block) {
-    final bookAlign = switch (block.align) {
-      'center' => TextAlign.center,
-      'right' => TextAlign.end,
-      'justify' => TextAlign.justify,
-      _ => block.centered ? TextAlign.center : TextAlign.start,
-    };
-    if (block.type != EpubBlockType.paragraph &&
-        block.type != EpubBlockType.quote &&
-        block.type != EpubBlockType.listItem) {
-      return bookAlign;
-    }
-    return switch (_typography.alignMode) {
-      TypographyAlignMode.followBook => bookAlign,
-      TypographyAlignMode.start => TextAlign.start,
-      TypographyAlignMode.justify => TextAlign.justify,
-    };
-  }
+  TextAlign _alignForBlock(EpubBlock block) =>
+      resolveBlockTextAlign(block, _typography.alignMode);
 
   bool _shouldHyphenateBlock(EpubBlock block) {
     return _typography.hyphenation &&
@@ -2865,23 +2904,10 @@ if (settingsSection == 1) ...[
     return _hyphenator!.hyphenateText(block.text);
   }
 
-  String? get _readerFontFamily {
-    return switch (_typography.fontFamily) {
-      ReaderFontFamily.serif => 'serif',
-      ReaderFontFamily.sansSerif => 'sans-serif',
-      ReaderFontFamily.system => null,
-    };
-  }
+  String? get _readerFontFamily => _typography.fontFamily.fontFamily;
 
-  double _indentEmForBlock(EpubBlock block) {
-    if (block.type != EpubBlockType.paragraph) return 0;
-    if (_typography.firstLineIndentMode == FirstLineIndentMode.custom) {
-      return _typography.firstLineIndentEm;
-    }
-    return block.indentEm > 0
-        ? block.indentEm
-        : _typography.firstLineIndentFallbackEm;
-  }
+  double _indentEmForBlock(EpubBlock block) =>
+      resolveBlockIndentEm(block, _typography);
 
   double _paragraphSpacingForBlock(EpubBlock block) {
     return _typography.paragraphSpacingEm * _fontSize +
@@ -2892,6 +2918,8 @@ if (settingsSection == 1) ...[
     final base = theme.textTheme.bodyLarge!.copyWith(
       fontSize: _fontSize,
       height: _typography.lineHeight,
+      fontWeight: _typography.effectiveTextFontWeight,
+      fontVariations: _typography.effectiveTextFontVariations,
       fontFamily: _readerFontFamily,
       letterSpacing: _typography.letterSpacingEm * _fontSize,
       wordSpacing: _typography.wordSpacingEm * _fontSize,
@@ -2899,6 +2927,8 @@ if (settingsSection == 1) ...[
     final scaled = base.copyWith(
       fontSize: _fontSize * block.fontScale,
       height: _typography.lineHeight,
+      fontWeight: _typography.effectiveTextFontWeight,
+      fontVariations: _typography.effectiveTextFontVariations,
       fontFamily: _readerFontFamily ?? block.fontFamily,
       letterSpacing: _typography.letterSpacingEm * _fontSize,
       wordSpacing: _typography.wordSpacingEm * _fontSize,
@@ -2907,7 +2937,8 @@ if (settingsSection == 1) ...[
     if (block.type == EpubBlockType.heading) {
       return scaled.copyWith(
         fontSize: _fontSize * 1.2,
-        fontWeight: FontWeight.w600,
+        fontWeight: _typography.effectiveHeadingFontWeight,
+        fontVariations: _typography.effectiveHeadingFontVariations,
       );
     }
     if (block.type == EpubBlockType.quote) {
@@ -2940,6 +2971,8 @@ if (settingsSection == 1) ...[
     final translationStyle = theme.textTheme.bodyMedium!.copyWith(
       height: 1.6,
       fontFamily: _readerFontFamily,
+      fontWeight: _typography.effectiveTextFontWeight,
+      fontVariations: _typography.effectiveTextFontVariations,
     );
     return _paginator.paginate(
       blocks: chapter.blocks,
@@ -2953,6 +2986,8 @@ if (settingsSection == 1) ...[
       paragraphSpacingFor: _paragraphSpacingForBlock,
       textAlignFor: _alignForBlock,
       displayTextFor: _displayTextForBlock,
+      boldFontWeight: _typography.effectiveBoldFontWeight,
+      boldFontVariations: _typography.effectiveBoldFontVariations,
       keepTranslationTogether: _keepTogether,
     );
   }
@@ -2990,7 +3025,12 @@ if (settingsSection == 1) ...[
     if (!samePage) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _pageController != null && _pageController!.hasClients) {
-          _pageController!.jumpToPage(target.clamp(0, _totalPages - 1));
+          _suppressPageChange = true;
+          try {
+            _pageController!.jumpToPage(target.clamp(0, _totalPages - 1));
+          } finally {
+            _suppressPageChange = false;
+          }
         }
       });
     }
@@ -3081,7 +3121,8 @@ if (settingsSection == 1) ...[
         ),
       );
     }
-    final full = entry.text.trim() == entry.block.text.trim();
+    final full = entry.cellRanges == null &&
+        entry.text.trim() == entry.block.text.trim();
     return Padding(
       padding: EdgeInsets.only(top: entry.spacingBefore),
       child: _blockView(
@@ -3096,6 +3137,7 @@ if (settingsSection == 1) ...[
         sliceStart: entry.startOffset,
         paged: true,
         firstLineIndentEm: _indentEmForBlock(entry.block),
+        cellRanges: entry.cellRanges,
       ),
     );
   }

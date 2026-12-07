@@ -1,4 +1,5 @@
 import 'package:anchor_reader/domain/reader/epub_document.dart';
+import 'package:anchor_reader/domain/reader/first_line_indent.dart';
 import 'package:anchor_reader/domain/reader/reading_locator.dart';
 import 'package:anchor_reader/features/reader/chapter_paginator.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -262,6 +263,138 @@ void main() {
         scrollAlignmentForPixel(blockPixelOffset: 100, viewportHeight: 0),
         0,
       );
+    });
+
+    test('scrollAlignmentForPixel pins target line at originFraction 0.20 across reflow', () {
+      const viewportHeight = 800.0;
+      for (final pixel in [40.0, 120.0, 260.0, 520.0]) {
+        final alignment = scrollAlignmentForPixel(
+          blockPixelOffset: pixel,
+          viewportHeight: viewportHeight,
+          originFraction: 0.20,
+        );
+        expect(alignment + pixel / viewportHeight, closeTo(0.20, 1e-9));
+      }
+    });
+  });
+
+  group('captureVisiblePagedLocator', () {
+    const paginator = ChapterPaginator();
+
+    test('captures exposed line below toolbar and keeps it on target page after reflow', () {
+      final blocks = [
+        const EpubBlock(
+          type: EpubBlockType.paragraph,
+          text: 'Hidden top paragraph occluded behind the app bar when settings open.',
+        ),
+        const EpubBlock(
+          type: EpubBlockType.paragraph,
+          text: 'Second exposed paragraph visible in the upper window above the sheet.',
+        ),
+        EpubBlock(
+          type: EpubBlockType.paragraph,
+          text: List.generate(8, (i) => 'Lower sentence $i covered by sheet.').join(' '),
+        ),
+      ];
+
+      List<ChapterPage> paginateWith(double fontSize, double lineHeight, double spacing) {
+        final style = TextStyle(
+          fontSize: fontSize,
+          height: lineHeight,
+          fontFamily: 'monospace',
+        );
+        return paginator.paginate(
+          blocks: blocks,
+          translations: const {},
+          styleFor: (_) => style,
+          translationStyle: style,
+          width: 240,
+          height: 500,
+          gap: 0,
+          indentEmFor: (_) => 1.5,
+          paragraphSpacingFor: (_) => spacing,
+        );
+      }
+
+      final initialPages = paginateWith(16, 1.5, 10);
+      final initialStyle = const TextStyle(
+        fontSize: 16,
+        height: 1.5,
+        fontFamily: 'monospace',
+      );
+
+      // Measure height of block 0 + spacing so visibleTopInPage sits past block 0.
+      final block0Painter = TextPainter(
+        text: TextSpan(
+          style: initialStyle,
+          children: [
+            buildFirstLineIndentSpan(1.5, 16)!,
+            TextSpan(text: blocks[0].text),
+          ],
+        ),
+        textDirection: TextDirection.ltr,
+      );
+      block0Painter.setPlaceholderDimensions(
+        firstLineIndentPlaceholderDimensions(1.5, 16),
+      );
+      block0Painter.layout(maxWidth: 240);
+      final visibleTop = block0Painter.height + 10;
+
+      final anchor = captureVisiblePagedLocator(
+        page: initialPages.first,
+        chapterIndex: 0,
+        pageWidth: 240,
+        visibleTopInPage: visibleTop,
+        visibleBottomInPage: visibleTop + 120,
+        styleFor: (_) => initialStyle,
+        translationStyle: initialStyle,
+        indentEmFor: (_) => 1.5,
+        textAlignFor: (_) => TextAlign.start,
+        displayTextFor: (b) => b.text,
+        boldFontWeight: FontWeight.bold,
+      );
+
+      // Must skip block 0 (hidden behind toolbar) and anchor block 1 (exposed).
+      expect(anchor.block, 1);
+
+      // Reflow with much larger fontSize/lineHeight/spacing.
+      final largePages = paginateWith(28, 2.2, 24);
+      expect(largePages.length, greaterThan(1));
+      final resolvedPage = pageIndexForLocator(largePages, anchor);
+      final onPage = largePages[resolvedPage].entries.any(
+            (e) =>
+                !e.translation &&
+                e.index == anchor.block &&
+                anchor.offset >= e.startOffset &&
+                anchor.offset < e.startOffset + e.text.length,
+          );
+      expect(onPage, isTrue);
+    });
+
+    test('scroll and paged locators work accurately under TextAlign.justify with 2em indent', () {
+      final text = List.generate(
+        18,
+        (i) => 'Paragraph sentence $i aligns both edges while indenting line one.',
+      ).join(' ');
+      final offset = measureScrollOffset(
+        text: text,
+        style: baseStyle,
+        maxWidth: 220,
+        indentEm: 2.0,
+        scrolledPixelsInText: 75,
+        textAlign: TextAlign.justify,
+      );
+      expect(offset.offset, greaterThan(0));
+      final pixelBack = measurePixelForOffset(
+        text: text,
+        style: baseStyle,
+        maxWidth: 220,
+        indentEm: 2.0,
+        charOffset: offset.offset,
+        textAlign: TextAlign.justify,
+      );
+      expect(pixelBack, lessThanOrEqualTo(75));
+      expect(pixelBack, greaterThan(40));
     });
   });
 }
