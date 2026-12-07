@@ -14,6 +14,7 @@ import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_repository.dart';
 import '../../data/services/epub_parser_service.dart';
 import '../../data/services/dictionary_service.dart';
+import '../../data/services/lookup_token_rules_store.dart';
 import '../../data/services/translation_service.dart';
 import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
@@ -30,6 +31,7 @@ import '../../domain/reader/reader_interaction.dart';
 import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/reader_tap_hit.dart';
 import '../../domain/reader/lookup_menu.dart';
+import '../../domain/reader/lookup_token_rules.dart';
 import '../../domain/reader/reading_locator.dart';
 import '../../domain/reader/scroll_stability.dart';
 import '../../domain/reader/typography_settings.dart';
@@ -47,6 +49,7 @@ class CanvasReaderPage extends StatefulWidget {
     required this.dictionaryService,
     required this.favoritesRepository,
     required this.glossaryRepository,
+    this.tokenRulesStore,
     required this.initialFontSize,
     required this.initialVerticalScroll,
   });
@@ -57,6 +60,7 @@ class CanvasReaderPage extends StatefulWidget {
   final DictionaryService dictionaryService;
   final WordFavoritesRepository favoritesRepository;
   final GlossaryRepository glossaryRepository;
+  final LookupTokenRulesStore? tokenRulesStore;
   final double initialFontSize;
   final bool initialVerticalScroll;
 
@@ -188,6 +192,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     });
     _resetToolbarTimer();
     unawaited(_loadKeepTogether());
+    unawaited(widget.tokenRulesStore?.load());
   }
 
   @override
@@ -196,6 +201,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       unawaited(_savePosition());
     } else if (state == AppLifecycleState.resumed) {
       if (_brightness >= 0) unawaited(_setBrightness(_brightness));
+      unawaited(widget.tokenRulesStore?.load());
     }
   }
 
@@ -712,39 +718,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return found;
   }
 
-  ({int start, int end})? _wordRangeAtOffset(String text, int offset) {
-    if (text.isEmpty) return null;
-    var index = offset.clamp(0, text.length - 1);
-    bool isWordChar(int i) {
-      final ch = text[i];
-      return RegExp(r"[A-Za-z'\-]").hasMatch(ch);
-    }
+  LookupTokenRules get _tokenRules =>
+      widget.tokenRulesStore?.current ?? LookupTokenRules.defaults;
 
-    if (!isWordChar(index)) {
-      if (index > 0 && isWordChar(index - 1)) {
-        index--;
-      } else {
-        return null;
-      }
-    }
-    var start = index;
-    var end = index + 1;
-    while (start > 0 && isWordChar(start - 1)) {
-      start--;
-    }
-    while (end < text.length && isWordChar(end)) {
-      end++;
-    }
-    // 去掉首尾标点/连字符，保持选区与实际单词一致。
-    while (start < end && !RegExp('[A-Za-z]').hasMatch(text[start])) {
-      start++;
-    }
-    while (end > start && !RegExp('[A-Za-z]').hasMatch(text[end - 1])) {
-      end--;
-    }
-    if (start >= end) return null;
-    return (start: start, end: end);
-  }
+  ({int start, int end})? _wordRangeAtOffset(String text, int offset) =>
+      findBodyWordRangeAtOffset(text, offset, _tokenRules);
 
   ({bool inTextLine, String? word, List<Rect>? rects}) _inspectParagraphTap(
     BuildContext tapContext,
@@ -885,6 +863,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       setState(() => _wordHighlightRects = highlight);
     }
     try {
+      await widget.tokenRulesStore?.load();
       final snapshot = await _buildSnapshot(word);
       if (!mounted) return;
       await showGeneralDialog<void>(
@@ -898,6 +877,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           tapPosition: tapPosition ??
               MediaQuery.sizeOf(context).center(Offset.zero),
           config: _lookupMenus,
+          tokenRules: _tokenRules,
           fontSize: _fontSize,
           initialSize: _lookupSize,
           onSizeChanged: (size) {
@@ -3659,6 +3639,7 @@ class _WordPopup extends StatefulWidget {
     required this.initial,
     required this.tapPosition,
     required this.config,
+    required this.tokenRules,
     required this.fontSize,
     required this.onToggleFavorite,
     required this.onEditNote,
@@ -3672,6 +3653,7 @@ class _WordPopup extends StatefulWidget {
   final _LookupSnapshot initial;
   final Offset tapPosition;
   final LookupMenuConfig config;
+  final LookupTokenRules tokenRules;
   final double fontSize;
   final Future<bool> Function(
     DictionaryEntry entry,
@@ -3746,42 +3728,24 @@ class _WordPopupState extends State<_WordPopup> {
     _scrollToTop();
   }
 
-  static const _posTags = <String>{
-    'n', 'v', 'vt', 'vi', 'adj', 'adv', 'prep', 'conj', 'pron', 'num',
-    'art', 'int', 'interj', 'aux', 'abbr', 'pl', 'sing', 'phr', 'det',
-    'part', 'suff', 'pref', 'modal', 'a', 'ad', 'adl', 'pron.',
-  };
-
   List<InlineSpan> _clickableSpans(String text, TextStyle? style) {
     final spans = <InlineSpan>[];
-    final regex = RegExp(r"[A-Za-z][A-Za-z'\-]*");
-    var cursor = 0;
-    for (final match in regex.allMatches(text)) {
-      if (match.start > cursor) {
-        spans.add(TextSpan(text: text.substring(cursor, match.start)));
-      }
-      final token = match.group(0)!;
-      final normalized = token.toLowerCase().replaceAll('.', '');
-      final isPosTag = _posTags.contains(normalized);
-      if (isPosTag) {
-        spans.add(TextSpan(text: token));
+    for (final tokenSpan in tokenizeDictionaryText(text, widget.tokenRules)) {
+      if (!tokenSpan.clickable) {
+        spans.add(TextSpan(text: tokenSpan.text));
       } else {
         spans.add(
           TextSpan(
-            text: token,
+            text: tokenSpan.text,
             style: style?.copyWith(
               decoration: TextDecoration.underline,
               decorationStyle: TextDecorationStyle.dotted,
               decorationColor: style.color?.withValues(alpha: 0.5),
             ),
-            recognizer: _recognizerFor(token),
+            recognizer: _recognizerFor(tokenSpan.lookupText),
           ),
         );
       }
-      cursor = match.end;
-    }
-    if (cursor < text.length) {
-      spans.add(TextSpan(text: text.substring(cursor)));
     }
     return spans;
   }

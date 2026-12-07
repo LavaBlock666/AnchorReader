@@ -111,6 +111,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           dictionaryService: ref.read(dictionaryServiceProvider),
           favoritesRepository: ref.read(wordFavoritesRepositoryProvider),
           glossaryRepository: ref.read(glossaryRepositoryProvider),
+          tokenRulesStore: ref.read(lookupTokenRulesStoreProvider),
           initialFontSize: settings[0] as double,
             initialVerticalScroll: settings[1] as bool,
           ),

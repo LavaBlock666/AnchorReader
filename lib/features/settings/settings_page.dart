@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../data/services/lookup_token_rules_store.dart';
 import '../../data/services/model_manager.dart';
 import '../../domain/reader/reader_preferences.dart';
+import 'lookup_token_rules_editor_page.dart';
 import 'reader_settings_widgets.dart';
 import 'typography_controls.dart';
 
@@ -19,17 +21,104 @@ class SettingsPage extends ConsumerStatefulWidget {
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   late Future<ModelStatus> _status;
+  late Future<LookupTokenRulesStatus> _tokenRulesStatus;
   bool _importing = false;
+  bool _updatingRules = false;
   int _section = 0;
 
   @override
   void initState() {
     super.initState();
     _status = ref.read(modelManagerProvider).status();
+    _tokenRulesStatus = ref.read(lookupTokenRulesStoreProvider).load();
   }
 
   void _refresh() {
-    setState(() => _status = ref.read(modelManagerProvider).status());
+    setState(() {
+      _status = ref.read(modelManagerProvider).status();
+      _tokenRulesStatus =
+          ref.read(lookupTokenRulesStoreProvider).load(forceReload: true);
+    });
+  }
+
+  void _reloadTokenRules({bool showFeedback = false}) {
+    final future =
+        ref.read(lookupTokenRulesStoreProvider).load(forceReload: true);
+    setState(() => _tokenRulesStatus = future);
+    if (showFeedback) {
+      future.then((status) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              status.parseError == null
+                  ? '已重新加载 Token 规则（${status.rules.totalRuleCount} 条）'
+                  : '模板格式错误，已回退默认：${status.parseError}',
+            ),
+          ),
+        );
+      });
+    }
+  }
+
+  Future<void> _importTokenRules() async {
+    setState(() => _updatingRules = true);
+    try {
+      final status =
+          await ref.read(lookupTokenRulesStoreProvider).importFromFile();
+      if (!mounted || status == null) return;
+      _reloadTokenRules();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Token 规则已导入（${status.rules.totalRuleCount} 条）'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('导入失败：$error')),
+      );
+    } finally {
+      if (mounted) setState(() => _updatingRules = false);
+    }
+  }
+
+  Future<void> _resetTokenRules() async {
+    setState(() => _updatingRules = true);
+    try {
+      final status =
+          await ref.read(lookupTokenRulesStoreProvider).resetToDefault();
+      if (!mounted) return;
+      _reloadTokenRules();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('已恢复默认 Token 规则（${status.rules.totalRuleCount} 条）'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('恢复默认失败：$error')),
+      );
+    } finally {
+      if (mounted) setState(() => _updatingRules = false);
+    }
+  }
+
+  Future<void> _openTokenRulesEditor() async {
+    final store = ref.read(lookupTokenRulesStoreProvider);
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => LookupTokenRulesEditorPage(store: store),
+      ),
+    );
+    if (!mounted) return;
+    _reloadTokenRules();
+    if (saved == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Token 规则已保存并生效')),
+      );
+    }
   }
 
   Future<void> _importModel() async {
@@ -158,11 +247,100 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
         _Section(
           title: '词典设置',
-          children: const [
-            _KeyValueRow('内置词典', 'ECDICT 迷你库'),
-            _KeyValueRow('词条数', '57,841'),
-            SizedBox(height: 8),
-            Text('词典导入、更新、查词菜单等后续接入。'),
+          children: [
+            const _KeyValueRow('内置词典', 'ECDICT 迷你库'),
+            const _KeyValueRow('词条数', '57,841'),
+            const Divider(height: 20),
+            FutureBuilder<LookupTokenRulesStatus>(
+              future: _tokenRulesStatus,
+              builder: (context, snapshot) {
+                final rulesStatus = snapshot.data;
+                final parseError = rulesStatus?.parseError;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _KeyValueRow(
+                      'Token 规则',
+                      snapshot.connectionState == ConnectionState.waiting
+                          ? '加载中…'
+                          : parseError != null
+                          ? '格式错误（已回退默认）'
+                          : rulesStatus != null
+                          ? '已加载 · ${rulesStatus.rules.totalRuleCount} 条'
+                          : '默认规则',
+                    ),
+                    if (rulesStatus != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        rulesStatus.file.path,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                        ),
+                      ),
+                      if (parseError != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          parseError,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed:
+                                _updatingRules ? null : _openTokenRulesEditor,
+                            icon: const Icon(Icons.edit_outlined),
+                            label: const Text('编辑模板'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _updatingRules
+                                ? null
+                                : () => _reloadTokenRules(showFeedback: true),
+                            icon: const Icon(Icons.refresh_rounded),
+                            label: const Text('重新加载'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed:
+                                _updatingRules ? null : _importTokenRules,
+                            icon: const Icon(Icons.file_open_rounded),
+                            label: const Text('导入替换'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              Clipboard.setData(
+                                ClipboardData(text: rulesStatus.file.path),
+                              );
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('路径已复制')),
+                              );
+                            },
+                            icon: const Icon(Icons.copy_rounded),
+                            label: const Text('复制路径'),
+                          ),
+                          TextButton.icon(
+                            onPressed:
+                                _updatingRules ? null : _resetTokenRules,
+                            icon: const Icon(Icons.restore_rounded),
+                            label: const Text('恢复默认'),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Text(
+                      '控制查词弹窗内词性、缩写（如 i.e.）与单字母（a 不可点、r/s 可点）匹配规则；可直接用文件管理器编辑本地 JSON 文件或在上方编辑。',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                );
+              },
+            ),
           ],
         ),
         const SizedBox(height: 16),

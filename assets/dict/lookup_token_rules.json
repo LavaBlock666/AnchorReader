@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "posTags": [
+    "n",
+    "v",
+    "vt",
+    "vi",
+    "adj",
+    "adv",
+    "prep",
+    "conj",
+    "pron",
+    "num",
+    "art",
+    "int",
+    "interj",
+    "aux",
+    "abbr",
+    "pl",
+    "sing",
+    "phr",
+    "det",
+    "part",
+    "suff",
+    "pref",
+    "modal",
+    "ad",
+    "adl"
+  ],
+  "blockedAbbreviations": [
+    "i.e.",
+    "e.g.",
+    "etc.",
+    "cf.",
+    "vs.",
+    "sb.",
+    "sth.",
+    "esp.",
+    "approx.",
+    "fig.",
+    "no."
+  ],
+  "blockedSingleLetters": [
+    "a"
+  ],
+  "allowedSingleLetters": [
+    "r",
+    "s"
+  ]
+}

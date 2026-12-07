@@ -7,6 +7,7 @@ import '../data/repositories/glossary_repository.dart';
 import '../data/repositories/translation_repository.dart';
 import '../data/repositories/word_favorites_repository.dart';
 import '../data/services/llama_translation_engine.dart';
+import '../data/services/lookup_token_rules_store.dart';
 import '../data/services/model_manager.dart';
 import '../data/services/dictionary_service.dart';
 import '../data/services/translation_service.dart';
@@ -39,6 +40,12 @@ final dictionaryServiceProvider = Provider<DictionaryService>((ref) {
   final service = DictionaryService();
   ref.onDispose(service.dispose);
   return service;
+});
+
+final lookupTokenRulesStoreProvider = Provider<LookupTokenRulesStore>((ref) {
+  final store = LookupTokenRulesStore();
+  ref.onDispose(store.dispose);
+  return store;
 });
 
 final modelManagerProvider = Provider<ModelManager>((ref) {
