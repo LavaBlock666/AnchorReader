@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/first_line_indent.dart';
 import '../../domain/reader/hyphenator.dart';
+import '../../domain/reader/non_paragraph_lookup.dart';
 
 class PagedEntry {
   const PagedEntry({
@@ -128,7 +129,7 @@ class ChapterPaginator {
       if (block.type == EpubBlockType.tableRow && block.cells.isNotEmpty) {
         final style = styleFor(block);
         final cellCount = block.cells.length;
-        final cellWidth = (width / cellCount).clamp(24.0, width).toDouble();
+        final cellWidth = tableCellWidth(width, cellCount);
         final cellLines = <List<({int start, int end, double height})>>[];
         var totalRowHeight = 0.0;
 
@@ -196,8 +197,13 @@ class ChapterPaginator {
         if (keepTranslationTogether &&
             translated != null &&
             entries.isNotEmpty &&
-            totalRowHeight + tHeight <= height &&
-            used + paragraphSpacing + totalRowHeight + tHeight > height) {
+            tableRowVerticalPadding + totalRowHeight + tHeight <= height &&
+            used +
+                    paragraphSpacing +
+                    tableRowVerticalPadding +
+                    totalRowHeight +
+                    tHeight >
+                height) {
           flush(index);
         }
 
@@ -219,7 +225,7 @@ class ChapterPaginator {
           var spacingBefore = 0.0;
           if (entries.isNotEmpty) {
             final extra = firstSlice ? paragraphSpacing : 0.0;
-            if (used + extra + minStepHeight > height) {
+            if (used + extra + tableRowVerticalPadding + minStepHeight > height) {
               flush(index);
             } else if (firstSlice) {
               used += paragraphSpacing;
@@ -227,7 +233,8 @@ class ChapterPaginator {
             }
           }
 
-          final available = height - used;
+          final available =
+              (height - used - tableRowVerticalPadding).clamp(0.0, height).toDouble();
           final cellRanges = <({int start, int end})>[];
           var sliceHeight = 0.0;
 
@@ -270,7 +277,7 @@ class ChapterPaginator {
               cellRanges: cellRanges,
             ),
           );
-          used += sliceHeight;
+          used += tableRowVerticalPadding + sliceHeight;
           firstSlice = false;
 
           var stillMore = false;

@@ -6,6 +6,7 @@ import '../../features/reader/chapter_paginator.dart';
 import 'epub_document.dart';
 import 'first_line_indent.dart';
 import 'hyphenator.dart';
+import 'non_paragraph_lookup.dart';
 
 /// Persisted reading position anchored to chapter, block, character offset,
 /// and (optionally) intra-block pixel offset for scroll calibration.
@@ -243,7 +244,7 @@ ReadingLocator captureVisiblePagedLocator({
     if (block.type == EpubBlockType.tableRow && block.cells.isNotEmpty) {
       final style = styleFor(block);
       final cellCount = block.cells.length;
-      final cellWidth = (pageWidth / cellCount).clamp(24.0, pageWidth).toDouble();
+      final cellWidth = tableCellWidth(pageWidth, cellCount);
       var rowHeight = 0.0;
       for (var c = 0; c < cellCount; c++) {
         final range = entry.cellRanges != null && c < entry.cellRanges!.length
@@ -264,6 +265,7 @@ ReadingLocator captureVisiblePagedLocator({
         )..layout(maxWidth: cellWidth);
         rowHeight = math.max(rowHeight, painter.height);
       }
+      rowHeight += tableRowVerticalPadding;
       if (y + rowHeight > top + 1 && y < bottom) {
         return ReadingLocator(
           chapter: chapterIndex,

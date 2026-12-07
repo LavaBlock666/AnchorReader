@@ -32,6 +32,7 @@ import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/reader_tap_hit.dart';
 import '../../domain/reader/lookup_menu.dart';
 import '../../domain/reader/lookup_token_rules.dart';
+import '../../domain/reader/non_paragraph_lookup.dart';
 import '../../domain/reader/reading_locator.dart';
 import '../../domain/reader/scroll_stability.dart';
 import '../../domain/reader/typography_settings.dart';
@@ -678,7 +679,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (_doubleTapAction == 'translate') {
         unawaited(_toggleTranslation(locator, text));
       } else if (word != null) {
-        unawaited(_lookupWord(word, highlight: highlight, tapPosition: tapPosition));
+        unawaited(_lookupWord(
+          word,
+          highlight: highlight,
+          tapPosition: tapPosition,
+        ));
       }
       return;
     }
@@ -703,6 +708,50 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     });
   }
 
+  void _handleBlockTextTap({
+    required BuildContext tapContext,
+    required Offset globalPosition,
+    required EpubLocator locator,
+    required EpubBlockType blockType,
+    required String sourceText,
+    required int sliceStart,
+    int leadingIndentChars = 0,
+  }) {
+    final hit = _inspectParagraphTap(
+      tapContext,
+      globalPosition,
+      sourceText,
+      sliceStart,
+      leadingIndentChars: leadingIndentChars,
+    );
+    if (!hit.inTextLine) {
+      _cancelPendingParagraphTap();
+      _handleBlankTap(globalPosition);
+      return;
+    }
+    final mode = blockTapModeFor(blockType);
+    if (mode == BlockTapMode.lookupOnlyNonParagraph) {
+      _cancelPendingParagraphTap();
+      if (hit.word != null) {
+        unawaited(_lookupWord(
+          hit.word!,
+          highlight: hit.rects,
+          tapPosition: globalPosition,
+        ));
+      } else {
+        _handleBlankTap(globalPosition);
+      }
+      return;
+    }
+    _scheduleParagraphTap(
+      locator,
+      sourceText,
+      word: hit.word,
+      highlight: hit.rects,
+      tapPosition: globalPosition,
+    );
+  }
+
   RenderParagraph? _findParagraphAt(RenderObject? root, Offset globalPosition) {
     if (root == null) return null;
     if (root is RenderParagraph && root.hasSize) {
@@ -720,9 +769,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   LookupTokenRules get _tokenRules =>
       widget.tokenRulesStore?.current ?? LookupTokenRules.defaults;
-
-  ({int start, int end})? _wordRangeAtOffset(String text, int offset) =>
-      findBodyWordRangeAtOffset(text, offset, _tokenRules);
 
   ({bool inTextLine, String? word, List<Rect>? rects}) _inspectParagraphTap(
     BuildContext tapContext,
@@ -754,27 +800,26 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     // 首行缩进使用零高 WidgetSpan 占位（在 plainText 中占 1 个 U+FFFC 字符），映射回原文时减去它，再还原软连字符偏移。
     final localDisplayOffset =
         (position.offset - safeIndent).clamp(0, sliceDisplay.length);
-    final localOrigOffset =
-        displayOffsetToOriginal(sliceDisplay, localDisplayOffset);
-    final paragraphOffset = sliceStart + localOrigOffset;
-    final range = _wordRangeAtOffset(fullText, paragraphOffset);
-    if (range == null) {
-      return (inTextLine: true, word: null, rects: null);
-    }
-    final word = fullText.substring(range.start, range.end);
-    if (!RegExp('[A-Za-z]').hasMatch(word)) {
+    final resolved = resolveWordInSource(
+      sourceText: fullText,
+      sliceStart: sliceStart,
+      sliceDisplay: sliceDisplay,
+      localDisplayOffset: localDisplayOffset,
+      rules: _tokenRules,
+    );
+    if (resolved == null) {
       return (inTextLine: true, word: null, rects: null);
     }
 
     final base = originalOffsetToDisplay(
           sliceDisplay,
-          (range.start - sliceStart).clamp(0, fullText.length),
+          (resolved.start - sliceStart).clamp(0, fullText.length),
           preferAfterSoftHyphen: true,
         ) +
         safeIndent;
     final extent = originalOffsetToDisplay(
           sliceDisplay,
-          (range.end - sliceStart).clamp(0, fullText.length),
+          (resolved.end - sliceStart).clamp(0, fullText.length),
           preferAfterSoftHyphen: false,
         ) +
         safeIndent;
@@ -800,7 +845,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         rects.add(Rect.fromPoints(topLeft, bottomRight));
       }
     }
-    return (inTextLine: true, word: word, rects: rects);
+    return (inTextLine: true, word: resolved.word, rects: rects);
   }
 
   Future<_LookupSnapshot> _buildSnapshot(String raw) async {
@@ -2542,14 +2587,29 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             else
               SizedBox(width: _fontSize * 0.8),
             Expanded(
-              child: _richText(
-                block,
-                base,
-                theme,
-                align,
-                start: sliceStart,
-                length: overrideText?.length,
-                indent: false,
+              child: Builder(
+                builder: (itemContext) => GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: block.inlines.any((i) => i.href != null)
+                      ? null
+                      : (details) => _handleBlockTextTap(
+                            tapContext: itemContext,
+                            globalPosition: details.globalPosition,
+                            locator: locator,
+                            blockType: block.type,
+                            sourceText: block.text,
+                            sliceStart: sliceStart,
+                          ),
+                  child: _richText(
+                    block,
+                    base,
+                    theme,
+                    align,
+                    start: sliceStart,
+                    length: overrideText?.length,
+                    indent: false,
+                  ),
+                ),
               ),
             ),
           ],
@@ -2570,20 +2630,48 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         );
         break;
       case EpubBlockType.tableRow:
-        content = Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var c = 0; c < block.cells.length; c++)
-              Expanded(
-                child: _tableCellText(
-                  block.cells[c],
-                  base,
-                  range: cellRanges != null && c < cellRanges.length
-                      ? cellRanges[c]
-                      : null,
+        content = Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var c = 0; c < block.cells.length; c++) ...[
+                if (c > 0) const SizedBox(width: tableColumnGap),
+                Expanded(
+                  child: Builder(
+                    builder: (cellContext) {
+                      final cellText =
+                          block.cells[c].map((r) => r.text).join();
+                      final cellStart = cellRanges != null &&
+                              c < cellRanges.length
+                          ? cellRanges[c].start
+                          : 0;
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTapUp: cellText.isEmpty
+                            ? null
+                            : (details) => _handleBlockTextTap(
+                                  tapContext: cellContext,
+                                  globalPosition: details.globalPosition,
+                                  locator: locator,
+                                  blockType: block.type,
+                                  sourceText: cellText,
+                                  sliceStart: cellStart,
+                                ),
+                        child: _tableCellText(
+                          block.cells[c],
+                          base,
+                          range: cellRanges != null && c < cellRanges.length
+                              ? cellRanges[c]
+                              : null,
+                        ),
+                      );
+                    },
+                  ),
                 ),
-              ),
-          ],
+              ],
+            ],
+          ),
         );
         break;
       case EpubBlockType.image:
@@ -2627,31 +2715,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             builder: (tapContext) => GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTapUp: block.type == EpubBlockType.image ||
+                      block.type == EpubBlockType.tableRow ||
+                      block.type == EpubBlockType.listItem ||
                       block.inlines.any((i) => i.href != null)
                   ? null
-                  : (details) {
-                      final hit = _inspectParagraphTap(
-                        tapContext,
-                        details.globalPosition,
-                        block.text,
-                        sliceStart,
+                  : (details) => _handleBlockTextTap(
+                        tapContext: tapContext,
+                        globalPosition: details.globalPosition,
+                        locator: locator,
+                        blockType: block.type,
+                        sourceText: block.text,
+                        sliceStart: sliceStart,
                         leadingIndentChars: firstFragment && sliceStart == 0
                             ? firstLineIndentCodeUnits(effectiveIndent)
                             : 0,
-                      );
-                      if (!hit.inTextLine) {
-                        _cancelPendingParagraphTap();
-                        _handleBlankTap(details.globalPosition);
-                        return;
-                      }
-                      _scheduleParagraphTap(
-                        locator,
-                        block.text,
-                        word: hit.word,
-                        highlight: hit.rects,
-                        tapPosition: details.globalPosition,
-                      );
-                    },
+                      ),
               onLongPress: block.inlines.any((i) => i.href != null)
                   ? null
                   : null,

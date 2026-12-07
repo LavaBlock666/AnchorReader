@@ -4,6 +4,7 @@ import 'package:anchor_reader/domain/reader/block_typography.dart';
 import 'package:anchor_reader/domain/reader/epub_document.dart';
 import 'package:anchor_reader/domain/reader/first_line_indent.dart';
 import 'package:anchor_reader/domain/reader/hyphenator.dart';
+import 'package:anchor_reader/domain/reader/non_paragraph_lookup.dart';
 import 'package:anchor_reader/domain/reader/reading_locator.dart';
 import 'package:anchor_reader/domain/reader/typography_settings.dart';
 import 'package:anchor_reader/features/reader/chapter_paginator.dart';
@@ -293,13 +294,13 @@ void main() {
                 style: style.copyWith(fontWeight: bold ? FontWeight.w700 : null),
               ),
               textDirection: TextDirection.ltr,
-            )..layout(maxWidth: 120);
+            )..layout(maxWidth: tableCellWidth(240, 2));
             return p.height;
           }
 
           final h0 = cellHeight(col0, bold: true);
           final h1 = cellHeight(col1);
-          pageHeight += h0 > h1 ? h0 : h1;
+          pageHeight += tableRowVerticalPadding + (h0 > h1 ? h0 : h1);
         } else {
           final p = TextPainter(
             text: TextSpan(text: entry.text, style: style),
