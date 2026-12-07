@@ -77,4 +77,26 @@ void main() {
     expect(a.hashCode, b.hashCode);
     expect(a, isNot(c));
   });
+
+  test('density presets match and preserve non-density choices', () {
+    const custom = TypographySettings(
+      fontFamily: ReaderFontFamily.serif,
+      alignMode: TypographyAlignMode.justify,
+      hyphenation: true,
+      firstLineIndentMode: FirstLineIndentMode.custom,
+      firstLineIndentEm: 2.0,
+    );
+    expect(custom.matchesDensityPreset(TypographySettings.defaults), isTrue);
+    expect(custom.matchesDensityPreset(TypographySettings.compact), isFalse);
+
+    final applied = custom.applyDensityPreset(TypographySettings.loose);
+    expect(applied.matchesDensityPreset(TypographySettings.loose), isTrue);
+    expect(applied.lineHeight, TypographySettings.loose.lineHeight);
+    expect(applied.marginLeft, TypographySettings.loose.marginLeft);
+    expect(applied.fontFamily, ReaderFontFamily.serif);
+    expect(applied.alignMode, TypographyAlignMode.justify);
+    expect(applied.hyphenation, isTrue);
+    expect(applied.firstLineIndentMode, FirstLineIndentMode.custom);
+    expect(applied.firstLineIndentEm, 2.0);
+  });
 }

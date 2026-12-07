@@ -72,6 +72,17 @@ class ChapterPaginator {
 
       if (block.type == EpubBlockType.image) {
         final imageHeight = _imageDisplayHeight(block, width) + 16;
+        final translated = translations[index];
+        final tHeight = translated == null
+            ? 0.0
+            : _measure(translated, translationStyle, width - 30) + 30;
+        if (keepTranslationTogether &&
+            translated != null &&
+            entries.isNotEmpty &&
+            imageHeight + tHeight <= height &&
+            used + paragraphSpacing + imageHeight + tHeight > height) {
+          flush(index);
+        }
         if (entries.isNotEmpty) {
           if (used + paragraphSpacing + imageHeight > height) {
             flush(index);
@@ -86,9 +97,7 @@ class ChapterPaginator {
           spacingBefore: entries.isEmpty ? 0 : paragraphSpacing,
         ));
         used += imageHeight;
-        final translated = translations[index];
         if (translated != null) {
-          final tHeight = _measure(translated, translationStyle, width - 30) + 30;
           if (entries.isNotEmpty && used + tHeight > height) {
             flush(index);
           }
@@ -120,6 +129,19 @@ class ChapterPaginator {
       )..layout(maxWidth: width);
       final metrics = painter.computeLineMetrics();
       if (metrics.isEmpty) continue;
+
+      final translated = translations[index];
+      final tHeight = translated == null
+          ? 0.0
+          : _measure(translated, translationStyle, width - 30) + 30;
+      if (keepTranslationTogether && translated != null && entries.isNotEmpty) {
+        final blockTotalHeight =
+            metrics.fold<double>(0.0, (sum, m) => sum + m.height);
+        if (blockTotalHeight + tHeight <= height &&
+            used + paragraphSpacing + blockTotalHeight + tHeight > height) {
+          flush(index);
+        }
+      }
 
       if (entries.isNotEmpty) {
         if (used + paragraphSpacing + metrics.first.height > height) {
@@ -189,9 +211,7 @@ class ChapterPaginator {
       }
       emitChunk();
 
-      final translated = translations[index];
       if (translated != null) {
-        final tHeight = _measure(translated, translationStyle, width - 30) + 30;
         if (entries.isNotEmpty && used + tHeight > height) {
           flush(index);
         }

@@ -122,13 +122,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   String? _lastParagraphKey;
   static const _brightnessChannel = MethodChannel('anchorreader/brightness');
   static const double _bottomBarHeight = 48;
-  // Reserved knobs for the upcoming layout settings (margins/indents).
+  // Reserved knobs for extra dynamic viewport insets.
   // ignore: prefer_final_fields
   double _extraTopPadding = 0;
   // ignore: prefer_final_fields
   double _extraBottomPadding = 0;
-  // ignore: prefer_final_fields
-  double _horizontalPadding = 20;
   static const _keysChannel = MethodChannel('anchorreader/keys');
   bool _gestureActive = false;
   bool _showEntryOverlay = true;
@@ -2046,12 +2044,18 @@ if (settingsSection == 1) ...[
 
 
   double _scrollBlockTopPadding(int chapterIndex, int blockIndex, EpubBlock block) {
-    final chapterGap = blockIndex == 0 && chapterIndex > 0 ? 24.0 : 0.0;
-    return chapterGap + 7.0 + block.marginTopEm * _fontSize;
+    if (chapterIndex == 0 && blockIndex == 0) {
+      return block.marginTopEm * _fontSize;
+    }
+    if (blockIndex == 0 && chapterIndex > 0) {
+      return 24.0 + block.marginTopEm * _fontSize;
+    }
+    return _paragraphSpacingForBlock(block);
   }
 
   double _scrollTextWidthForBlock(EpubBlock block, double viewportWidth) {
-    var width = viewportWidth - _horizontalPadding * 2;
+    var width =
+        viewportWidth - _typography.marginLeft - _typography.marginRight;
     switch (block.type) {
       case EpubBlockType.quote:
         width -= 15;
@@ -2118,10 +2122,11 @@ if (settingsSection == 1) ...[
   Widget _buildScroll(EpubDocument doc, ThemeData theme) {
     return Padding(
       padding: EdgeInsets.only(
-        top: MediaQuery.paddingOf(context).top + _extraTopPadding,
-        bottom: _bottomBarHeight +
-            MediaQuery.paddingOf(context).bottom +
-            16 +
+        top: MediaQuery.paddingOf(context).top +
+            _typography.marginTop +
+            _extraTopPadding,
+        bottom: MediaQuery.paddingOf(context).bottom +
+            _typography.marginBottom +
             _extraBottomPadding,
       ),
       child: LayoutBuilder(
@@ -2172,7 +2177,10 @@ if (settingsSection == 1) ...[
               initialAlignment: alignment,
               itemScrollController: _itemScrollController,
               itemPositionsListener: _itemPositionsListener,
-              padding: EdgeInsets.symmetric(horizontal: _horizontalPadding),
+              padding: EdgeInsets.only(
+                left: _typography.marginLeft,
+                right: _typography.marginRight,
+              ),
               physics: const _ReaderScrollPhysics(),
               itemBuilder: (context, globalIndex) {
                 if (globalIndex >= _totalBlocks) {
@@ -2186,11 +2194,14 @@ if (settingsSection == 1) ...[
                 final (chapterIndex, blockIndex) = _factorizeIndex(globalIndex);
                 final chapter = doc.chapters[chapterIndex];
                 final block = chapter.blocks[blockIndex];
-                return Padding(
-                  padding: EdgeInsets.only(
-                    top: blockIndex == 0 && chapterIndex > 0 ? 24 : 0,
-                  ),
-                  child: _blockView(chapter, block, blockIndex, theme),
+                final topSpacing =
+                    _scrollBlockTopPadding(chapterIndex, blockIndex, block);
+                return _blockView(
+                  chapter,
+                  block,
+                  blockIndex,
+                  theme,
+                  scrollTopPadding: topSpacing,
                 );
               },
             ),
@@ -2212,6 +2223,7 @@ if (settingsSection == 1) ...[
     int sliceStart = 0,
     bool paged = false,
     double firstLineIndentEm = 0,
+    double? scrollTopPadding,
   }) {
     final effectiveIndent = firstLineIndentEm > 0
         ? firstLineIndentEm
@@ -2362,8 +2374,7 @@ if (settingsSection == 1) ...[
       padding: paged
           ? EdgeInsets.zero
           : EdgeInsets.only(
-              top: 7 + block.marginTopEm * _fontSize,
-              bottom: 7,
+              top: scrollTopPadding ?? _paragraphSpacingForBlock(block),
             ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

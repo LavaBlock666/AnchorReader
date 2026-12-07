@@ -41,6 +41,44 @@ class TypographySettings {
 
   static const defaults = TypographySettings();
 
+  static const compact = TypographySettings(
+    lineHeight: 1.45,
+    paragraphSpacingEm: 0.3,
+    marginTop: 8,
+    marginBottom: 8,
+    marginLeft: 12,
+    marginRight: 12,
+  );
+
+  static const loose = TypographySettings(
+    lineHeight: 1.95,
+    paragraphSpacingEm: 1.0,
+    marginTop: 20,
+    marginBottom: 20,
+    marginLeft: 28,
+    marginRight: 28,
+  );
+
+  bool matchesDensityPreset(TypographySettings preset) {
+    return (lineHeight - preset.lineHeight).abs() < 1e-6 &&
+        (paragraphSpacingEm - preset.paragraphSpacingEm).abs() < 1e-6 &&
+        (marginTop - preset.marginTop).abs() < 1e-6 &&
+        (marginBottom - preset.marginBottom).abs() < 1e-6 &&
+        (marginLeft - preset.marginLeft).abs() < 1e-6 &&
+        (marginRight - preset.marginRight).abs() < 1e-6;
+  }
+
+  TypographySettings applyDensityPreset(TypographySettings preset) {
+    return copyWith(
+      lineHeight: preset.lineHeight,
+      paragraphSpacingEm: preset.paragraphSpacingEm,
+      marginTop: preset.marginTop,
+      marginBottom: preset.marginBottom,
+      marginLeft: preset.marginLeft,
+      marginRight: preset.marginRight,
+    );
+  }
+
   TypographySettings copyWith({
     double? lineHeight,
     double? paragraphSpacingEm,
