@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../../app/palette.dart';
+import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/fixed_viewport.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_repository.dart';
@@ -35,9 +36,11 @@ import '../../domain/reader/lookup_token_rules.dart';
 import '../../domain/reader/non_paragraph_lookup.dart';
 import '../../domain/reader/reading_locator.dart';
 import '../../domain/reader/scroll_stability.dart';
+import '../../domain/reader/text_selection_range.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../glossary/glossary_page.dart';
 import 'chapter_paginator.dart';
+import 'selection_action_bar.dart';
 
 /// Self-rendered reader. Chapters are parsed once into rich blocks (text,
 /// headings, quotes, lists, images) and drawn by Flutter.
@@ -93,10 +96,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _volumePaging = true;
   bool _edgePaging = true;
   bool _edgeLeftNext = false;
+  bool _quickLookup = true;
   bool _readyToSave = false;
   bool _interactionLoaded = false;
   bool _progressLoaded = false;
   final ItemScrollController _itemScrollController = ItemScrollController();
+  final ScrollOffsetController _scrollOffsetController =
+      ScrollOffsetController();
   final ItemPositionsListener _itemPositionsListener =
       ItemPositionsListener.create();
   late List<int> _chapterStart;
@@ -118,7 +124,32 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Timer? _autoRepaginateTimer;
   int _lastTranslationErrorAt = 0;
   final GlobalKey _stackKey = GlobalKey();
-  List<Rect> _wordHighlightRects = const <Rect>[];
+  final SelectableRegionRegistry _bodyRegistry = SelectableRegionRegistry();
+  ReaderSelectionEndpoint? _activeDragAnchor;
+  ReaderSelectionEndpoint? _activeDragRawFocus;
+  ReaderTextSelection? _dragSelection;
+  ReaderTextSelection? _lookupHighlightSelection;
+  List<Rect> _barAnchorRects = const <Rect>[];
+  Rect? _startHandleRect;
+  Rect? _endHandleRect;
+  Rect? _lastStartHandleRect;
+  Rect? _lastEndHandleRect;
+  bool _draggingHandle = false;
+  bool? _draggingHandleSlotIsStart;
+  ReaderSelectionEndpoint? _handleFixedAnchor;
+  int? _selectionOverlayPageIndex;
+  final ValueNotifier<double> _pageScrollOffset = ValueNotifier<double>(0.0);
+  final ValueNotifier<double> _scrollVisualShiftY = ValueNotifier<double>(0.0);
+  int _activePointerCount = 0;
+  Offset? _lookupPinnedOffset;
+  bool _selectionBarVisible = false;
+  bool _selectionBarRefreshScheduled = false;
+  Offset? _lastBodyDragGlobal;
+  Timer? _edgeAutoScrollTimer;
+  Timer? _edgePageTurnTimer;
+  int _edgePageDirection = 0;
+  _LookupSnapshot? _activeLookupSnapshot;
+  Offset _activeLookupTapPosition = Offset.zero;
   LookupMenuConfig _lookupMenus = LookupMenuConfig.initial();
   TypographySettings _typography = TypographySettings.defaults;
   Hyphenator? _hyphenator;
@@ -192,8 +223,33 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       return null;
     });
     _resetToolbarTimer();
+    _itemPositionsListener.itemPositions.addListener(_onScrollPositionsChanged);
     unawaited(_loadKeepTogether());
     unawaited(widget.tokenRulesStore?.load());
+  }
+
+  void _onScrollPositionsChanged() {
+    if (!_verticalScroll || _dragSelection == null || _isActivelySelecting) {
+      return;
+    }
+    final positions = _itemPositionsListener.itemPositions.value;
+    if (positions.isEmpty) return;
+    final sel = _dragSelection!;
+    final startBlock = sel.first.order ~/ 256;
+    final endBlock = sel.last.order ~/ 256;
+    var startVisible = false;
+    var endVisible = false;
+    var anyVisible = false;
+    for (final p in positions) {
+      if (p.index == startBlock) startVisible = true;
+      if (p.index == endBlock) endVisible = true;
+      if (p.index >= startBlock && p.index <= endBlock) anyVisible = true;
+    }
+    if ((_barAnchorRects.isEmpty && anyVisible) ||
+        (_startHandleRect == null && startVisible) ||
+        (_endHandleRect == null && endVisible)) {
+      _scheduleSelectionBarRefresh();
+    }
   }
 
   @override
@@ -213,6 +269,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _toolbarTimer?.cancel();
     _tapTimer?.cancel();
     _autoRepaginateTimer?.cancel();
+    _edgeAutoScrollTimer?.cancel();
+    _edgePageTurnTimer?.cancel();
+    _itemPositionsListener.itemPositions.removeListener(_onScrollPositionsChanged);
+    _pageScrollOffset.dispose();
+    _scrollVisualShiftY.dispose();
+    _bodyRegistry.dispose();
     unawaited(_keysChannel.invokeMethod('setVolumeEnabled', false));
     _keysChannel.setMethodCallHandler(null);
     unawaited(_restoreBrightness());
@@ -300,6 +362,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _chapterTitle = doc.chapters[target].title;
     }
     setState(() {
+      _clearHighlights(notify: false);
       _chapterIndex = target;
       _pageIndex = 0;
     });
@@ -640,7 +703,728 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
 
 
+  void _syncBodyHighlight() {
+    _bodyRegistry.setHighlight(_dragSelection ?? _lookupHighlightSelection);
+  }
+
+  Rect? _readerLocalClipRect() {
+    final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (stackBox == null || !stackBox.attached || !stackBox.hasSize) {
+      return null;
+    }
+    final size = stackBox.size;
+    final padding = MediaQuery.paddingOf(context);
+    final top = padding.top +
+        (_verticalScroll ? 0.0 : _typography.marginTop) +
+        _extraTopPadding;
+    final bottom = size.height -
+        padding.bottom -
+        (_verticalScroll ? 0.0 : _typography.marginBottom) -
+        _extraBottomPadding;
+    final left = _typography.marginLeft;
+    final right = size.width - _typography.marginRight;
+    if (right <= left || bottom <= top) return null;
+    return Rect.fromLTRB(left, top, right, bottom);
+  }
+
+  Rect? _readerGlobalClipRect() {
+    final stackBox = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    final local = _readerLocalClipRect();
+    if (stackBox == null || local == null || !stackBox.attached) return null;
+    final topLeft = stackBox.localToGlobal(local.topLeft);
+    final bottomRight = stackBox.localToGlobal(local.bottomRight);
+    return Rect.fromPoints(topLeft, bottomRight);
+  }
+
+  List<SelectableBlockRef> _documentBlocksForSelection(
+    ReaderTextSelection selection,
+  ) {
+    final doc = _doc;
+    if (doc == null || doc.chapters.isEmpty) {
+      return _bodyRegistry.orderedBlocks;
+    }
+    final loOrder = selection.first.order;
+    final hiOrder = selection.last.order;
+    final out = <SelectableBlockRef>[];
+    for (var chIdx = 0; chIdx < doc.chapters.length; chIdx++) {
+      final chapter = doc.chapters[chIdx];
+      final chStartOrder = _globalBlockIndex(chIdx, 0) * 256;
+      final chEndOrder =
+          (_globalBlockIndex(chIdx, chapter.blocks.length)) * 256;
+      if (chEndOrder < loOrder || chStartOrder > hiOrder) continue;
+      for (var bi = 0; bi < chapter.blocks.length; bi++) {
+        final block = chapter.blocks[bi];
+        final baseOrder = _globalBlockIndex(chIdx, bi) * 256;
+        if (block.type == EpubBlockType.tableRow) {
+          for (var c = 0; c < block.cells.length; c++) {
+            final cellOrder = baseOrder + c;
+            if (cellOrder < loOrder || cellOrder > hiOrder) continue;
+            final cellText = block.cells[c].map((r) => r.text).join();
+            out.add(
+              SelectableBlockRef(
+                id: 'ch${chapter.index}_b${bi}_c$c',
+                order: cellOrder,
+                sourceText: cellText,
+              ),
+            );
+          }
+        } else if (block.type != EpubBlockType.image) {
+          if (baseOrder < loOrder || baseOrder > hiOrder) continue;
+          out.add(
+            SelectableBlockRef(
+              id: 'ch${chapter.index}_b${bi}_c0',
+              order: baseOrder,
+              sourceText: block.text,
+            ),
+          );
+        }
+      }
+    }
+    if (out.isEmpty) return _bodyRegistry.orderedBlocks;
+    out.sort((a, b) => a.order.compareTo(b.order));
+    return out;
+  }
+
+  List<Rect> _computeVisibleBodySelectionRects(ReaderTextSelection selection) {
+    return _bodyRegistry.computeSelectionOverlayRects(
+      selection,
+      _stackKey.currentContext,
+      clipRect: _readerLocalClipRect(),
+    );
+  }
+
+  bool _rectListsClose(List<Rect> a, List<Rect> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if ((a[i].left - b[i].left).abs() > 0.5 ||
+          (a[i].top - b[i].top).abs() > 0.5 ||
+          (a[i].right - b[i].right).abs() > 0.5 ||
+          (a[i].bottom - b[i].bottom).abs() > 0.5) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool get _isActivelySelecting =>
+      _activeDragAnchor != null ||
+      (_draggingHandle && _handleFixedAnchor != null);
+
+  bool get _hasVisibleBodySelection {
+    if (_dragSelection == null) return false;
+    if (_verticalScroll && _scrollVisualShiftY.value != 0.0) {
+      final dy = _scrollVisualShiftY.value;
+      final clip = _readerLocalClipRect();
+      bool shiftedVisible(Rect r) {
+        final shifted = r.shift(Offset(0, dy));
+        return clip == null ? true : shifted.overlaps(clip);
+      }
+
+      return _barAnchorRects.any(shiftedVisible) ||
+          (_startHandleRect != null && shiftedVisible(_startHandleRect!)) ||
+          (_endHandleRect != null && shiftedVisible(_endHandleRect!));
+    }
+    return _barAnchorRects.isNotEmpty ||
+        _startHandleRect != null ||
+        _endHandleRect != null;
+  }
+
+  void _syncBodySelectionVisuals(ReaderTextSelection? selection) {
+    _scrollVisualShiftY.value = 0.0;
+    if (selection == null) {
+      _barAnchorRects = const <Rect>[];
+      _startHandleRect = null;
+      _endHandleRect = null;
+      _lastStartHandleRect = null;
+      _lastEndHandleRect = null;
+      _selectionOverlayPageIndex = null;
+      return;
+    }
+    _barAnchorRects = _computeVisibleBodySelectionRects(selection);
+    final handles = _bodyRegistry.computeSelectionHandleAnchorRects(
+      selection,
+      _stackKey.currentContext,
+      clipRect: _readerLocalClipRect(),
+    );
+    _startHandleRect = handles.startRect;
+    _endHandleRect = handles.endRect;
+    if (handles.startRect != null) _lastStartHandleRect = handles.startRect;
+    if (handles.endRect != null) _lastEndHandleRect = handles.endRect;
+    if (!_verticalScroll &&
+        (_barAnchorRects.isNotEmpty ||
+            handles.startRect != null ||
+            handles.endRect != null)) {
+      _selectionOverlayPageIndex = _bookIndex;
+    }
+  }
+
+  bool _rectCloseNullable(Rect? a, Rect? b) {
+    if (a == null && b == null) return true;
+    if (a == null || b == null) return false;
+    return (a.left - b.left).abs() <= 0.5 &&
+        (a.top - b.top).abs() <= 0.5 &&
+        (a.right - b.right).abs() <= 0.5 &&
+        (a.bottom - b.bottom).abs() <= 0.5;
+  }
+
+  void _scheduleSelectionBarRefresh() {
+    if (_selectionBarRefreshScheduled || _dragSelection == null) {
+      return;
+    }
+    _selectionBarRefreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _selectionBarRefreshScheduled = false;
+      final selection = _dragSelection;
+      if (!mounted || selection == null) return;
+      final rects = _computeVisibleBodySelectionRects(selection);
+      final handles = _bodyRegistry.computeSelectionHandleAnchorRects(
+        selection,
+        _stackKey.currentContext,
+        clipRect: _readerLocalClipRect(),
+      );
+      if (handles.startRect != null) _lastStartHandleRect = handles.startRect;
+      if (handles.endRect != null) _lastEndHandleRect = handles.endRect;
+      if (!_verticalScroll &&
+          (rects.isNotEmpty ||
+              handles.startRect != null ||
+              handles.endRect != null)) {
+        _selectionOverlayPageIndex = _bookIndex;
+      }
+      if (_scrollVisualShiftY.value != 0.0 ||
+          !_rectListsClose(rects, _barAnchorRects) ||
+          !_rectCloseNullable(handles.startRect, _startHandleRect) ||
+          !_rectCloseNullable(handles.endRect, _endHandleRect)) {
+        setState(() {
+          _scrollVisualShiftY.value = 0.0;
+          _barAnchorRects = rects;
+          _startHandleRect = handles.startRect;
+          _endHandleRect = handles.endRect;
+        });
+      }
+    });
+  }
+
+  void _refreshActiveDragAfterPageChange() {
+    if (!_isActivelySelecting || _lastBodyDragGlobal == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_isActivelySelecting || _lastBodyDragGlobal == null) {
+        return;
+      }
+      _updateActiveDragFocus(_lastBodyDragGlobal!, force: true);
+    });
+  }
+
+  void _stopDragEdgeTimers() {
+    _edgeAutoScrollTimer?.cancel();
+    _edgeAutoScrollTimer = null;
+    _edgePageTurnTimer?.cancel();
+    _edgePageTurnTimer = null;
+    _edgePageDirection = 0;
+  }
+
+  void _onGlobalPointerUpOrCancel(PointerEvent _) {
+    if (_activePointerCount > 0) _activePointerCount--;
+    if (_activePointerCount == 0 && _isActivelySelecting) {
+      _stopDragEdgeTimers();
+      if (_draggingHandle) {
+        _onHandleDragEnd();
+      } else {
+        _activeDragAnchor = null;
+        _activeDragRawFocus = null;
+        _lastBodyDragGlobal = null;
+        if (_dragSelection != null) {
+          setState(() {
+            _syncBodySelectionVisuals(_dragSelection);
+            _selectionBarVisible = _barAnchorRects.isNotEmpty;
+          });
+        }
+      }
+    }
+  }
+
+  void _clearHighlights({bool notify = true}) {
+    _stopDragEdgeTimers();
+    if (_dragSelection == null &&
+        _lookupHighlightSelection == null &&
+        _barAnchorRects.isEmpty &&
+        _startHandleRect == null &&
+        _endHandleRect == null &&
+        !_selectionBarVisible) {
+      return;
+    }
+    void reset() {
+      _activeDragAnchor = null;
+      _activeDragRawFocus = null;
+      _draggingHandle = false;
+      _draggingHandleSlotIsStart = null;
+      _handleFixedAnchor = null;
+      _dragSelection = null;
+      _lookupHighlightSelection = null;
+      _barAnchorRects = const <Rect>[];
+      _startHandleRect = null;
+      _endHandleRect = null;
+      _lastStartHandleRect = null;
+      _lastEndHandleRect = null;
+      _selectionOverlayPageIndex = null;
+      _scrollVisualShiftY.value = 0.0;
+      _selectionBarVisible = false;
+      _lastBodyDragGlobal = null;
+    }
+
+    if (notify && mounted) {
+      setState(reset);
+    } else {
+      reset();
+    }
+    _syncBodyHighlight();
+  }
+
+  void _closeLookupPopup() {
+    _cancelPendingParagraphTap();
+    if (_activeLookupSnapshot == null &&
+        _lookupHighlightSelection == null &&
+        _lookupPinnedOffset == null) {
+      return;
+    }
+    setState(() {
+      _activeLookupSnapshot = null;
+      _lookupHighlightSelection = null;
+      _lookupPinnedOffset = null;
+    });
+    _syncBodyHighlight();
+  }
+
+  void _updateActiveDragFocus(Offset globalPosition, {bool force = false}) {
+    if (_draggingHandle && _handleFixedAnchor != null) {
+      _updateHandleDragFocus(globalPosition, force: force);
+    } else {
+      _updateBodyDragFocus(globalPosition, force: force);
+    }
+  }
+
+  void _updateBodyDragFocus(Offset globalPosition, {bool force = false}) {
+    final anchor = _activeDragAnchor;
+    if (anchor == null) return;
+    final endpoint = _bodyRegistry.hitEndpointAt(
+      globalPosition,
+      _tokenRules,
+      allowNearest: true,
+      globalClipRect: _readerGlobalClipRect(),
+    );
+    if (endpoint == null) return;
+    if (!force && endpoint == _activeDragRawFocus) return;
+    _activeDragRawFocus = endpoint;
+
+    final rawSelection = ReaderTextSelection(anchor: anchor, focus: endpoint);
+    final blocks = _documentBlocksForSelection(rawSelection);
+    final adjusted = applySelectionPunctuationRule(rawSelection, blocks);
+    if (!force && adjusted == _dragSelection) return;
+
+    setState(() {
+      _dragSelection = adjusted;
+      _syncBodySelectionVisuals(adjusted);
+    });
+    _syncBodyHighlight();
+  }
+
+  void _updateHandleDragFocus(Offset globalPosition, {bool force = false}) {
+    final anchor = _handleFixedAnchor;
+    if (anchor == null) return;
+    final endpoint = _bodyRegistry.hitEndpointAt(
+      globalPosition,
+      _tokenRules,
+      allowNearest: true,
+      globalClipRect: _readerGlobalClipRect(),
+    );
+    if (endpoint == null) return;
+    if (!force && endpoint == _activeDragRawFocus) return;
+    _activeDragRawFocus = endpoint;
+
+    final rawSelection = ReaderTextSelection(anchor: anchor, focus: endpoint);
+    final blocks = _documentBlocksForSelection(rawSelection);
+    final adjusted = applySelectionPunctuationRule(rawSelection, blocks);
+    if (!force && adjusted == _dragSelection) return;
+
+    setState(() {
+      _dragSelection = adjusted;
+      _syncBodySelectionVisuals(adjusted);
+    });
+    _syncBodyHighlight();
+  }
+
+  void _updateEdgeDragBehavior(Offset globalPosition) {
+    _lastBodyDragGlobal = globalPosition;
+    if (!_isActivelySelecting) {
+      _stopDragEdgeTimers();
+      return;
+    }
+
+    if (_verticalScroll) {
+      final clip = _readerGlobalClipRect();
+      if (clip == null) return;
+      const zone = 48.0;
+      double step = 0.0;
+      if (globalPosition.dy < clip.top + zone) {
+        final ratio = ((clip.top + zone - globalPosition.dy) / zone)
+            .clamp(0.15, 1.0);
+        step = -(6.0 + 12.0 * ratio);
+      } else if (globalPosition.dy > clip.bottom - zone) {
+        final ratio = ((globalPosition.dy - (clip.bottom - zone)) / zone)
+            .clamp(0.15, 1.0);
+        step = 6.0 + 12.0 * ratio;
+      }
+      if (step == 0.0) {
+        _edgeAutoScrollTimer?.cancel();
+        _edgeAutoScrollTimer = null;
+        return;
+      }
+      _edgeAutoScrollTimer ??= Timer.periodic(
+          const Duration(milliseconds: 28),
+          (_) {
+            if (!mounted ||
+                !_isActivelySelecting ||
+                !_verticalScroll ||
+                _lastBodyDragGlobal == null) {
+              _edgeAutoScrollTimer?.cancel();
+              _edgeAutoScrollTimer = null;
+              return;
+            }
+            final c = _readerGlobalClipRect();
+            final dragPos = _lastBodyDragGlobal!;
+            if (c == null) return;
+            var s = 0.0;
+            if (dragPos.dy < c.top + zone) {
+              final r = ((c.top + zone - dragPos.dy) / zone).clamp(0.15, 1.0);
+              s = -(6.0 + 12.0 * r);
+            } else if (dragPos.dy > c.bottom - zone) {
+              final r = ((dragPos.dy - (c.bottom - zone)) / zone)
+                  .clamp(0.15, 1.0);
+              s = 6.0 + 12.0 * r;
+            }
+            if (s == 0.0) {
+              _edgeAutoScrollTimer?.cancel();
+              _edgeAutoScrollTimer = null;
+              return;
+            }
+            if (s < 0 && _itemPositionsListener.itemPositions.value.isNotEmpty) {
+              final first = _itemPositionsListener.itemPositions.value
+                  .reduce((a, b) => a.index < b.index ? a : b);
+              if (first.index == 0 && first.itemLeadingEdge >= 0.0) {
+                return;
+              }
+            }
+            unawaited(
+              _scrollOffsetController
+                  .animateScroll(
+                    offset: s,
+                    duration: const Duration(milliseconds: 28),
+                    curve: Curves.linear,
+                  )
+                  .catchError((_) {}),
+            );
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted ||
+                  !_isActivelySelecting ||
+                  _lastBodyDragGlobal == null) {
+                return;
+              }
+              _updateActiveDragFocus(_lastBodyDragGlobal!, force: true);
+            });
+          },
+        );
+      return;
+    }
+
+    // Paged mode: horizontal left/right edge auto-page-turn.
+    final screenW = MediaQuery.sizeOf(context).width;
+    const pageEdgeWidth = 42.0;
+    final dir = globalPosition.dx <= pageEdgeWidth
+        ? -1
+        : (globalPosition.dx >= screenW - pageEdgeWidth ? 1 : 0);
+    if (dir == _edgePageDirection) return;
+    _edgePageTurnTimer?.cancel();
+    _edgePageTurnTimer = null;
+    _edgePageDirection = dir;
+    if (dir != 0) {
+      _edgePageTurnTimer = Timer(
+        const Duration(milliseconds: 550),
+        _fireEdgePageTurn,
+      );
+    }
+  }
+
+  void _fireEdgePageTurn() {
+    if (!mounted ||
+        !_isActivelySelecting ||
+        _verticalScroll ||
+        _edgePageDirection == 0) {
+      _edgePageTurnTimer = null;
+      return;
+    }
+    final dir = _edgePageDirection;
+    final targetBookPage = _bookIndex + dir;
+    final controller = _pageController;
+    if (controller == null ||
+        !controller.hasClients ||
+        targetBookPage < 0 ||
+        targetBookPage >= _totalPages) {
+      _edgePageTurnTimer = null;
+      return;
+    }
+    final doc = _doc;
+    final loc = _locate(targetBookPage);
+    if (doc != null && loc != null) {
+      _ensureChapter(doc, Theme.of(context), loc.chapter);
+    }
+    unawaited(
+      controller.animateToPage(
+        targetBookPage,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOut,
+      ),
+    );
+    _edgePageTurnTimer = Timer(
+      const Duration(milliseconds: 850),
+      _fireEdgePageTurn,
+    );
+  }
+
+  void _onBodyLongPressStart(LongPressStartDetails details) {
+    _cancelPendingParagraphTap();
+    _resetToolbarTimer();
+    if (_activeLookupSnapshot != null) {
+      _closeLookupPopup();
+      return;
+    }
+    final endpoint = _bodyRegistry.hitEndpointAt(
+      details.globalPosition,
+      _tokenRules,
+      allowNearest: false,
+      globalClipRect: _readerGlobalClipRect(),
+    );
+    if (endpoint == null) {
+      _activeDragAnchor = null;
+      _activeDragRawFocus = null;
+      return;
+    }
+    final rawSelection = ReaderTextSelection(anchor: endpoint, focus: endpoint);
+    final blocks = _documentBlocksForSelection(rawSelection);
+    final selection = applySelectionPunctuationRule(rawSelection, blocks);
+    HapticFeedback.selectionClick();
+    setState(() {
+      _lookupHighlightSelection = null;
+      _draggingHandle = false;
+      _draggingHandleSlotIsStart = null;
+      _handleFixedAnchor = null;
+      _activeDragAnchor = endpoint;
+      _activeDragRawFocus = endpoint;
+      _dragSelection = selection;
+      _syncBodySelectionVisuals(selection);
+      _selectionBarVisible = false;
+      _lastBodyDragGlobal = details.globalPosition;
+    });
+    _syncBodyHighlight();
+  }
+
+  void _onBodyLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
+    if (_activeDragAnchor == null) return;
+    _updateBodyDragFocus(details.globalPosition);
+    _updateEdgeDragBehavior(details.globalPosition);
+  }
+
+  void _onBodyLongPressEnd(LongPressEndDetails details) {
+    _stopDragEdgeTimers();
+    if (_activeDragAnchor == null) return;
+    _activeDragAnchor = null;
+    _activeDragRawFocus = null;
+    _lastBodyDragGlobal = null;
+    if (_dragSelection == null) {
+      _clearHighlights();
+      return;
+    }
+    setState(() {
+      _syncBodySelectionVisuals(_dragSelection);
+      _selectionBarVisible = _barAnchorRects.isNotEmpty;
+    });
+  }
+
+  void _onBodyLongPressCancel() {
+    _stopDragEdgeTimers();
+    _activeDragAnchor = null;
+    _activeDragRawFocus = null;
+    _lastBodyDragGlobal = null;
+  }
+
+  void _onHandleDragStart(bool isStart, DragStartDetails details) {
+    final selection = _dragSelection;
+    if (selection == null) return;
+    if (_verticalScroll && _scrollVisualShiftY.value != 0.0) {
+      _syncBodySelectionVisuals(selection);
+    }
+    final blocks = _documentBlocksForSelection(selection);
+    final fixed = extractEdgeUnitEndpoint(
+      selection,
+      blocks,
+      _tokenRules,
+      fromStart: !isStart,
+    );
+    final targetGlobal = details.globalPosition - const Offset(0, 18);
+    setState(() {
+      _draggingHandle = true;
+      _draggingHandleSlotIsStart = isStart;
+      _handleFixedAnchor = fixed;
+      _activeDragRawFocus = null;
+      _selectionBarVisible = false;
+      _lastBodyDragGlobal = targetGlobal;
+    });
+  }
+
+  void _onHandleDragUpdate(DragUpdateDetails details) {
+    if (!_draggingHandle || _handleFixedAnchor == null) return;
+    final targetGlobal = details.globalPosition - const Offset(0, 18);
+    _updateHandleDragFocus(targetGlobal);
+    _updateEdgeDragBehavior(targetGlobal);
+  }
+
+  void _onHandleDragEnd() {
+    _stopDragEdgeTimers();
+    if (!_draggingHandle) return;
+    _draggingHandle = false;
+    _draggingHandleSlotIsStart = null;
+    _handleFixedAnchor = null;
+    _activeDragRawFocus = null;
+    _lastBodyDragGlobal = null;
+    if (_dragSelection == null) {
+      _clearHighlights();
+      return;
+    }
+    setState(() {
+      _syncBodySelectionVisuals(_dragSelection);
+      _selectionBarVisible = _barAnchorRects.isNotEmpty;
+    });
+  }
+
+  void _expandSelectedBodyText() {
+    final selection = _dragSelection;
+    if (selection == null) return;
+    final blocks = _documentBlocksForSelection(selection);
+    final expanded = expandSelection(selection, blocks);
+    if (expanded == null) return;
+    setState(() {
+      _dragSelection = expanded;
+      _syncBodySelectionVisuals(expanded);
+      _selectionBarVisible = true;
+    });
+    _syncBodyHighlight();
+  }
+
+  void _copySelectedBodyText() {
+    final selection = _dragSelection;
+    if (selection == null) return;
+    final text = selection.extractSelectedText(
+      _documentBlocksForSelection(selection),
+    );
+    if (text.trim().isEmpty) return;
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
+    if (!mounted) return;
+    showAppToast(context, '已复制选中内容');
+  }
+
+  Future<void> _lookupSelectedBodyText() async {
+    final selection = _dragSelection;
+    if (selection == null) return;
+    final text = selection
+        .extractSelectedText(_documentBlocksForSelection(selection))
+        .trim();
+    final rects = _computeVisibleBodySelectionRects(selection);
+    if (text.isEmpty) {
+      _clearHighlights();
+      return;
+    }
+    final size = MediaQuery.sizeOf(context);
+    final anchor = rects.isNotEmpty
+        ? Offset(
+            (rects.first.left + rects.first.right) / 2,
+            rects.last.bottom,
+          )
+        : size.center(Offset.zero);
+    setState(() {
+      _stopDragEdgeTimers();
+      _activeDragAnchor = null;
+      _activeDragRawFocus = null;
+      _draggingHandle = false;
+      _draggingHandleSlotIsStart = null;
+      _handleFixedAnchor = null;
+      _lastBodyDragGlobal = null;
+      _dragSelection = null;
+      _barAnchorRects = const <Rect>[];
+      _startHandleRect = null;
+      _endHandleRect = null;
+      _lastStartHandleRect = null;
+      _lastEndHandleRect = null;
+      _selectionOverlayPageIndex = null;
+      _selectionBarVisible = false;
+      _lookupHighlightSelection = selection;
+    });
+    _syncBodyHighlight();
+    await _lookupWord(
+      text,
+      selectionHighlight: selection,
+      tapPosition: anchor,
+    );
+  }
+
+  Future<void> _noteSelectedBodyText() async {
+    final selection = _dragSelection;
+    if (selection == null) return;
+    final text = selection
+        .extractSelectedText(_documentBlocksForSelection(selection))
+        .trim();
+    if (text.isEmpty) return;
+    await _openNoteForText(text);
+  }
+
+  Future<String> _openNoteForText(String rawText) async {
+    final key = rawText.trim();
+    if (key.isEmpty) return '';
+    final terms = await widget.glossaryRepository.termsForBook(widget.book.id);
+    String currentNote = '';
+    var matchedTerm = false;
+    for (final item in terms) {
+      if (item.active && item.source.toLowerCase() == key.toLowerCase()) {
+        currentNote = item.note;
+        matchedTerm = true;
+        break;
+      }
+    }
+    if (!matchedTerm) {
+      currentNote = await widget.favoritesRepository.getNote(key);
+    }
+    if (!mounted) return currentNote;
+    return _editWordNote(
+      DictionaryEntry(
+        word: key,
+        phonetic: '',
+        translation: '',
+        definition: '',
+        exchange: '',
+      ),
+      currentNote,
+    );
+  }
+
   void _handleBlankTap(Offset globalPosition) {
+    if (_activeLookupSnapshot != null) {
+      _closeLookupPopup();
+      return;
+    }
+    if (_hasVisibleBodySelection) {
+      _clearHighlights();
+      return;
+    }
+    if (_dragSelection != null) {
+      _clearHighlights();
+    }
     final dy = globalPosition.dy;
     final topLimit = MediaQuery.paddingOf(context).top + kToolbarHeight;
     final bottomLimit = MediaQuery.sizeOf(context).height -
@@ -668,20 +1452,25 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     EpubLocator locator,
     String text, {
     String? word,
-    List<Rect>? highlight,
+    ReaderTextSelection? highlight,
     Offset? tapPosition,
   }) {
     _resetToolbarTimer();
+    if (!_quickLookup && _doubleTapAction != 'translate') {
+      _cancelPendingParagraphTap();
+      unawaited(_toggleTranslation(locator, text));
+      return;
+    }
     final now = DateTime.now().millisecondsSinceEpoch;
     final key = locator.encode();
     if (_lastParagraphKey == key && now - _lastParagraphTapMs < 350) {
       _cancelPendingParagraphTap();
       if (_doubleTapAction == 'translate') {
         unawaited(_toggleTranslation(locator, text));
-      } else if (word != null) {
+      } else if (_quickLookup && word != null) {
         unawaited(_lookupWord(
           word,
-          highlight: highlight,
+          selectionHighlight: highlight,
           tapPosition: tapPosition,
         ));
       }
@@ -693,10 +1482,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _tapTimer = Timer(const Duration(milliseconds: 300), () {
       if (!mounted) return;
       if (_doubleTapAction == 'translate') {
-        if (word != null) {
+        if (_quickLookup && word != null) {
           unawaited(_lookupWord(
             word,
-            highlight: highlight,
+            selectionHighlight: highlight,
             tapPosition: tapPosition,
           ));
         } else if (tapPosition != null) {
@@ -715,8 +1504,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     required EpubBlockType blockType,
     required String sourceText,
     required int sliceStart,
+    int cellIndex = 0,
     int leadingIndentChars = 0,
   }) {
+    if (_hasVisibleBodySelection) {
+      _cancelPendingParagraphTap();
+      _clearHighlights();
+      return;
+    }
+    if (_dragSelection != null) {
+      _clearHighlights();
+    }
     final hit = _inspectParagraphTap(
       tapContext,
       globalPosition,
@@ -726,16 +1524,70 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
     if (!hit.inTextLine) {
       _cancelPendingParagraphTap();
-      _handleBlankTap(globalPosition);
+      if (_activeLookupSnapshot != null) {
+        _closeLookupPopup();
+      } else {
+        _handleBlankTap(globalPosition);
+      }
+      return;
+    }
+    ReaderTextSelection? selectionHighlight;
+    if (hit.word != null && hit.wordRange != null) {
+      final endpoint = ReaderSelectionEndpoint(
+        blockId: 'ch${locator.chapter}_b${locator.paragraph}_c$cellIndex',
+        order: _globalBlockIndex(locator.chapter, locator.paragraph) * 256 +
+            cellIndex,
+        start: hit.wordRange!.start,
+        end: hit.wordRange!.end,
+      );
+      selectionHighlight =
+          ReaderTextSelection(anchor: endpoint, focus: endpoint);
+    }
+    if (_activeLookupSnapshot != null) {
+      if (_doubleTapAction == 'translate') {
+        _cancelPendingParagraphTap();
+        if (_quickLookup && hit.word != null) {
+          unawaited(_lookupWord(
+            hit.word!,
+            selectionHighlight: selectionHighlight,
+            tapPosition: globalPosition,
+          ));
+        } else {
+          _closeLookupPopup();
+        }
+        return;
+      }
+      if (!_quickLookup || hit.word == null) {
+        _cancelPendingParagraphTap();
+        _closeLookupPopup();
+        return;
+      }
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final tapKey = 'popup:${locator.encode()}:${hit.word}';
+      if (_lastParagraphKey == tapKey && now - _lastParagraphTapMs < 350) {
+        _cancelPendingParagraphTap();
+        unawaited(_lookupWord(
+          hit.word!,
+          selectionHighlight: selectionHighlight,
+          tapPosition: globalPosition,
+        ));
+      } else {
+        _lastParagraphKey = tapKey;
+        _lastParagraphTapMs = now;
+        _tapTimer?.cancel();
+        _tapTimer = Timer(const Duration(milliseconds: 300), () {
+          if (mounted) _closeLookupPopup();
+        });
+      }
       return;
     }
     final mode = blockTapModeFor(blockType);
     if (mode == BlockTapMode.lookupOnlyNonParagraph) {
       _cancelPendingParagraphTap();
-      if (hit.word != null) {
+      if (_quickLookup && hit.word != null) {
         unawaited(_lookupWord(
           hit.word!,
-          highlight: hit.rects,
+          selectionHighlight: selectionHighlight,
           tapPosition: globalPosition,
         ));
       } else {
@@ -747,7 +1599,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       locator,
       sourceText,
       word: hit.word,
-      highlight: hit.rects,
+      highlight: selectionHighlight,
       tapPosition: globalPosition,
     );
   }
@@ -770,7 +1622,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   LookupTokenRules get _tokenRules =>
       widget.tokenRulesStore?.current ?? LookupTokenRules.defaults;
 
-  ({bool inTextLine, String? word, List<Rect>? rects}) _inspectParagraphTap(
+  ({bool inTextLine, String? word, ({int start, int end})? wordRange})
+      _inspectParagraphTap(
     BuildContext tapContext,
     Offset globalPosition,
     String fullText,
@@ -780,19 +1633,19 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final paragraph =
         _findParagraphAt(tapContext.findRenderObject(), globalPosition);
     if (paragraph == null) {
-      return (inTextLine: false, word: null, rects: null);
+      return (inTextLine: false, word: null, wordRange: null);
     }
     final local = paragraph.globalToLocal(globalPosition);
     final renderedPlain = paragraph.text.toPlainText();
     final safeIndent = leadingIndentChars.clamp(0, renderedPlain.length);
     if (safeIndent >= renderedPlain.length) {
-      return (inTextLine: false, word: null, rects: null);
+      return (inTextLine: false, word: null, wordRange: null);
     }
     final contentBoxes = paragraph.getBoxesForSelection(
       TextSelection(baseOffset: safeIndent, extentOffset: renderedPlain.length),
     );
     if (!pointHitsRenderedText(localPoint: local, lineBoxes: contentBoxes)) {
-      return (inTextLine: false, word: null, rects: null);
+      return (inTextLine: false, word: null, wordRange: null);
     }
 
     final position = paragraph.getPositionForOffset(local);
@@ -808,7 +1661,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       rules: _tokenRules,
     );
     if (resolved == null) {
-      return (inTextLine: true, word: null, rects: null);
+      return (inTextLine: true, word: null, wordRange: null);
     }
 
     final base = originalOffsetToDisplay(
@@ -829,23 +1682,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
     final boxes = paragraph.getBoxesForSelection(selection);
     if (!pointHitsTextBoxes(local, boxes)) {
-      return (inTextLine: true, word: null, rects: null);
+      return (inTextLine: true, word: null, wordRange: null);
     }
-    final overlayBox =
-        _stackKey.currentContext?.findRenderObject() as RenderBox?;
-    final rects = <Rect>[];
-    if (overlayBox != null) {
-      for (final box in boxes) {
-        final topLeft = overlayBox.globalToLocal(
-          paragraph.localToGlobal(Offset(box.left, box.top)),
-        );
-        final bottomRight = overlayBox.globalToLocal(
-          paragraph.localToGlobal(Offset(box.right, box.bottom)),
-        );
-        rects.add(Rect.fromPoints(topLeft, bottomRight));
-      }
-    }
-    return (inTextLine: true, word: resolved.word, rects: rects);
+    return (
+      inTextLine: true,
+      word: resolved.word,
+      wordRange: (start: resolved.start, end: resolved.end),
+    );
   }
 
   Future<_LookupSnapshot> _buildSnapshot(String raw) async {
@@ -899,64 +1742,32 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   Future<void> _lookupWord(
     String raw, {
-    List<Rect>? highlight,
+    ReaderTextSelection? selectionHighlight,
     Offset? tapPosition,
   }) async {
     final word = raw.trim();
     if (word.isEmpty) return;
-    if (highlight != null && highlight.isNotEmpty && mounted) {
-      setState(() => _wordHighlightRects = highlight);
+    if (selectionHighlight != null && mounted) {
+      setState(() => _lookupHighlightSelection = selectionHighlight);
+      _syncBodyHighlight();
     }
     try {
       await widget.tokenRulesStore?.load();
       final snapshot = await _buildSnapshot(word);
       if (!mounted) return;
-      await showGeneralDialog<void>(
-        context: context,
-        barrierDismissible: true,
-        barrierLabel: '关闭释义',
-        barrierColor: Colors.transparent,
-        transitionDuration: const Duration(milliseconds: 120),
-        pageBuilder: (context, animation, secondaryAnimation) => _WordPopup(
-          initial: snapshot,
-          tapPosition: tapPosition ??
-              MediaQuery.sizeOf(context).center(Offset.zero),
-          config: _lookupMenus,
-          tokenRules: _tokenRules,
-          fontSize: _fontSize,
-          initialSize: _lookupSize,
-          onSizeChanged: (size) {
-            _lookupSize = size;
-            unawaited(
-              widget.repository.setLookupSizeRaw(
-                '${size.width.toStringAsFixed(1)},${size.height.toStringAsFixed(1)}',
-              ),
-            );
-          },
-          onLookup: (next) async {
-            final result = await _buildSnapshot(next);
-            if (!result.dictionaryFound && result.glossaryTerm == null) {
-              return null;
-            }
-            return result;
-          },
-          onToggleFavorite: (entry, displayWord, currentlyFavorite) =>
-              _toggleFavorite(entry, displayWord, currentlyFavorite),
-          onEditNote: (entry, currentNote) =>
-              _editWordNote(entry, currentNote),
-          onTranslateWord: (next) => _translateWord(next),
-          onAddGlossary: (next) => _addGlossaryEntry(next),
-        ),
-      );
+      setState(() {
+        _activeLookupSnapshot = snapshot;
+        _activeLookupTapPosition =
+            tapPosition ?? MediaQuery.sizeOf(context).center(Offset.zero);
+      });
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('查词失败：$error')),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _wordHighlightRects = const <Rect>[]);
-      }
+      setState(() {
+        _activeLookupSnapshot = null;
+        _lookupHighlightSelection = null;
+      });
+      _syncBodyHighlight();
+      showAppToast(context, '查词失败：$error');
     }
   }
 
@@ -977,9 +1788,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Future<void> _addGlossaryEntry(String word) async {
     // 预留：后续从查词窗口快速创建术语条目。
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('快捷添加术语：$word（后续版本提供）')),
-    );
+    showAppToast(context, '快捷添加术语：$word（后续版本提供）');
   }
 
   Future<String> _editWordNote(
@@ -1090,9 +1899,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (now - _lastTranslationErrorAt < 4000) return;
     _lastTranslationErrorAt = now;
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('翻译失败：${error.toString()}')),
-    );
+    showAppToast(context, '翻译失败：${error.toString()}');
   }
 
   int _currentPageFirstBlock() {
@@ -1189,6 +1996,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     }
     _deferredTranslations.remove(key);
     setState(() => _translations[key] = targetText);
+    _scheduleSelectionBarRefresh();
     return true;
   }
 
@@ -1218,6 +2026,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _deferredTranslations.remove(key);
       }
       setState(() => _translations.addAll(toPromote));
+      _scheduleSelectionBarRefresh();
       return;
     }
 
@@ -1240,6 +2049,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       unawaited(_repaginateCurrentChapter(doc, Theme.of(context)));
     } else {
       setState(() {});
+      _scheduleSelectionBarRefresh();
     }
   }
 
@@ -1442,6 +2252,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _settingsAnchorLocator != null ? _settingsScrollOriginFraction() : 0.0;
     _chapterIndex = locator.chapter;
     setState(() {
+      _clearHighlights(notify: false);
       _verticalScroll = !_verticalScroll;
       _pageIndex = 0;
       _pagingRevision = -1;
@@ -1459,18 +2270,28 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Widget build(BuildContext context) {
     final doc = _doc;
     final theme = Theme.of(context);
+    final systemPad = MediaQuery.paddingOf(context);
+    final screenSize = MediaQuery.sizeOf(context);
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
+        if (_activeLookupSnapshot != null) {
+          _closeLookupPopup();
+          return;
+        }
         if (!_toolbarVisible) {
           _showToolbar();
           return;
         }
         await _exitReader();
       },
-      child: Stack(
-        children: [
+      child: Listener(
+        onPointerDown: (_) => _activePointerCount++,
+        onPointerUp: _onGlobalPointerUpOrCancel,
+        onPointerCancel: _onGlobalPointerUpOrCancel,
+        child: Stack(
+          children: [
           Scaffold(
       key: _scaffoldKey,
       extendBodyBehindAppBar: true,
@@ -1536,6 +2357,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       body: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTapUp: (details) => _handleBlankTap(details.globalPosition),
+        onLongPressStart: _onBodyLongPressStart,
+        onLongPressMoveUpdate: _onBodyLongPressMoveUpdate,
+        onLongPressEnd: _onBodyLongPressEnd,
+        onLongPressCancel: _onBodyLongPressCancel,
         child: Stack(
           key: _stackKey,
           children: [
@@ -1586,6 +2411,114 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   ),
                 ),
               ),
+            if (_dragSelection != null)
+              Positioned.fill(
+                child: Builder(
+                  builder: (context) {
+                    final clipTop = systemPad.top +
+                        (_verticalScroll ? 0.0 : _typography.marginTop) +
+                        _extraTopPadding;
+                    final clipBottom = systemPad.bottom +
+                        (_verticalScroll ? 0.0 : _typography.marginBottom) +
+                        _extraBottomPadding;
+                    return ClipRect(
+                      clipper: _MarginClipper(
+                        top: clipTop,
+                        bottom: clipBottom,
+                      ),
+                      child: ListenableBuilder(
+                        listenable: Listenable.merge([
+                          _pageScrollOffset,
+                          _scrollVisualShiftY,
+                        ]),
+                        builder: (context, child) {
+                          final currentPage = _pageScrollOffset.value;
+                          final dx = (!_verticalScroll &&
+                                  !_draggingHandle &&
+                                  _selectionOverlayPageIndex != null)
+                              ? (_selectionOverlayPageIndex! - currentPage) *
+                                  screenSize.width
+                              : 0.0;
+                          final dy = _verticalScroll && !_draggingHandle
+                              ? _scrollVisualShiftY.value
+                              : 0.0;
+                          return Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              if (_activeDragAnchor == null) ...[
+                                _buildBodySelectionHandle(
+                                  context,
+                                  isStart: true,
+                                  dx: dx,
+                                  dy: dy,
+                                ),
+                                _buildBodySelectionHandle(
+                                  context,
+                                  isStart: false,
+                                  dx: dx,
+                                  dy: dy,
+                                ),
+                              ],
+                              if (_selectionBarVisible &&
+                                  _barAnchorRects.isNotEmpty)
+                                Builder(
+                                  builder: (context) {
+                                    final selection = _dragSelection!;
+                                    final blocks =
+                                        _documentBlocksForSelection(selection);
+                                    final selectedText =
+                                        selection.extractSelectedText(blocks);
+                                    final canExpand =
+                                        canExpandSelection(selection, blocks);
+                                    final canLookup = isSelectionLookupEligible(
+                                      selectedText,
+                                    );
+                                    final pos = computeFloatingBarPosition(
+                                      highlightRects: _barAnchorRects,
+                                      containerSize: screenSize,
+                                      barSize: SelectionActionBar.estimateSize(
+                                        showExpand: canExpand,
+                                        showLookup: canLookup,
+                                      ),
+                                      safePadding: EdgeInsets.fromLTRB(
+                                        0,
+                                        clipTop,
+                                        0,
+                                        clipBottom,
+                                      ),
+                                      startHandleAnchorRect: _startHandleRect,
+                                      endHandleAnchorRect: _endHandleRect,
+                                    );
+                                    return Positioned(
+                                      left: pos.dx + dx,
+                                      top: pos.dy + dy,
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onTap: () {},
+                                        child: SelectionActionBar(
+                                          onCopy: _copySelectedBodyText,
+                                          onExpand: canExpand
+                                              ? _expandSelectedBodyText
+                                              : null,
+                                          onLookup: canLookup
+                                              ? () => unawaited(
+                                                  _lookupSelectedBodyText())
+                                              : null,
+                                          onNote: () =>
+                                              unawaited(_noteSelectedBodyText()),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                    );
+                  },
+                ),
+              ),
           ],
         ),
       ),
@@ -1613,23 +2546,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         ),
       ),
           ),
-          if (_wordHighlightRects.isNotEmpty)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(
-                  painter: _WordHighlightPainter(
-                    rects: _wordHighlightRects,
-                    color: Theme.of(context)
-                            .textSelectionTheme
-                            .selectionColor ??
-                        Theme.of(context)
-                            .colorScheme
-                            .primary
-                            .withValues(alpha: 0.25),
-                  ),
-                ),
-              ),
-            ),
           if (!_showEntryOverlay && _effectiveEdgePaging) ...[
             Positioned(
               left: 0,
@@ -1638,11 +2554,24 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               width: _typography.marginLeft,
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
-                onTap: () => _performAction(
-                  _edgeLeftNext
-                      ? ReaderAction.nextPage
-                      : ReaderAction.prevPage,
-                ),
+                onTap: () {
+                  if (_activeLookupSnapshot != null) {
+                    _closeLookupPopup();
+                    return;
+                  }
+                  if (_hasVisibleBodySelection) {
+                    _clearHighlights();
+                    return;
+                  }
+                  if (_dragSelection != null) {
+                    _clearHighlights();
+                  }
+                  _performAction(
+                    _edgeLeftNext
+                        ? ReaderAction.nextPage
+                        : ReaderAction.prevPage,
+                  );
+                },
               ),
             ),
             Positioned(
@@ -1652,10 +2581,61 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               width: _typography.marginRight,
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
-                onTap: () => _performAction(ReaderAction.nextPage),
+                onTap: () {
+                  if (_activeLookupSnapshot != null) {
+                    _closeLookupPopup();
+                    return;
+                  }
+                  if (_hasVisibleBodySelection) {
+                    _clearHighlights();
+                    return;
+                  }
+                  if (_dragSelection != null) {
+                    _clearHighlights();
+                  }
+                  _performAction(ReaderAction.nextPage);
+                },
               ),
             ),
           ],
+          if (_activeLookupSnapshot != null)
+            Positioned.fill(
+              child: _WordPopup(
+                key: const ValueKey('active_lookup_popup'),
+                initial: _activeLookupSnapshot!,
+                tapPosition: _activeLookupTapPosition,
+                pinnedOffset: _lookupPinnedOffset,
+                onPositionChanged: (offset) => _lookupPinnedOffset = offset,
+                config: _lookupMenus,
+                tokenRules: _tokenRules,
+                fontSize: _fontSize,
+                initialSize: _lookupSize,
+                onSizeChanged: (size) {
+                  _lookupSize = size;
+                  unawaited(
+                    widget.repository.setLookupSizeRaw(
+                      '${size.width.toStringAsFixed(1)},${size.height.toStringAsFixed(1)}',
+                    ),
+                  );
+                },
+                onLookup: (next, {bool allowFallbackTranslate = false}) async {
+                  final result = await _buildSnapshot(next);
+                  if (!allowFallbackTranslate &&
+                      !result.dictionaryFound &&
+                      result.glossaryTerm == null) {
+                    return null;
+                  }
+                  return result;
+                },
+                onToggleFavorite: (entry, displayWord, currentlyFavorite) =>
+                    _toggleFavorite(entry, displayWord, currentlyFavorite),
+                onEditNote: (entry, currentNote) =>
+                    _editWordNote(entry, currentNote),
+                onEditNoteForText: (text) => _openNoteForText(text),
+                onTranslateWord: (next) => _translateWord(next),
+                onAddGlossary: (next) => _addGlossaryEntry(next),
+              ),
+            ),
           if (!_overlayRemoved)
           Positioned.fill(
             child: AnimatedOpacity(
@@ -1668,6 +2648,49 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             ),
           ),
         ],
+      ),
+      ),
+    );
+  }
+
+  Widget _buildBodySelectionHandle(
+    BuildContext context, {
+    required bool isStart,
+    required double dx,
+    required double dy,
+  }) {
+    final liveRect = isStart ? _startHandleRect : _endHandleRect;
+    final holdingThisSlot =
+        _draggingHandle && _draggingHandleSlotIsStart == isStart;
+    final effectiveRect = liveRect ??
+        (holdingThisSlot
+            ? (isStart ? _lastStartHandleRect : _lastEndHandleRect)
+            : null);
+    if (effectiveRect == null) return const SizedBox.shrink();
+
+    final pos = SelectionDragHandle.positionForAnchor(
+      anchorRect: effectiveRect,
+      isStart: isStart,
+    );
+    final handleDx = holdingThisSlot ? 0.0 : dx;
+    final handleDy = holdingThisSlot ? 0.0 : dy;
+    return Positioned(
+      key: ValueKey(isStart ? 'body_handle_start' : 'body_handle_end'),
+      left: pos.dx + handleDx,
+      top: pos.dy + handleDy,
+      child: Visibility(
+        visible: liveRect != null,
+        maintainState: true,
+        maintainAnimation: true,
+        maintainSize: true,
+        child: SelectionDragHandle(
+          isStart: isStart,
+          color: Theme.of(context).colorScheme.primary,
+          onPanStart: (d) => _onHandleDragStart(isStart, d),
+          onPanUpdate: _onHandleDragUpdate,
+          onPanEnd: (_) => _onHandleDragEnd(),
+          onPanCancel: _onHandleDragEnd,
+        ),
       ),
     );
   }
@@ -1723,6 +2746,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getTypography(),
         widget.repository.getHideTranslations(),
         widget.repository.getTranslationQueueSize(),
+        widget.repository.getQuickLookup(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -1742,6 +2766,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _typography = values[13] as TypographySettings;
         _hideTranslations = values[14] as bool;
         _translationQueueSize = values[15] as int;
+        _quickLookup = values[16] as bool;
         _interactionLoaded = true;
       });
       if (_typography.hyphenation) {
@@ -1930,6 +2955,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _pagingRevision = -1;
       }
     });
+    _scheduleSelectionBarRefresh();
     await widget.repository.setTypography(settings);
   }
 
@@ -2004,6 +3030,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                   _fontSize = next;
                                   _pagingRevision = -1;
                                 });
+                                _scheduleSelectionBarRefresh();
                                 setSheetState(() {});
                                 await widget.repository.setFontSize(next);
                               },
@@ -2067,6 +3094,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                 await widget.repository
                                     .setToolbarHideSeconds(value);
                               },
+                              quickLookup: _quickLookup,
+                              onQuickLookupChanged: (value) async {
+                                setState(() => _quickLookup = value);
+                                setSheetState(() {});
+                                await widget.repository.setQuickLookup(value);
+                              },
                             ),
                           if (settingsSection == 1)
                             TypographyControls(
@@ -2124,7 +3157,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                     .setDoubleTapAction(action);
                               },
                               onClearBookCache: () async {
-                                final messenger = ScaffoldMessenger.of(context);
                                 await widget.translationService
                                     .clearBookCache(widget.book.id);
                                 if (!mounted) return;
@@ -2132,9 +3164,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                   _translations.clear();
                                   _deferredTranslations.clear();
                                 });
-                                messenger.showSnackBar(
-                                  const SnackBar(content: Text('已清理本书译文缓存')),
-                                );
+                                if (context.mounted) {
+                                  showAppToast(context, '已清理本书译文缓存');
+                                }
                               },
                             ),
                         ],
@@ -2228,9 +3260,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   Widget _buildBottomBar(ThemeData theme, EpubDocument? doc) {
     void placeholder(String name) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$name 将在后续版本提供')),
-      );
+      showAppToast(context, '$name 将在后续版本提供');
     }
 
     return Padding(
@@ -2469,24 +3499,41 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           return NotificationListener<ScrollNotification>(
             onNotification: (notification) {
               _onScroll();
-              if (notification is ScrollEndNotification) {
+              if (notification is ScrollUpdateNotification &&
+                  _verticalScroll &&
+                  _dragSelection != null &&
+                  !_isActivelySelecting) {
+                final delta = notification.scrollDelta;
+                if (delta != null && delta != 0.0) {
+                  _scrollVisualShiftY.value -= delta;
+                }
+              } else if (notification is ScrollEndNotification) {
+                if (_dragSelection != null && !_isActivelySelecting) {
+                  _scheduleSelectionBarRefresh();
+                }
                 _flushVisibleDeferredTranslations();
                 _pruneDistantTranslationTasks();
                 if (_translationMode) _scheduleQueueRefill();
               }
               return false;
             },
-            child: ScrollablePositionedList.builder(
-              itemCount: _totalBlocks + 1,
-              initialScrollIndex: jump ?? 0,
-              initialAlignment: alignment,
-              itemScrollController: _itemScrollController,
-              itemPositionsListener: _itemPositionsListener,
-              padding: EdgeInsets.only(
+            child: ClipRect(
+              clipper: _MarginClipper(
                 left: _typography.marginLeft,
                 right: _typography.marginRight,
               ),
-              physics: const _ReaderScrollPhysics(),
+              child: ScrollablePositionedList.builder(
+                itemCount: _totalBlocks + 1,
+                initialScrollIndex: jump ?? 0,
+                initialAlignment: alignment,
+                itemScrollController: _itemScrollController,
+                scrollOffsetController: _scrollOffsetController,
+                itemPositionsListener: _itemPositionsListener,
+                padding: EdgeInsets.only(
+                  left: _typography.marginLeft,
+                  right: _typography.marginRight,
+                ),
+                physics: const _ReaderScrollPhysics(),
               itemBuilder: (context, globalIndex) {
                 if (globalIndex >= _totalBlocks) {
                   return Padding(
@@ -2509,6 +3556,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   scrollTopPadding: topSpacing,
                 );
               },
+            ),
             ),
           );
         },
@@ -2550,13 +3598,30 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           : Color(block.colorValue!),
     );
     final align = _alignForBlock(block);
+    final baseOrder = _globalBlockIndex(chapter.index, index) * 256;
+    final sliceEnd = overrideText == null
+        ? block.text.length
+        : (sliceStart + overrideText.length).clamp(sliceStart, block.text.length);
+    final paragraphIndentUnits = firstFragment && sliceStart == 0
+        ? firstLineIndentCodeUnits(effectiveIndent)
+        : 0;
     Widget content;
     switch (block.type) {
       case EpubBlockType.heading:
-        content = Text(
-          overrideText ?? block.text,
-          textAlign: align,
-          style: _styleForBlock(block, theme).copyWith(color: _originalColor),
+        content = SelectableTextRegion(
+          registry: _bodyRegistry,
+          blockRef: SelectableBlockRef(
+            id: 'ch${chapter.index}_b${index}_c0',
+            order: baseOrder,
+            sourceText: block.text,
+            sliceStart: sliceStart,
+            sliceEnd: sliceEnd,
+          ),
+          child: Text(
+            overrideText ?? block.text,
+            textAlign: align,
+            style: _styleForBlock(block, theme).copyWith(color: _originalColor),
+          ),
         );
         break;
       case EpubBlockType.quote:
@@ -2567,14 +3632,24 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               left: BorderSide(width: 3, color: theme.dividerColor),
             ),
           ),
-          child: _richText(
-            block,
-            base?.copyWith(fontStyle: FontStyle.italic),
-            theme,
-            align,
-            start: sliceStart,
-            length: overrideText?.length,
-            indent: false,
+          child: SelectableTextRegion(
+            registry: _bodyRegistry,
+            blockRef: SelectableBlockRef(
+              id: 'ch${chapter.index}_b${index}_c0',
+              order: baseOrder,
+              sourceText: block.text,
+              sliceStart: sliceStart,
+              sliceEnd: sliceEnd,
+            ),
+            child: _richText(
+              block,
+              base?.copyWith(fontStyle: FontStyle.italic),
+              theme,
+              align,
+              start: sliceStart,
+              length: overrideText?.length,
+              indent: false,
+            ),
           ),
         );
         break;
@@ -2600,14 +3675,24 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                             sourceText: block.text,
                             sliceStart: sliceStart,
                           ),
-                  child: _richText(
-                    block,
-                    base,
-                    theme,
-                    align,
-                    start: sliceStart,
-                    length: overrideText?.length,
-                    indent: false,
+                  child: SelectableTextRegion(
+                    registry: _bodyRegistry,
+                    blockRef: SelectableBlockRef(
+                      id: 'ch${chapter.index}_b${index}_c0',
+                      order: baseOrder,
+                      sourceText: block.text,
+                      sliceStart: sliceStart,
+                      sliceEnd: sliceEnd,
+                    ),
+                    child: _richText(
+                      block,
+                      base,
+                      theme,
+                      align,
+                      start: sliceStart,
+                      length: overrideText?.length,
+                      indent: false,
+                    ),
                   ),
                 ),
               ),
@@ -2620,11 +3705,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           width: double.infinity,
           padding: const EdgeInsets.all(8),
           color: theme.colorScheme.surfaceContainerHighest,
-          child: Text(
-            overrideText ?? block.text,
-            style: base?.copyWith(
-              fontFamily: 'monospace',
-              fontSize: _fontSize * 0.9,
+          child: SelectableTextRegion(
+            registry: _bodyRegistry,
+            blockRef: SelectableBlockRef(
+              id: 'ch${chapter.index}_b${index}_c0',
+              order: baseOrder,
+              sourceText: block.text,
+              sliceStart: sliceStart,
+              sliceEnd: sliceEnd,
+            ),
+            child: Text(
+              overrideText ?? block.text,
+              style: base?.copyWith(
+                fontFamily: 'monospace',
+                fontSize: _fontSize * 0.9,
+              ),
             ),
           ),
         );
@@ -2646,6 +3741,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                               c < cellRanges.length
                           ? cellRanges[c].start
                           : 0;
+                      final cellEnd = cellRanges != null &&
+                              c < cellRanges.length
+                          ? cellRanges[c].end
+                          : cellText.length;
+                      final cellChild = _tableCellText(
+                        block.cells[c],
+                        base,
+                        range: cellRanges != null && c < cellRanges.length
+                            ? cellRanges[c]
+                            : null,
+                      );
                       return GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onTapUp: cellText.isEmpty
@@ -2657,14 +3763,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                   blockType: block.type,
                                   sourceText: cellText,
                                   sliceStart: cellStart,
+                                  cellIndex: c,
                                 ),
-                        child: _tableCellText(
-                          block.cells[c],
-                          base,
-                          range: cellRanges != null && c < cellRanges.length
-                              ? cellRanges[c]
-                              : null,
-                        ),
+                        child: cellText.isEmpty
+                            ? cellChild
+                            : SelectableTextRegion(
+                                registry: _bodyRegistry,
+                                blockRef: SelectableBlockRef(
+                                  id: 'ch${chapter.index}_b${index}_c$c',
+                                  order: baseOrder + c,
+                                  sourceText: cellText,
+                                  sliceStart: cellStart,
+                                  sliceEnd: cellEnd,
+                                ),
+                                child: cellChild,
+                              ),
                       );
                     },
                   ),
@@ -2681,7 +3794,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         );
         break;
       case EpubBlockType.paragraph:
-        content = overrideText == null
+        final rich = overrideText == null
             ? _richText(
                 block,
                 base,
@@ -2700,6 +3813,18 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 indent: block.type == EpubBlockType.paragraph && firstFragment,
                 firstLineIndentEm: effectiveIndent,
               );
+        content = SelectableTextRegion(
+          registry: _bodyRegistry,
+          blockRef: SelectableBlockRef(
+            id: 'ch${chapter.index}_b${index}_c0',
+            order: baseOrder,
+            sourceText: block.text,
+            sliceStart: sliceStart,
+            sliceEnd: sliceEnd,
+            leadingIndentChars: paragraphIndentUnits,
+          ),
+          child: rich,
+        );
         break;
     }
     return Padding(
@@ -2726,13 +3851,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                         blockType: block.type,
                         sourceText: block.text,
                         sliceStart: sliceStart,
-                        leadingIndentChars: firstFragment && sliceStart == 0
-                            ? firstLineIndentCodeUnits(effectiveIndent)
-                            : 0,
+                        leadingIndentChars: paragraphIndentUnits,
                       ),
-              onLongPress: block.inlines.any((i) => i.href != null)
-                  ? null
-                  : null,
               child: content,
             ),
           ),
@@ -2757,7 +3877,20 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                       fontFamily: _readerFontFamily,
                       color: _translationColor,
                     ),
-                    onTap: () => unawaited(_retranslate(locator, block.text)),
+                    onTap: () {
+                      if (_activeLookupSnapshot != null) {
+                        _closeLookupPopup();
+                        return;
+                      }
+                      if (_hasVisibleBodySelection) {
+                        _clearHighlights();
+                        return;
+                      }
+                      if (_dragSelection != null) {
+                        _clearHighlights();
+                      }
+                      unawaited(_retranslate(locator, block.text));
+                    },
                   ),
                   if (_retranslateBusy.contains(locator.encode()))
                     const Padding(
@@ -2946,6 +4079,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return Text.rich(TextSpan(style: base, children: children));
   }
 
+  PageController _createPageController(int initialPage) {
+    _pageController?.dispose();
+    final controller = PageController(initialPage: initialPage);
+    controller.addListener(() {
+      if (!controller.hasClients || controller.positions.length != 1) return;
+      _pageScrollOffset.value = controller.page ?? initialPage.toDouble();
+    });
+    _pageController = controller;
+    return controller;
+  }
+
   Widget _buildPaged(EpubDocument doc, ThemeData theme) {
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -2984,10 +4128,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             _pendingLocator = null;
           }
           _bookIndex = _globalIndex(_chapterIndex, _pageIndex);
-          _pageController?.dispose();
-          _pageController = PageController(
-            initialPage: _bookIndex.clamp(0, _totalPages - 1),
-          );
+          _createPageController(_bookIndex.clamp(0, _totalPages - 1));
           for (final neighbour in [_chapterIndex - 1, _chapterIndex + 1]) {
             _prefetch(doc, theme, neighbour);
           }
@@ -2999,7 +4140,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           return const _LoadingIndicator();
         }
         _bookIndex = _bookIndex.clamp(0, _totalPages - 1);
-        _pageController ??= PageController(initialPage: _bookIndex);
+        _pageController ?? _createPageController(_bookIndex);
         WidgetsBinding.instance.addPostFrameCallback((_) => _finishEntry());
         return NotificationListener<ScrollNotification>(
           onNotification: (notification) {
@@ -3007,6 +4148,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               _gestureActive = true;
             } else if (notification is ScrollEndNotification) {
               _gestureActive = false;
+              if (_isActivelySelecting) {
+                _refreshActiveDragAfterPageChange();
+              } else if (_dragSelection != null) {
+                _scheduleSelectionBarRefresh();
+              }
               if (_deferredPrefetch.isNotEmpty) {
                 final pending = _deferredPrefetch.toList();
                 _deferredPrefetch.clear();
@@ -3032,6 +4178,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               _chapterIndex = location.chapter;
               _pageIndex = location.page;
             });
+            if (_isActivelySelecting) {
+              _refreshActiveDragAfterPageChange();
+            } else if (_dragSelection != null &&
+                !(_pageController?.position.isScrollingNotifier.value ??
+                    false)) {
+              _scheduleSelectionBarRefresh();
+            }
             _chapterTitle = doc.chapters[location.chapter].title;
             _pruneDistantTranslationTasks();
             _flushVisibleDeferredTranslations();
@@ -3051,21 +4204,23 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             }
             final page = pages[location.page];
             final pageChapter = doc.chapters[location.chapter];
-            return ClipRect(
-              child: SingleChildScrollView(
-                physics: const NeverScrollableScrollPhysics(),
-                padding: EdgeInsets.fromLTRB(
-                  leftMargin,
-                  topInset,
-                  rightMargin,
-                  bottomInset,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final entry in page.entries)
-                      _pagedEntry(pageChapter, entry, theme),
-                  ],
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                leftMargin,
+                topInset,
+                rightMargin,
+                bottomInset,
+              ),
+              child: ClipRect(
+                child: SingleChildScrollView(
+                  physics: const NeverScrollableScrollPhysics(),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final entry in page.entries)
+                        _pagedEntry(pageChapter, entry, theme),
+                    ],
+                  ),
                 ),
               ),
             );
@@ -3349,14 +4504,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final target = _globalIndex(chapter, local);
     final samePage = local == _pageIndex;
     if (!samePage) {
-      _pageController?.dispose();
-      _pageController = PageController(initialPage: target);
+      _createPageController(target);
     }
     setState(() {
       _bookIndex = target;
       _pageIndex = local;
       _currentChapterCount = pages.length;
     });
+    _scheduleSelectionBarRefresh();
     if (!samePage) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _pageController != null && _pageController!.hasClients) {
@@ -3440,12 +4595,25 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 fontFamily: _readerFontFamily,
                 color: _translationColor,
               ),
-              onTap: () => unawaited(
-                _retranslate(
-                  EpubLocator(chapter: chapter.index, paragraph: entry.index),
-                  entry.block.text,
-                ),
-              ),
+              onTap: () {
+                if (_activeLookupSnapshot != null) {
+                  _closeLookupPopup();
+                  return;
+                }
+                if (_hasVisibleBodySelection) {
+                  _clearHighlights();
+                  return;
+                }
+                if (_dragSelection != null) {
+                  _clearHighlights();
+                }
+                unawaited(
+                  _retranslate(
+                    EpubLocator(chapter: chapter.index, paragraph: entry.index),
+                    entry.block.text,
+                  ),
+                );
+              },
             ),
             if (_retranslateBusy.contains('canvas:${chapter.index}:${entry.index}'))
               const Padding(
@@ -3551,7 +4719,7 @@ class _EntryOverlay extends StatelessWidget {
 }
 
 
-class _TranslationText extends StatefulWidget {
+class _TranslationText extends StatelessWidget {
   const _TranslationText({
     required this.text,
     required this.style,
@@ -3563,56 +4731,17 @@ class _TranslationText extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_TranslationText> createState() => _TranslationTextState();
-}
-
-class _TranslationTextState extends State<_TranslationText> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.text);
-  final FocusNode _focusNode = FocusNode();
-  bool _editing = false;
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    _focusNode.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    if (_editing) {
-      return TextField(
-        controller: _controller,
-        focusNode: _focusNode,
-        readOnly: true,
-        autofocus: true,
-        enableInteractiveSelection: true,
-        maxLines: null,
-        style: widget.style,
-        decoration: const InputDecoration(
-          isDense: true,
-          border: InputBorder.none,
-          contentPadding: EdgeInsets.zero,
-        ),
-        onTapOutside: (_) => setState(() => _editing = false),
-      );
-    }
     return GestureDetector(
-      onTap: widget.onTap,
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
       onLongPress: () {
-        _controller.text = widget.text;
-        setState(() => _editing = true);
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          _focusNode.requestFocus();
-          _controller.selection = TextSelection(
-            baseOffset: 0,
-            extentOffset: _controller.text.length,
-          );
-        });
+        if (text.trim().isEmpty) return;
+        unawaited(Clipboard.setData(ClipboardData(text: text)));
+        HapticFeedback.selectionClick();
+        showAppToast(context, '译文已复制');
       },
-      child: Text(widget.text, style: widget.style),
+      child: Text(text, style: style),
     );
   }
 }
@@ -3647,10 +4776,11 @@ class _DictLine {
 }
 
 List<_DictLine> _parseDictText(String raw) {
-  // ECDICT 只有几种换行：\n\n、\n\r、以及 \n + 若干空格。
+  // ECDICT 只有几种换行：\n\n、\n\r/\r\n、以及 \n + 若干空格。
   // - 空行（\n\n / \n\r）视为新条目；
   // - 换行后跟空格/制表符视为自动换行，交给排版，合并回上一条。
-  final source = raw.replaceAll('\r', '').replaceAll('\t', '');
+  final source = DictionaryService.normalizeDictionaryText(raw)
+      .replaceAll('\t', '');
   final lines = <String>[];
   final buffer = StringBuffer();
   for (var i = 0; i < source.length; i++) {
@@ -3714,13 +4844,17 @@ class _LookupSnapshot {
 
 class _WordPopup extends StatefulWidget {
   const _WordPopup({
+    super.key,
     required this.initial,
     required this.tapPosition,
+    this.pinnedOffset,
+    this.onPositionChanged,
     required this.config,
     required this.tokenRules,
     required this.fontSize,
     required this.onToggleFavorite,
     required this.onEditNote,
+    required this.onEditNoteForText,
     required this.onTranslateWord,
     required this.onAddGlossary,
     required this.initialSize,
@@ -3730,6 +4864,8 @@ class _WordPopup extends StatefulWidget {
 
   final _LookupSnapshot initial;
   final Offset tapPosition;
+  final Offset? pinnedOffset;
+  final ValueChanged<Offset>? onPositionChanged;
   final LookupMenuConfig config;
   final LookupTokenRules tokenRules;
   final double fontSize;
@@ -3740,11 +4876,15 @@ class _WordPopup extends StatefulWidget {
   ) onToggleFavorite;
   final Future<String> Function(DictionaryEntry entry, String currentNote)
       onEditNote;
+  final Future<String> Function(String text) onEditNoteForText;
   final Future<String> Function(String word) onTranslateWord;
   final Future<void> Function(String word) onAddGlossary;
   final Size initialSize;
   final ValueChanged<Size> onSizeChanged;
-  final Future<_LookupSnapshot?> Function(String word) onLookup;
+  final Future<_LookupSnapshot?> Function(
+    String word, {
+    bool allowFallbackTranslate,
+  }) onLookup;
 
   @override
   State<_WordPopup> createState() => _WordPopupState();
@@ -3755,7 +4895,7 @@ class _WordPopupState extends State<_WordPopup> {
   late bool _saved = _current.favorite;
   late String _note = _current.note;
   final List<_LookupSnapshot> _history = <_LookupSnapshot>[];
-  Offset? _offset;
+  late Offset? _offset = widget.pinnedOffset;
   Offset _dragStart = Offset.zero;
   Offset _offsetAtDragStart = Offset.zero;
   late Size _size = widget.initialSize;
@@ -3764,20 +4904,437 @@ class _WordPopupState extends State<_WordPopup> {
   bool _translating = false;
   final Map<String, TapGestureRecognizer> _wordRecognizers = {};
   final ScrollController _listScroll = ScrollController();
+  final GlobalKey _popupBodyStackKey = GlobalKey();
+  final SelectableRegionRegistry _popupRegistry = SelectableRegionRegistry();
+  final ValueNotifier<double> _popupScrollShiftY = ValueNotifier<double>(0.0);
+  ReaderSelectionEndpoint? _popupAnchor;
+  ReaderSelectionEndpoint? _popupRawFocus;
+  ReaderTextSelection? _popupSelection;
+  List<SelectableBlockRef> _popupBlocksSnapshot = const <SelectableBlockRef>[];
+  List<Rect> _popupBarRects = const <Rect>[];
+  Rect? _popupStartHandleRect;
+  Rect? _popupEndHandleRect;
+  Rect? _popupLastStartHandleRect;
+  Rect? _popupLastEndHandleRect;
+  bool _popupDraggingHandle = false;
+  bool? _popupDraggingSlotIsStart;
+  ReaderSelectionEndpoint? _popupHandleFixedAnchor;
+  bool _popupBarVisible = false;
+  bool _popupBarRefreshScheduled = false;
+  Offset? _lastPopupDragGlobal;
+  Timer? _popupEdgeScrollTimer;
+
+  bool get _isPopupActivelySelecting =>
+      _popupAnchor != null ||
+      (_popupDraggingHandle && _popupHandleFixedAnchor != null);
+
+  List<SelectableBlockRef> _effectivePopupBlocks() {
+    final live = _popupRegistry.orderedBlocks;
+    if (_popupBlocksSnapshot.isEmpty) return live;
+    final byId = <String, SelectableBlockRef>{
+      for (final b in _popupBlocksSnapshot) b.id: b,
+    };
+    for (final b in live) {
+      byId[b.id] = b;
+    }
+    final merged = byId.values.toList()
+      ..sort((a, b) {
+        final cmp = a.order.compareTo(b.order);
+        if (cmp != 0) return cmp;
+        return a.sliceStart.compareTo(b.sliceStart);
+      });
+    return merged;
+  }
+
+  @override
+  void didUpdateWidget(covariant _WordPopup oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initial != widget.initial) {
+      _stopPopupEdgeScrollTimer();
+      _history.clear();
+      _current = widget.initial;
+      _saved = _current.favorite;
+      _note = _current.note;
+      _offset = widget.pinnedOffset;
+      _clearPopupSelection(notify: false);
+      _prepareForSnapshot();
+      _scrollToTop();
+    } else if (widget.pinnedOffset != null &&
+        oldWidget.pinnedOffset != widget.pinnedOffset) {
+      _offset = widget.pinnedOffset;
+    }
+  }
 
   @override
   void dispose() {
+    _stopPopupEdgeScrollTimer();
     for (final recognizer in _wordRecognizers.values) {
       recognizer.dispose();
     }
+    _popupScrollShiftY.dispose();
+    _popupRegistry.dispose();
     _listScroll.dispose();
     super.dispose();
   }
 
   TapGestureRecognizer _recognizerFor(String word) {
     return _wordRecognizers.putIfAbsent(word, () {
-      return TapGestureRecognizer()..onTap = () => _drillWord(word);
+      return TapGestureRecognizer()
+        ..onTap = () {
+          if (_popupSelection != null) {
+            _clearPopupSelection();
+            return;
+          }
+          _drillWord(word);
+        };
     });
+  }
+
+  Rect? _popupVisibleClipRect() {
+    final box =
+        _popupBodyStackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached || !box.hasSize) {
+      return null;
+    }
+    return Offset.zero & box.size;
+  }
+
+  Rect? _popupGlobalClipRect() {
+    final box =
+        _popupBodyStackKey.currentContext?.findRenderObject() as RenderBox?;
+    final local = _popupVisibleClipRect();
+    if (box == null || local == null || !box.attached) return null;
+    return Rect.fromPoints(
+      box.localToGlobal(local.topLeft),
+      box.localToGlobal(local.bottomRight),
+    );
+  }
+
+  List<Rect> _computePopupBarRects(ReaderTextSelection selection) {
+    return _popupRegistry.computeSelectionOverlayRects(
+      selection,
+      _popupBodyStackKey.currentContext,
+      clipRect: _popupVisibleClipRect(),
+    );
+  }
+
+  void _syncPopupSelectionVisuals(ReaderTextSelection? selection) {
+    _popupScrollShiftY.value = 0.0;
+    if (selection == null) {
+      _popupBarRects = const <Rect>[];
+      _popupStartHandleRect = null;
+      _popupEndHandleRect = null;
+      _popupLastStartHandleRect = null;
+      _popupLastEndHandleRect = null;
+      return;
+    }
+    _popupBarRects = _computePopupBarRects(selection);
+    final handles = _popupRegistry.computeSelectionHandleAnchorRects(
+      selection,
+      _popupBodyStackKey.currentContext,
+      clipRect: _popupVisibleClipRect(),
+    );
+    _popupStartHandleRect = handles.startRect;
+    _popupEndHandleRect = handles.endRect;
+    if (handles.startRect != null) _popupLastStartHandleRect = handles.startRect;
+    if (handles.endRect != null) _popupLastEndHandleRect = handles.endRect;
+  }
+
+  void _schedulePopupBarRefresh() {
+    if (_popupBarRefreshScheduled || _popupSelection == null) {
+      return;
+    }
+    _popupBarRefreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _popupBarRefreshScheduled = false;
+      final selection = _popupSelection;
+      if (!mounted || selection == null) return;
+      setState(() {
+        _syncPopupSelectionVisuals(selection);
+      });
+    });
+  }
+
+  void _stopPopupEdgeScrollTimer() {
+    _popupEdgeScrollTimer?.cancel();
+    _popupEdgeScrollTimer = null;
+  }
+
+  void _clearPopupSelection({bool notify = true}) {
+    _stopPopupEdgeScrollTimer();
+    if (_popupAnchor == null &&
+        _popupSelection == null &&
+        _popupBarRects.isEmpty &&
+        _popupStartHandleRect == null &&
+        _popupEndHandleRect == null &&
+        !_popupBarVisible) {
+      return;
+    }
+    void reset() {
+      _popupAnchor = null;
+      _popupRawFocus = null;
+      _popupDraggingHandle = false;
+      _popupDraggingSlotIsStart = null;
+      _popupHandleFixedAnchor = null;
+      _popupSelection = null;
+      _popupBlocksSnapshot = const <SelectableBlockRef>[];
+      _popupBarRects = const <Rect>[];
+      _popupStartHandleRect = null;
+      _popupEndHandleRect = null;
+      _popupLastStartHandleRect = null;
+      _popupLastEndHandleRect = null;
+      _popupScrollShiftY.value = 0.0;
+      _popupBarVisible = false;
+      _lastPopupDragGlobal = null;
+    }
+
+    if (notify && mounted) {
+      setState(reset);
+    } else {
+      reset();
+    }
+    _popupRegistry.setHighlight(null);
+  }
+
+  void _updatePopupActiveFocus(Offset globalPosition, {bool force = false}) {
+    final anchor = _popupDraggingHandle ? _popupHandleFixedAnchor : _popupAnchor;
+    if (anchor == null) return;
+    final endpoint = _popupRegistry.hitEndpointAt(
+      globalPosition,
+      widget.tokenRules,
+      allowNearest: true,
+      globalClipRect: _popupGlobalClipRect(),
+    );
+    if (endpoint == null) return;
+    if (!force && endpoint == _popupRawFocus) return;
+    _popupRawFocus = endpoint;
+
+    final blocks = _effectivePopupBlocks();
+    final rawSelection = ReaderTextSelection(anchor: anchor, focus: endpoint);
+    final adjusted = applySelectionPunctuationRule(
+      rawSelection,
+      blocks,
+    );
+    if (!force && adjusted == _popupSelection) return;
+    setState(() {
+      _popupBlocksSnapshot = blocks;
+      _popupSelection = adjusted;
+      _syncPopupSelectionVisuals(adjusted);
+    });
+    _popupRegistry.setHighlight(adjusted);
+  }
+
+  void _updatePopupEdgeScroll(Offset globalPosition) {
+    _lastPopupDragGlobal = globalPosition;
+    if (!_isPopupActivelySelecting || !_listScroll.hasClients) {
+      _stopPopupEdgeScrollTimer();
+      return;
+    }
+    final clip = _popupGlobalClipRect();
+    if (clip == null) return;
+    const zone = 32.0;
+    if (globalPosition.dy >= clip.top + zone &&
+        globalPosition.dy <= clip.bottom - zone) {
+      _stopPopupEdgeScrollTimer();
+      return;
+    }
+    _popupEdgeScrollTimer ??= Timer.periodic(
+      const Duration(milliseconds: 28),
+      (_) {
+        if (!mounted ||
+            !_isPopupActivelySelecting ||
+            !_listScroll.hasClients ||
+            _lastPopupDragGlobal == null) {
+          _stopPopupEdgeScrollTimer();
+          return;
+        }
+        final c = _popupGlobalClipRect();
+        final dragPos = _lastPopupDragGlobal!;
+        if (c == null) return;
+        double step = 0.0;
+        if (dragPos.dy < c.top + zone) {
+          final r = ((c.top + zone - dragPos.dy) / zone).clamp(0.15, 1.0);
+          step = -(5.0 + 9.0 * r);
+        } else if (dragPos.dy > c.bottom - zone) {
+          final r = ((dragPos.dy - (c.bottom - zone)) / zone).clamp(0.15, 1.0);
+          step = 5.0 + 9.0 * r;
+        }
+        if (step == 0.0) {
+          _stopPopupEdgeScrollTimer();
+          return;
+        }
+        final pos = _listScroll.position;
+        final nextOffset = (pos.pixels + step).clamp(
+          pos.minScrollExtent,
+          pos.maxScrollExtent,
+        );
+        if ((nextOffset - pos.pixels).abs() < 0.2) return;
+        _listScroll.jumpTo(nextOffset);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted ||
+              !_isPopupActivelySelecting ||
+              _lastPopupDragGlobal == null) {
+            return;
+          }
+          _updatePopupActiveFocus(_lastPopupDragGlobal!, force: true);
+        });
+      },
+    );
+  }
+
+  void _onPopupLongPressStart(LongPressStartDetails details) {
+    final endpoint = _popupRegistry.hitEndpointAt(
+      details.globalPosition,
+      widget.tokenRules,
+      allowNearest: false,
+      globalClipRect: _popupGlobalClipRect(),
+    );
+    if (endpoint == null) {
+      _popupAnchor = null;
+      _popupRawFocus = null;
+      return;
+    }
+    final blocks = _effectivePopupBlocks();
+    final rawSelection = ReaderTextSelection(anchor: endpoint, focus: endpoint);
+    final selection = applySelectionPunctuationRule(
+      rawSelection,
+      blocks,
+    );
+    HapticFeedback.selectionClick();
+    setState(() {
+      _popupDraggingHandle = false;
+      _popupDraggingSlotIsStart = null;
+      _popupHandleFixedAnchor = null;
+      _popupAnchor = endpoint;
+      _popupRawFocus = endpoint;
+      _popupBlocksSnapshot = blocks;
+      _popupSelection = selection;
+      _syncPopupSelectionVisuals(selection);
+      _popupBarVisible = false;
+      _lastPopupDragGlobal = details.globalPosition;
+    });
+    _popupRegistry.setHighlight(selection);
+  }
+
+  void _onPopupLongPressMoveUpdate(LongPressMoveUpdateDetails details) {
+    if (_popupAnchor == null) return;
+    _updatePopupActiveFocus(details.globalPosition);
+    _updatePopupEdgeScroll(details.globalPosition);
+  }
+
+  void _onPopupLongPressEnd(LongPressEndDetails details) {
+    _stopPopupEdgeScrollTimer();
+    if (_popupAnchor == null) return;
+    _popupAnchor = null;
+    _popupRawFocus = null;
+    _lastPopupDragGlobal = null;
+    if (_popupSelection == null) {
+      _clearPopupSelection();
+      return;
+    }
+    setState(() {
+      _syncPopupSelectionVisuals(_popupSelection);
+      _popupBarVisible = true;
+    });
+  }
+
+  void _onPopupHandleDragStart(bool isStart, DragStartDetails details) {
+    final selection = _popupSelection;
+    if (selection == null) return;
+    if (_popupScrollShiftY.value != 0.0) {
+      _syncPopupSelectionVisuals(selection);
+    }
+    final blocks = _effectivePopupBlocks();
+    final fixed = extractEdgeUnitEndpoint(
+      selection,
+      blocks,
+      widget.tokenRules,
+      fromStart: !isStart,
+    );
+    final targetGlobal = details.globalPosition - const Offset(0, 18);
+    setState(() {
+      _popupDraggingHandle = true;
+      _popupDraggingSlotIsStart = isStart;
+      _popupHandleFixedAnchor = fixed;
+      _popupRawFocus = null;
+      _popupBarVisible = false;
+      _lastPopupDragGlobal = targetGlobal;
+    });
+  }
+
+  void _onPopupHandleDragUpdate(DragUpdateDetails details) {
+    if (!_popupDraggingHandle || _popupHandleFixedAnchor == null) return;
+    final targetGlobal = details.globalPosition - const Offset(0, 18);
+    _updatePopupActiveFocus(targetGlobal);
+    _updatePopupEdgeScroll(targetGlobal);
+  }
+
+  void _onPopupHandleDragEnd() {
+    _stopPopupEdgeScrollTimer();
+    if (!_popupDraggingHandle) return;
+    _popupDraggingHandle = false;
+    _popupDraggingSlotIsStart = null;
+    _popupHandleFixedAnchor = null;
+    _popupRawFocus = null;
+    _lastPopupDragGlobal = null;
+    if (_popupSelection == null) {
+      _clearPopupSelection();
+      return;
+    }
+    setState(() {
+      _syncPopupSelectionVisuals(_popupSelection);
+      _popupBarVisible = true;
+    });
+  }
+
+  void _expandPopupSelection() {
+    final selection = _popupSelection;
+    if (selection == null) return;
+    final blocks = _effectivePopupBlocks();
+    final expanded = expandSelection(selection, blocks);
+    if (expanded == null) return;
+    setState(() {
+      _popupBlocksSnapshot = blocks;
+      _popupSelection = expanded;
+      _syncPopupSelectionVisuals(expanded);
+      _popupBarVisible = true;
+    });
+    _popupRegistry.setHighlight(expanded);
+  }
+
+  void _copyPopupSelection() {
+    final selection = _popupSelection;
+    if (selection == null) return;
+    final text = selection.extractSelectedText(_effectivePopupBlocks());
+    if (text.trim().isEmpty) return;
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
+    showAppToast(context, '已复制选中内容');
+  }
+
+  Future<void> _lookupPopupSelection() async {
+    final selection = _popupSelection;
+    if (selection == null) return;
+    final text =
+        selection.extractSelectedText(_effectivePopupBlocks()).trim();
+    _clearPopupSelection();
+    if (text.isEmpty) return;
+    await _drillWord(text, allowFallbackTranslate: true);
+  }
+
+  Future<void> _notePopupSelection() async {
+    final selection = _popupSelection;
+    if (selection == null) return;
+    final text =
+        selection.extractSelectedText(_effectivePopupBlocks()).trim();
+    if (text.isEmpty) return;
+    final next = await widget.onEditNoteForText(text);
+    if (!mounted) return;
+    if (text.toLowerCase() == headerWord.toLowerCase()) {
+      setState(() {
+        _note = next;
+        if (_note.trim().isNotEmpty) _expanded['笔记'] = true;
+      });
+    }
   }
 
   void _scrollToTop() {
@@ -3788,8 +5345,14 @@ class _WordPopupState extends State<_WordPopup> {
     });
   }
 
-  Future<void> _drillWord(String word) async {
-    final next = await widget.onLookup(word);
+  Future<void> _drillWord(
+    String word, {
+    bool allowFallbackTranslate = false,
+  }) async {
+    final next = await widget.onLookup(
+      word,
+      allowFallbackTranslate: allowFallbackTranslate,
+    );
     if (!mounted || next == null) return;
     if (next.entry.word == entry.word &&
         next.headerWord == headerWord &&
@@ -3870,6 +5433,7 @@ class _WordPopupState extends State<_WordPopup> {
   }
 
   void _prepareForSnapshot() {
+    _clearPopupSelection(notify: false);
     _expanded.clear();
     _translation = '';
     _translating = false;
@@ -3947,17 +5511,17 @@ class _WordPopupState extends State<_WordPopup> {
               child: Text('1.', style: numberStyle),
             ),
             Expanded(
-              child: Text(term.target, style: theme.textTheme.bodyLarge),
+              child: SelectableTextRegion(
+                registry: _popupRegistry,
+                blockRef: SelectableBlockRef(
+                  id: 'popup_custom_0',
+                  order: 4000,
+                  sourceText: term.target,
+                ),
+                child: Text(term.target, style: theme.textTheme.bodyLarge),
+              ),
             ),
           ],
-        ),
-        const SizedBox(height: 6),
-        SizedBox(
-          width: double.infinity,
-          child: TextButton(
-            onPressed: () => widget.onAddGlossary(headerWord),
-            child: const Text('修改当前术语条目'),
-          ),
         ),
       ],
     );
@@ -3991,21 +5555,23 @@ class _WordPopupState extends State<_WordPopup> {
                 ),
               ),
               Expanded(
-                child: Text(
-                  _translation.isEmpty ? '暂无译文' : _translation,
-                  style: theme.textTheme.bodyLarge,
-                ),
+                child: _translation.isEmpty
+                    ? Text('暂无译文', style: theme.textTheme.bodyLarge)
+                    : SelectableTextRegion(
+                        registry: _popupRegistry,
+                        blockRef: SelectableBlockRef(
+                          id: 'popup_tr_0',
+                          order: 7000,
+                          sourceText: _translation,
+                        ),
+                        child: Text(
+                          _translation,
+                          style: theme.textTheme.bodyLarge,
+                        ),
+                      ),
               ),
             ],
           ),
-        const SizedBox(height: 6),
-        SizedBox(
-          width: double.infinity,
-          child: TextButton(
-            onPressed: () => widget.onAddGlossary(headerWord),
-            child: const Text('加入术语库'),
-          ),
-        ),
       ],
     );
   }
@@ -4034,6 +5600,8 @@ class _WordPopupState extends State<_WordPopup> {
     return _linesWidget(
       [for (var i = 0; i < lines.length; i++) _DictLine(0, lines[i], i + 1)],
       theme,
+      regionPrefix: 'popup_infl',
+      orderBase: 5000,
     );
   }
 
@@ -4061,6 +5629,8 @@ class _WordPopupState extends State<_WordPopup> {
     return _linesWidget(
       [for (var i = 0; i < rows.length; i++) _DictLine(0, rows[i], i + 1)],
       theme,
+      regionPrefix: 'popup_diff',
+      orderBase: 6000,
     );
   }
 
@@ -4074,18 +5644,24 @@ class _WordPopupState extends State<_WordPopup> {
             title: option.title,
             lines: _chinese,
             theme: theme,
+            regionPrefix: 'popup_ch',
+            orderBase: 1000,
           ));
         case 'english':
           sections.add(_section(
             title: option.title,
             lines: _english,
             theme: theme,
+            regionPrefix: 'popup_en',
+            orderBase: 2000,
           ));
         case 'professional':
           sections.add(_section(
             title: option.title,
             lines: _professional,
             theme: theme,
+            regionPrefix: 'popup_pro',
+            orderBase: 3000,
           ));
         case 'custom':
           if (glossaryTerm != null) {
@@ -4168,7 +5744,12 @@ class _WordPopupState extends State<_WordPopup> {
             .join('\n'),
       );
 
-  Widget _linesWidget(List<_DictLine> lines, ThemeData theme) {
+  Widget _linesWidget(
+    List<_DictLine> lines,
+    ThemeData theme, {
+    required String regionPrefix,
+    required int orderBase,
+  }) {
     final bodyStyle = theme.textTheme.bodyLarge;
     final numberStyle = theme.textTheme.bodyLarge?.copyWith(
       color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
@@ -4176,28 +5757,36 @@ class _WordPopupState extends State<_WordPopup> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final line in lines)
+        for (var i = 0; i < lines.length; i++)
           Padding(
             padding: EdgeInsets.only(
-              left: line.depth * 16,
+              left: lines[i].depth * 16,
               bottom: 5,
             ),
-            child: line.depth == 0
+            child: lines[i].depth == 0
                 ? Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       SizedBox(
                         width: 26,
                         child: Text(
-                          '${line.number ?? 1}.',
+                          '${lines[i].number ?? 1}.',
                           style: numberStyle,
                         ),
                       ),
                       Expanded(
-                        child: Text.rich(
-                          TextSpan(
-                            style: bodyStyle,
-                            children: _clickableSpans(line.text, bodyStyle),
+                        child: SelectableTextRegion(
+                          registry: _popupRegistry,
+                          blockRef: SelectableBlockRef(
+                            id: '${regionPrefix}_$i',
+                            order: orderBase + i,
+                            sourceText: lines[i].text,
+                          ),
+                          child: Text.rich(
+                            TextSpan(
+                              style: bodyStyle,
+                              children: _clickableSpans(lines[i].text, bodyStyle),
+                            ),
                           ),
                         ),
                       ),
@@ -4208,10 +5797,18 @@ class _WordPopupState extends State<_WordPopup> {
                     children: [
                       Text('•  ', style: numberStyle),
                       Expanded(
-                        child: Text.rich(
-                          TextSpan(
-                            style: bodyStyle,
-                            children: _clickableSpans(line.text, bodyStyle),
+                        child: SelectableTextRegion(
+                          registry: _popupRegistry,
+                          blockRef: SelectableBlockRef(
+                            id: '${regionPrefix}_$i',
+                            order: orderBase + i,
+                            sourceText: lines[i].text,
+                          ),
+                          child: Text.rich(
+                            TextSpan(
+                              style: bodyStyle,
+                              children: _clickableSpans(lines[i].text, bodyStyle),
+                            ),
                           ),
                         ),
                       ),
@@ -4226,6 +5823,8 @@ class _WordPopupState extends State<_WordPopup> {
     required String title,
     required List<_DictLine> lines,
     required ThemeData theme,
+    String regionPrefix = '',
+    int orderBase = 0,
     Widget? customBody,
     bool alwaysShow = false,
   }) {
@@ -4239,7 +5838,12 @@ class _WordPopupState extends State<_WordPopup> {
         Material(
           color: theme.colorScheme.surfaceContainerHigh,
           child: InkWell(
-            onTap: () => setState(() => _expanded[title] = !expanded),
+            onTap: () {
+              setState(() => _expanded[title] = !expanded);
+              if (_popupSelection != null) {
+                _schedulePopupBarRefresh();
+              }
+            },
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 14),
               child: Row(
@@ -4263,7 +5867,13 @@ class _WordPopupState extends State<_WordPopup> {
         if (expanded)
           Padding(
             padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
-            child: customBody ?? _linesWidget(lines, theme),
+            child: customBody ??
+                _linesWidget(
+                  lines,
+                  theme,
+                  regionPrefix: regionPrefix,
+                  orderBase: orderBase,
+                ),
           ),
         const Divider(height: 1),
       ],
@@ -4282,14 +5892,20 @@ class _WordPopupState extends State<_WordPopup> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final safePad = MediaQuery.paddingOf(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxWidth = constraints.maxWidth;
         final maxHeight = constraints.maxHeight;
         final width = _size.width.clamp(240.0, (maxWidth - 16).clamp(240.0, 420.0));
         final height = _size.height.clamp(140.0, maxHeight * 0.4);
-        final maxX = maxWidth - width - 8;
-        final maxY = maxHeight - height - 8;
+        final minX = 8.0;
+        final maxX = (maxWidth - width - 8.0) < minX
+            ? minX
+            : (maxWidth - width - 8.0);
+        final minY = safePad.top + 8.0;
+        final rawMaxY = maxHeight - safePad.bottom - height - 8.0;
+        final maxY = rawMaxY < minY ? minY : rawMaxY;
         final gap = (widget.fontSize * 2.5).clamp(40.0, 120.0);
         final initial = _offset ??
             () {
@@ -4299,14 +5915,14 @@ class _WordPopupState extends State<_WordPopup> {
                   : widget.tapPosition.dy - estimate - gap;
               final left = widget.tapPosition.dx - width / 2;
               return Offset(
-                left.clamp(8.0, maxX < 8 ? 8.0 : maxX),
-                top.clamp(8.0, maxY < 8 ? 8.0 : maxY),
+                left.clamp(minX, maxX),
+                top.clamp(minY, maxY),
               );
             }();
         _offset ??= initial;
         final offset = Offset(
-          _offset!.dx.clamp(8.0, maxX < 8 ? 8.0 : maxX),
-          _offset!.dy.clamp(8.0, maxY < 8 ? 8.0 : maxY),
+          _offset!.dx.clamp(minX, maxX),
+          _offset!.dy.clamp(minY, maxY),
         );
 
         return Stack(
@@ -4330,110 +5946,210 @@ class _WordPopupState extends State<_WordPopup> {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(12),
-                  child: Stack(
+                  child: Column(
                     children: [
-                      Column(
-                        children: [
-                          GestureDetector(
-                            onPanStart: (details) {
-                              _dragStart = details.globalPosition;
-                              _offsetAtDragStart = offset;
-                            },
-                            onPanUpdate: (details) {
-                              final next = _offsetAtDragStart +
-                                  (details.globalPosition - _dragStart);
-                              setState(() => _offset = next);
-                            },
-                            child: Container(
-                              color: theme.colorScheme.surfaceContainerHighest,
-                              padding:
-                                  const EdgeInsets.fromLTRB(12, 8, 8, 8),
-                              child: Row(
-                                children: [
-                                  if (_history.isNotEmpty)
-                                    IconButton(
-                                      tooltip: '返回上一层',
-                                      visualDensity: VisualDensity.compact,
-                                      onPressed: _goBackLookup,
-                                      icon: const Icon(Icons.arrow_back, size: 20),
-                                    ),
-                                  Expanded(
-                                    child: InkWell(
-                                      onTap: _drillDown,
-                                      child: Text(
-                                        headerWord,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.headlineSmall
-                                            ?.copyWith(
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
+                      GestureDetector(
+                        onPanStart: (details) {
+                          _dragStart = details.globalPosition;
+                          _offsetAtDragStart = offset;
+                        },
+                        onPanUpdate: (details) {
+                          final raw = _offsetAtDragStart +
+                              (details.globalPosition - _dragStart);
+                          final clamped = Offset(
+                            raw.dx.clamp(minX, maxX),
+                            raw.dy.clamp(minY, maxY),
+                          );
+                          setState(() => _offset = clamped);
+                          widget.onPositionChanged?.call(clamped);
+                        },
+                        child: Container(
+                          color: theme.colorScheme.surfaceContainerHighest,
+                          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                          child: Row(
+                            children: [
+                              if (_history.isNotEmpty)
+                                IconButton(
+                                  tooltip: '返回上一层',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: _goBackLookup,
+                                  icon: const Icon(Icons.arrow_back, size: 20),
+                                ),
+                              Expanded(
+                                child: InkWell(
+                                  onTap: _drillDown,
+                                  child: FadingBottomEllipsisText(
+                                    text: headerWord,
+                                    style: theme.textTheme.headlineSmall
+                                        ?.copyWith(
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                  if (entry.phonetic.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(right: 6),
-                                      child: Text(
-                                        '/${entry.phonetic}/',
-                                        style:
-                                            theme.textTheme.bodyMedium?.copyWith(
-                                          color: theme
-                                              .colorScheme.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ),
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    onPressed: () async {
-                                      final next = await widget
-                                          .onToggleFavorite(entry, headerWord, _saved);
-                                      if (mounted) {
-                                        setState(() => _saved = next);
-                                      }
-                                    },
-                                    icon: Icon(
-                                      _saved
-                                          ? Icons.bookmark
-                                          : Icons.bookmark_border,
-                                    ),
-                                  ),
-                                ],
+                                ),
                               ),
-                            ),
+                              if (entry.phonetic.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: Text(
+                                    '/${entry.phonetic}/',
+                                    style:
+                                        theme.textTheme.bodyMedium?.copyWith(
+                                      color:
+                                          theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              IconButton(
+                                tooltip: glossaryTerm != null
+                                    ? '修改当前术语条目'
+                                    : '加入术语库',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () =>
+                                    widget.onAddGlossary(headerWord),
+                                icon: Icon(
+                                  glossaryTerm != null
+                                      ? Icons.account_tree_rounded
+                                      : Icons.account_tree_outlined,
+                                  size: 20,
+                                  color: glossaryTerm != null
+                                      ? theme.colorScheme.primary
+                                      : null,
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: _saved ? '取消收藏' : '收藏',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () async {
+                                  final next = await widget.onToggleFavorite(
+                                      entry, headerWord, _saved);
+                                  if (mounted) {
+                                    setState(() => _saved = next);
+                                  }
+                                },
+                                icon: Icon(
+                                  _saved
+                                      ? Icons.bookmark
+                                      : Icons.bookmark_border,
+                                ),
+                              ),
+                            ],
                           ),
-                          Expanded(
-                            child: ListView(
-                              controller: _listScroll,
-                              padding: const EdgeInsets.only(bottom: 38),
-                              children: _buildSections(theme),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
-                      Positioned(
-                        right: 0,
-                        bottom: 0,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onPanUpdate: (details) {
-                            setState(() {
-                              _size = Size(
-                                (_size.width + details.delta.dx)
-                                    .clamp(240.0, 420.0),
-                                (_size.height + details.delta.dy)
-                                    .clamp(140.0, maxHeight * 0.4),
-                              );
-                            });
-                          },
-                          onPanEnd: (_) => widget.onSizeChanged(_size),
-                          child: Padding(
-                            padding: const EdgeInsets.all(6),
-                            child: Icon(
-                              Icons.open_in_full,
-                              size: 16,
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
+                      Expanded(
+                        child: ClipRect(
+                          child: Stack(
+                            key: _popupBodyStackKey,
+                            children: [
+                              NotificationListener<ScrollNotification>(
+                                onNotification: (notification) {
+                                  if (notification is ScrollUpdateNotification &&
+                                      _popupSelection != null &&
+                                      !_isPopupActivelySelecting) {
+                                    final delta = notification.scrollDelta;
+                                    if (delta != null && delta != 0.0) {
+                                      _popupScrollShiftY.value -= delta;
+                                      final mountedIds = {
+                                        for (final b
+                                            in _popupRegistry.orderedBlocks)
+                                          b.id,
+                                      };
+                                      final sel = _popupSelection!;
+                                      final startMissingMounted =
+                                          _popupStartHandleRect == null &&
+                                              mountedIds
+                                                  .contains(sel.first.blockId);
+                                      final endMissingMounted =
+                                          _popupEndHandleRect == null &&
+                                              mountedIds
+                                                  .contains(sel.last.blockId);
+                                      if (startMissingMounted ||
+                                          endMissingMounted) {
+                                        _schedulePopupBarRefresh();
+                                      }
+                                    }
+                                  } else if (notification
+                                          is ScrollEndNotification &&
+                                      _popupSelection != null &&
+                                      !_isPopupActivelySelecting) {
+                                    _schedulePopupBarRefresh();
+                                  }
+                                  return false;
+                                },
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.translucent,
+                                  onTapUp: (_) => _clearPopupSelection(),
+                                  onLongPressStart: _onPopupLongPressStart,
+                                  onLongPressMoveUpdate:
+                                      _onPopupLongPressMoveUpdate,
+                                  onLongPressEnd: _onPopupLongPressEnd,
+                                  onLongPressCancel: () {
+                                    _popupAnchor = null;
+                                    _popupRawFocus = null;
+                                  },
+                                  child: ListView(
+                                    controller: _listScroll,
+                                    padding: const EdgeInsets.only(bottom: 38),
+                                    children: _buildSections(theme),
+                                  ),
+                                ),
+                              ),
+                              if (_popupSelection != null &&
+                                  _popupAnchor == null)
+                                Positioned.fill(
+                                  child: ValueListenableBuilder<double>(
+                                    valueListenable: _popupScrollShiftY,
+                                    builder: (context, scrollDy, _) {
+                                      final dy = _popupDraggingHandle
+                                          ? 0.0
+                                          : scrollDy;
+                                      return Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          _buildPopupSelectionHandle(
+                                            context,
+                                            isStart: true,
+                                            dy: dy,
+                                          ),
+                                          _buildPopupSelectionHandle(
+                                            context,
+                                            isStart: false,
+                                            dy: dy,
+                                          ),
+                                        ],
+                                      );
+                                    },
+                                  ),
+                                ),
+                              Positioned(
+                                right: 0,
+                                bottom: 0,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onPanUpdate: (details) {
+                                    setState(() {
+                                      _size = Size(
+                                        (_size.width + details.delta.dx)
+                                            .clamp(240.0, 420.0),
+                                        (_size.height + details.delta.dy)
+                                            .clamp(140.0, maxHeight * 0.4),
+                                      );
+                                    });
+                                    _schedulePopupBarRefresh();
+                                  },
+                                  onPanEnd: (_) => widget.onSizeChanged(_size),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(6),
+                                    child: Icon(
+                                      Icons.open_in_full,
+                                      size: 16,
+                                      color:
+                                          theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -4442,31 +6158,123 @@ class _WordPopupState extends State<_WordPopup> {
                 ),
               ),
             ),
+            if (_popupBarVisible &&
+                _popupSelection != null &&
+                !_isPopupActivelySelecting)
+              Builder(
+                builder: (context) {
+                  final blocks = _effectivePopupBlocks();
+                  final selectedText =
+                      _popupSelection!.extractSelectedText(blocks);
+                  final canExpand =
+                      canExpandSelection(_popupSelection!, blocks);
+                  final canLookup = isSelectionLookupEligible(selectedText);
+                  final pos = computePopupExternalBarPosition(
+                    popupRect: Rect.fromLTWH(
+                      offset.dx,
+                      offset.dy,
+                      width,
+                      height,
+                    ),
+                    screenSize: Size(maxWidth, maxHeight),
+                    barSize: SelectionActionBar.estimateSize(
+                      showExpand: canExpand,
+                      showLookup: canLookup,
+                    ),
+                    safePadding: MediaQuery.paddingOf(context),
+                  );
+                  return Positioned(
+                    left: pos.dx,
+                    top: pos.dy,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {},
+                      child: SelectionActionBar(
+                        onCopy: _copyPopupSelection,
+                        onExpand: canExpand ? _expandPopupSelection : null,
+                        onLookup: canLookup
+                            ? () => unawaited(_lookupPopupSelection())
+                            : null,
+                        onNote: () => unawaited(_notePopupSelection()),
+                      ),
+                    ),
+                  );
+                },
+              ),
           ],
         );
       },
     );
   }
+
+  Widget _buildPopupSelectionHandle(
+    BuildContext context, {
+    required bool isStart,
+    required double dy,
+  }) {
+    final liveRect = isStart ? _popupStartHandleRect : _popupEndHandleRect;
+    final holdingThisSlot =
+        _popupDraggingHandle && _popupDraggingSlotIsStart == isStart;
+    final effectiveRect = liveRect ??
+        (holdingThisSlot
+            ? (isStart
+                ? _popupLastStartHandleRect
+                : _popupLastEndHandleRect)
+            : null);
+    if (effectiveRect == null) return const SizedBox.shrink();
+
+    final pos = SelectionDragHandle.positionForAnchor(
+      anchorRect: effectiveRect,
+      isStart: isStart,
+    );
+    final handleDy = holdingThisSlot ? 0.0 : dy;
+    return Positioned(
+      key: ValueKey(isStart ? 'popup_handle_start' : 'popup_handle_end'),
+      left: pos.dx,
+      top: pos.dy + handleDy,
+      child: Visibility(
+        visible: liveRect != null,
+        maintainState: true,
+        maintainAnimation: true,
+        maintainSize: true,
+        child: SelectionDragHandle(
+          isStart: isStart,
+          color: Theme.of(context).colorScheme.primary,
+          onPanStart: (d) => _onPopupHandleDragStart(isStart, d),
+          onPanUpdate: _onPopupHandleDragUpdate,
+          onPanEnd: (_) => _onPopupHandleDragEnd(),
+          onPanCancel: _onPopupHandleDragEnd,
+        ),
+      ),
+    );
+  }
 }
 
-class _WordHighlightPainter extends CustomPainter {
-  _WordHighlightPainter({required this.rects, required this.color});
+class _MarginClipper extends CustomClipper<Rect> {
+  const _MarginClipper({
+    this.left = 0,
+    this.top = 0,
+    this.right = 0,
+    this.bottom = 0,
+  });
 
-  final List<Rect> rects;
-  final Color color;
+  final double left;
+  final double top;
+  final double right;
+  final double bottom;
 
   @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = color;
-    for (final rect in rects) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, const Radius.circular(3)),
-        paint,
+  Rect getClip(Size size) => Rect.fromLTRB(
+        left,
+        top,
+        (size.width - right).clamp(left, size.width),
+        (size.height - bottom).clamp(top, size.height),
       );
-    }
-  }
 
   @override
-  bool shouldRepaint(_WordHighlightPainter oldDelegate) =>
-      oldDelegate.rects != rects || oldDelegate.color != color;
+  bool shouldReclip(_MarginClipper oldClipper) =>
+      oldClipper.left != left ||
+      oldClipper.top != top ||
+      oldClipper.right != right ||
+      oldClipper.bottom != bottom;
 }

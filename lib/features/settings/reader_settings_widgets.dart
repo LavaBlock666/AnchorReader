@@ -128,6 +128,8 @@ class ReaderReadingSettingsSection extends StatefulWidget {
     required this.onEdgeLeftNextChanged,
     required this.toolbarHideSeconds,
     required this.onToolbarHideSecondsChanged,
+    this.quickLookup = true,
+    this.onQuickLookupChanged,
   });
 
   final String themeId;
@@ -153,6 +155,8 @@ class ReaderReadingSettingsSection extends StatefulWidget {
   final ValueChanged<bool> onEdgeLeftNextChanged;
   final double toolbarHideSeconds;
   final ValueChanged<double> onToolbarHideSecondsChanged;
+  final bool quickLookup;
+  final ValueChanged<bool>? onQuickLookupChanged;
 
   @override
   State<ReaderReadingSettingsSection> createState() =>
@@ -331,6 +335,12 @@ class _ReaderReadingSettingsSectionState
         const Divider(),
         Text('操作', style: theme.textTheme.titleSmall),
         const SizedBox(height: 4),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('快捷查词'),
+          value: widget.quickLookup,
+          onChanged: widget.onQuickLookupChanged,
+        ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('上下滚动'),

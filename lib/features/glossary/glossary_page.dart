@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/widgets/app_segmented_button.dart';
+import '../../core/widgets/app_toast.dart';
 import '../../data/repositories/glossary_repository.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/term_type.dart';
@@ -57,14 +58,10 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
         draft: result.draft,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('术语已保存，后续翻译立即生效。')),
-      );
+      showAppToast(context, '术语已保存，后续翻译立即生效。');
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('保存失败：$error')),
-      );
+      showAppToast(context, '保存失败：$error');
     }
   }
 

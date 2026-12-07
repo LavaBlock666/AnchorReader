@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/palette.dart';
 import '../../app/providers.dart';
+import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/fixed_viewport.dart';
 import '../../core/db/app_database.dart';
 import '../../data/models/shelf_book.dart';
@@ -44,9 +45,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       }
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('内置样书准备失败：$error')),
-      );
+      showAppToast(context, '内置样书准备失败：$error');
     }
   }
 
@@ -57,14 +56,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       if (picked == null) return;
       final book = await ref.read(bookRepositoryProvider).importPicked(picked);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已导入：${book.title}')),
-      );
+      showAppToast(context, '已导入：${book.title}');
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('导入失败：$error')),
-      );
+      showAppToast(context, '导入失败：$error');
     } finally {
       if (mounted) setState(() => _importing = false);
     }
@@ -76,9 +71,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final sample = await repository.findSampleBook();
     if (sample == null) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('内置样书不可用。')),
-      );
+      showAppToast(context, '内置样书不可用。');
       return;
     }
     await ref.read(glossaryRepositoryProvider).ensureSampleTerms(sample.id);
@@ -160,9 +153,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       return await ref.read(bookRepositoryProvider).createCollection(name);
     } catch (error) {
       if (!mounted) return null;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('创建合集失败：$error')),
-      );
+      showAppToast(context, '创建合集失败：$error');
       return null;
     }
   }
@@ -273,9 +264,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     if (confirmed != true) return;
     await ref.read(bookRepositoryProvider).deleteBook(book.id);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已从书架删除《${book.title}》')),
-    );
+    showAppToast(context, '已从书架删除《${book.title}》');
   }
 
   @override

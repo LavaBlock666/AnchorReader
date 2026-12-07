@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/widgets/app_toast.dart';
 import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
 import '../../data/services/dictionary_service.dart';
@@ -104,9 +105,7 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
     }
     await _loadInfo(rows);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已更新 $updated 个词条（未查到的保留原释义）')),
-    );
+    showAppToast(context, '已更新 $updated 个词条（未查到的保留原释义）');
   }
 
   String _subtitleFor(WordFavoriteRow row) {

@@ -76,9 +76,10 @@ void main() {
       expect(find.byIcon(Icons.format_align_left_rounded), findsOneWidget);
       expect(find.byIcon(Icons.translate_rounded), findsOneWidget);
 
-      // 阅读 contains 显示 & 操作 sections, compact 字体 dropdown, and excludes 翻译模式.
+      // 阅读 contains 显示 & 操作 sections, compact 字体 dropdown, 快捷查词, and excludes 翻译模式.
       expect(find.text('显示'), findsOneWidget);
       expect(find.text('操作'), findsOneWidget);
+      expect(find.text('快捷查词'), findsOneWidget);
       expect(find.text('字体'), findsOneWidget);
       final fontDropdown = tester.widget<DropdownButton<ReaderFontFamily>>(
         find.byType(DropdownButton<ReaderFontFamily>),
@@ -121,6 +122,7 @@ void main() {
     await repo.setHideTranslations(true);
     await repo.setTranslationQueueSize(7);
     await repo.setKeepTranslationTogether(false);
+    await repo.setQuickLookup(false);
     await repo.setTranslationMode('book-1', true);
     await Future<void>.delayed(const Duration(milliseconds: 50));
 
@@ -134,6 +136,7 @@ void main() {
     expect(latest.hideTranslations, isTrue);
     expect(latest.translationQueueSize, 7);
     expect(latest.keepTranslationTogether, isFalse);
+    expect(latest.quickLookup, isFalse);
     expect(latest.translationMode, isTrue);
 
     await repo.setGlobalTranslationMode(false);

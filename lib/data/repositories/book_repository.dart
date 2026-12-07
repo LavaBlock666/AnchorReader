@@ -49,6 +49,7 @@ class BookRepository {
   static const _hideTranslationsKey = ReaderPreferences.hideTranslationsKey;
   static const _translationQueueSizeKey =
       ReaderPreferences.translationQueueSizeKey;
+  static const _quickLookupKey = ReaderPreferences.quickLookupKey;
 
   Stream<List<ShelfBook>> watchShelf() {
     final query = _db.select(_db.books).join([
@@ -350,6 +351,12 @@ class BookRepository {
 
   Future<void> setEdgeLeftNext(bool value) =>
       _db.setSetting(_edgeLeftNextKey, value ? '1' : '0');
+
+  Future<bool> getQuickLookup() async =>
+      await _db.setting(_quickLookupKey) != '0';
+
+  Future<void> setQuickLookup(bool value) =>
+      _db.setSetting(_quickLookupKey, value ? '1' : '0');
 
   Future<bool> getGlobalTranslationMode() async =>
       await _db.setting(_translationModeKey) == '1';

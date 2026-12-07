@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
+import '../../core/widgets/app_toast.dart';
 import '../../data/services/lookup_token_rules_store.dart';
 import '../../data/services/model_manager.dart';
 import '../../domain/reader/reader_preferences.dart';
@@ -48,14 +49,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (showFeedback) {
       future.then((status) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              status.parseError == null
-                  ? '已重新加载 Token 规则（${status.rules.totalRuleCount} 条）'
-                  : '模板格式错误，已回退默认：${status.parseError}',
-            ),
-          ),
+        showAppToast(
+          context,
+          status.parseError == null
+              ? '已重新加载 Token 规则（${status.rules.totalRuleCount} 条）'
+              : '模板格式错误，已回退默认：${status.parseError}',
         );
       });
     }
@@ -68,16 +66,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           await ref.read(lookupTokenRulesStoreProvider).importFromFile();
       if (!mounted || status == null) return;
       _reloadTokenRules();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Token 规则已导入（${status.rules.totalRuleCount} 条）'),
-        ),
-      );
+      showAppToast(context, 'Token 规则已导入（${status.rules.totalRuleCount} 条）');
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('导入失败：$error')),
-      );
+      showAppToast(context, '导入失败：$error');
     } finally {
       if (mounted) setState(() => _updatingRules = false);
     }
@@ -90,16 +82,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           await ref.read(lookupTokenRulesStoreProvider).resetToDefault();
       if (!mounted) return;
       _reloadTokenRules();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('已恢复默认 Token 规则（${status.rules.totalRuleCount} 条）'),
-        ),
-      );
+      showAppToast(context, '已恢复默认 Token 规则（${status.rules.totalRuleCount} 条）');
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('恢复默认失败：$error')),
-      );
+      showAppToast(context, '恢复默认失败：$error');
     } finally {
       if (mounted) setState(() => _updatingRules = false);
     }
@@ -115,9 +101,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     if (!mounted) return;
     _reloadTokenRules();
     if (saved == true) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Token 规则已保存并生效')),
-      );
+      showAppToast(context, 'Token 规则已保存并生效');
     }
   }
 
@@ -128,14 +112,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       if (!mounted) return;
       if (file == null) return;
       _refresh();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('模型已导入：${file.path}')),
-      );
+      showAppToast(context, '模型已导入：${file.path}');
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('模型导入失败：$error')),
-      );
+      showAppToast(context, '模型导入失败：$error');
     } finally {
       if (mounted) setState(() => _importing = false);
     }
@@ -200,6 +180,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           onEdgeLeftNextChanged: repo.setEdgeLeftNext,
           toolbarHideSeconds: prefs.toolbarHideSeconds,
           onToolbarHideSecondsChanged: repo.setToolbarHideSeconds,
+          quickLookup: prefs.quickLookup,
+          onQuickLookupChanged: repo.setQuickLookup,
         ),
       ],
     );
@@ -316,9 +298,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               Clipboard.setData(
                                 ClipboardData(text: rulesStatus.file.path),
                               );
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('路径已复制')),
-                              );
+                              showAppToast(context, '路径已复制');
                             },
                             icon: const Icon(Icons.copy_rounded),
                             label: const Text('复制路径'),
@@ -403,9 +383,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               Clipboard.setData(
                                 ClipboardData(text: status.file.path),
                               );
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('路径已复制')),
-                              );
+                              showAppToast(context, '路径已复制');
                             },
                             icon: const Icon(Icons.copy_rounded),
                             label: const Text('复制路径'),
