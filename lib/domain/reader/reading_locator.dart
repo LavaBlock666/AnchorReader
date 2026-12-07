@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../features/reader/chapter_paginator.dart';
 import 'first_line_indent.dart';
+import 'hyphenator.dart';
 
 /// Persisted reading position anchored to chapter, block, character offset,
 /// and (optionally) intra-block pixel offset for scroll calibration.
@@ -184,13 +185,17 @@ ScrollIntraBlockOffset measureScrollOffset({
   required double maxWidth,
   required double indentEm,
   required double scrolledPixelsInText,
+  String? displayText,
+  TextAlign textAlign = TextAlign.start,
 }) {
   if (text.isEmpty || maxWidth <= 20 || scrolledPixelsInText <= 0.5) {
     return const ScrollIntraBlockOffset(offset: 0, pixel: 0);
   }
+  final rendered = displayText ?? text;
   final indent = firstLineIndentText(indentEm);
   final painter = TextPainter(
-    text: TextSpan(text: '$indent$text', style: style),
+    text: TextSpan(text: '$indent$rendered', style: style),
+    textAlign: textAlign,
     textDirection: TextDirection.ltr,
     maxLines: null,
   )..layout(maxWidth: maxWidth);
@@ -225,7 +230,11 @@ ScrollIntraBlockOffset measureScrollOffset({
     Offset(0, selectedTop + selectedHeight / 2),
   );
   final range = painter.getLineBoundary(position);
-  final charOffset = (range.start - indent.length).clamp(0, text.length);
+  final displayOffset = (range.start - indent.length).clamp(0, rendered.length);
+  final charOffset = displayText == null
+      ? displayOffset
+      : displayOffsetToOriginal(displayText, displayOffset)
+          .clamp(0, text.length);
   final clampedPixel = scrolledPixelsInText
       .round()
       .clamp(0, painter.height.ceil().clamp(0, 1 << 30));
@@ -240,18 +249,30 @@ double measurePixelForOffset({
   required double maxWidth,
   required double indentEm,
   required int charOffset,
+  String? displayText,
+  TextAlign textAlign = TextAlign.start,
 }) {
   if (text.isEmpty || maxWidth <= 20 || charOffset <= 0) return 0;
+  final rendered = displayText ?? text;
   final indent = firstLineIndentText(indentEm);
   final painter = TextPainter(
-    text: TextSpan(text: '$indent$text', style: style),
+    text: TextSpan(text: '$indent$rendered', style: style),
+    textAlign: textAlign,
     textDirection: TextDirection.ltr,
     maxLines: null,
   )..layout(maxWidth: maxWidth);
   final metrics = painter.computeLineMetrics();
   if (metrics.isEmpty) return 0;
 
-  final target = (charOffset + indent.length).clamp(0, indent.length + text.length);
+  final displayCharOffset = displayText == null
+      ? charOffset
+      : originalOffsetToDisplay(
+          displayText,
+          charOffset,
+          preferAfterSoftHyphen: true,
+        );
+  final target =
+      (displayCharOffset + indent.length).clamp(0, indent.length + rendered.length);
   var y = 0.0;
   for (var i = 0; i < metrics.length; i++) {
     final metric = metrics[i];

@@ -216,7 +216,7 @@ class TypographyControls extends StatelessWidget {
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('英文连字符'),
-          subtitle: const Text('需要英文连字符词典；P1.4.4 接入'),
+          subtitle: const Text('英文长词软连字符断行（内置 en_US 词典）'),
           value: settings.hyphenation,
           onChanged: (value) =>
               onChanged(settings.copyWith(hyphenation: value)),

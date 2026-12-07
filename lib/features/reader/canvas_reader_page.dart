@@ -24,6 +24,7 @@ import '../../data/services/translation_queue.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/first_line_indent.dart';
+import '../../domain/reader/hyphenator.dart';
 import '../../domain/reader/reader_interaction.dart';
 import '../../domain/reader/lookup_menu.dart';
 import '../../domain/reader/reading_locator.dart';
@@ -111,6 +112,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   List<Rect> _wordHighlightRects = const <Rect>[];
   LookupMenuConfig _lookupMenus = LookupMenuConfig.initial();
   TypographySettings _typography = TypographySettings.defaults;
+  Hyphenator? _hyphenator;
   Size _lookupSize = const Size(340, 320);
   double _brightness = -1;
   bool _toolbarVisible = true;
@@ -468,6 +470,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         maxWidth: _scrollTextWidthForBlock(block, _lastScrollViewportWidth),
         indentEm: _indentEmForBlock(block),
         scrolledPixelsInText: scrolledInText,
+        displayText: _displayTextForBlock(block),
+        textAlign: _alignForBlock(block),
       );
       return ReadingLocator(
         chapter: chapterIndex,
@@ -629,19 +633,35 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (paragraph == null) return null;
     final local = paragraph.globalToLocal(globalPosition);
     final position = paragraph.getPositionForOffset(local);
-    // 首行缩进使用 Unicode 空格，映射回原文时要减去缩进字符数。
-    final paragraphOffset =
-        position.offset - leadingIndentChars + sliceStart;
+    final renderedPlain = paragraph.text.toPlainText();
+    final safeIndent = leadingIndentChars.clamp(0, renderedPlain.length);
+    final sliceDisplay = renderedPlain.substring(safeIndent);
+    // 首行缩进使用 Unicode 空格，映射回原文时要减去缩进字符数，再把软连字符偏移还原到原文。
+    final localDisplayOffset =
+        (position.offset - safeIndent).clamp(0, sliceDisplay.length);
+    final localOrigOffset =
+        displayOffsetToOriginal(sliceDisplay, localDisplayOffset);
+    final paragraphOffset = sliceStart + localOrigOffset;
     final range = _wordRangeAtOffset(fullText, paragraphOffset);
     if (range == null) return null;
     final word = fullText.substring(range.start, range.end);
     if (!RegExp('[A-Za-z]').hasMatch(word)) return null;
 
+    final base = originalOffsetToDisplay(
+          sliceDisplay,
+          (range.start - sliceStart).clamp(0, fullText.length),
+          preferAfterSoftHyphen: true,
+        ) +
+        safeIndent;
+    final extent = originalOffsetToDisplay(
+          sliceDisplay,
+          (range.end - sliceStart).clamp(0, fullText.length),
+          preferAfterSoftHyphen: false,
+        ) +
+        safeIndent;
     final selection = TextSelection(
-      baseOffset: (range.start - sliceStart + leadingIndentChars)
-          .clamp(0, fullText.length + leadingIndentChars),
-      extentOffset: (range.end - sliceStart + leadingIndentChars)
-          .clamp(0, fullText.length + leadingIndentChars),
+      baseOffset: base.clamp(0, renderedPlain.length),
+      extentOffset: extent.clamp(0, renderedPlain.length),
     );
     final boxes = paragraph.getBoxesForSelection(selection);
     final overlayBox =
@@ -1370,6 +1390,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _typography = values[14] as TypographySettings;
         _interactionLoaded = true;
       });
+      if (_typography.hyphenation) {
+        _ensureHyphenatorLoaded();
+      }
       if (_brightness >= 0) {
         unawaited(_setBrightness(_brightness));
       }
@@ -1508,10 +1531,35 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return Color(preset.translation);
   }
 
+  void _ensureHyphenatorLoaded() {
+    if (_hyphenator != null) return;
+    final shared = Hyphenator.shared;
+    if (shared != null) {
+      _hyphenator = shared;
+      return;
+    }
+    unawaited(Hyphenator.loadBundled().then((loaded) {
+      if (!mounted) return;
+      final shouldReflow = _typography.hyphenation;
+      final locator = shouldReflow ? _captureLocator() : null;
+      setState(() {
+        _hyphenator = loaded;
+        if (shouldReflow && locator != null) {
+          _pendingLocator = locator;
+          if (!_verticalScroll) _fontRestoreLocator = locator;
+          _pagingRevision = -1;
+        }
+      });
+    }));
+  }
+
   Future<void> _updateTypography(TypographySettings settings) async {
     final locator = _captureLocator();
     if (_readyToSave) {
       unawaited(_saveLocator(locator));
+    }
+    if (settings.hyphenation) {
+      _ensureHyphenatorLoaded();
     }
     setState(() {
       _typography = settings;
@@ -2048,6 +2096,8 @@ if (settingsSection == 1) ...[
         maxWidth: _scrollTextWidthForBlock(block, viewportWidth),
         indentEm: _indentEmForBlock(block),
         charOffset: locator.offset,
+        displayText: _displayTextForBlock(block),
+        textAlign: _alignForBlock(block),
       );
       final totalPixel = textPixel > 0 ? topPadding + textPixel : 0.0;
       return scrollAlignmentForPixel(
@@ -2179,12 +2229,7 @@ if (settingsSection == 1) ...[
           ? _originalColor
           : Color(block.colorValue!),
     );
-    final align = switch (block.align) {
-      'center' => TextAlign.center,
-      'right' => TextAlign.end,
-      'justify' => TextAlign.justify,
-      _ => block.centered ? TextAlign.center : TextAlign.start,
-    };
+    final align = _alignForBlock(block);
     Widget content;
     switch (block.type) {
       case EpubBlockType.heading:
@@ -2223,7 +2268,10 @@ if (settingsSection == 1) ...[
         content = Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('• ', style: base),
+            if (firstFragment)
+              Text('• ', style: base)
+            else
+              SizedBox(width: _fontSize * 0.8),
             Expanded(
               child: _richText(
                 block,
@@ -2368,6 +2416,7 @@ if (settingsSection == 1) ...[
                     text: translation,
                     style: theme.textTheme.bodyMedium?.copyWith(
                       height: 1.6,
+                      fontFamily: _readerFontFamily,
                       color: _translationColor,
                     ),
                     onTap: () => unawaited(_retranslate(locator, block.text)),
@@ -2400,10 +2449,13 @@ if (settingsSection == 1) ...[
     bool indent = true,
     double firstLineIndentEm = 0,
   }) {
+    final hyphenate = _shouldHyphenateBlock(block);
     if (block.inlines.isEmpty) {
+      final displayFull = _displayTextForBlock(block);
       final text = length == null
-          ? block.text
-          : block.text.substring(
+          ? displayFull
+          : sliceDisplayByOriginalRange(
+              displayFull,
               start.clamp(0, block.text.length),
               (start + length).clamp(0, block.text.length),
             );
@@ -2419,6 +2471,9 @@ if (settingsSection == 1) ...[
         textAlign: align,
       );
     }
+    final displayJoined = hyphenate
+        ? _hyphenator!.hyphenateText(block.inlines.map((i) => i.text).join())
+        : null;
     final spans = <InlineSpan>[];
     final end = length == null ? null : start + length;
     var cursor = 0;
@@ -2435,7 +2490,13 @@ if (settingsSection == 1) ...[
           ? inline.text.length
           : (end - runStart).clamp(0, inline.text.length);
       if (localStart >= localEnd) continue;
-      final runText = inline.text.substring(localStart, localEnd);
+      final runText = displayJoined == null
+          ? inline.text.substring(localStart, localEnd)
+          : sliceDisplayByOriginalRange(
+              displayJoined,
+              runStart + localStart,
+              runStart + localEnd,
+            );
       final href = inline.href;
       if (href == null) {
         spans.add(
@@ -2526,6 +2587,7 @@ if (settingsSection == 1) ...[
           height.round(),
           _keepTogether,
           _typography.hashCode,
+          _hyphenator != null,
           doc.chapters.length,
         );
         if (revision != _pagingRevision) {
@@ -2760,6 +2822,38 @@ if (settingsSection == 1) ...[
     return _globalIndex(chapter, 0);
   }
 
+  TextAlign _alignForBlock(EpubBlock block) {
+    final bookAlign = switch (block.align) {
+      'center' => TextAlign.center,
+      'right' => TextAlign.end,
+      'justify' => TextAlign.justify,
+      _ => block.centered ? TextAlign.center : TextAlign.start,
+    };
+    if (block.type != EpubBlockType.paragraph &&
+        block.type != EpubBlockType.quote &&
+        block.type != EpubBlockType.listItem) {
+      return bookAlign;
+    }
+    return switch (_typography.alignMode) {
+      TypographyAlignMode.followBook => bookAlign,
+      TypographyAlignMode.start => TextAlign.start,
+      TypographyAlignMode.justify => TextAlign.justify,
+    };
+  }
+
+  bool _shouldHyphenateBlock(EpubBlock block) {
+    return _typography.hyphenation &&
+        _hyphenator != null &&
+        (block.type == EpubBlockType.paragraph ||
+            block.type == EpubBlockType.quote ||
+            block.type == EpubBlockType.listItem);
+  }
+
+  String _displayTextForBlock(EpubBlock block) {
+    if (!_shouldHyphenateBlock(block)) return block.text;
+    return _hyphenator!.hyphenateText(block.text);
+  }
+
   String? get _readerFontFamily {
     return switch (_typography.fontFamily) {
       ReaderFontFamily.serif => 'serif',
@@ -2846,6 +2940,8 @@ if (settingsSection == 1) ...[
       gap: 0,
       indentEmFor: _indentEmForBlock,
       paragraphSpacingFor: _paragraphSpacingForBlock,
+      textAlignFor: _alignForBlock,
+      displayTextFor: _displayTextForBlock,
       keepTranslationTogether: _keepTogether,
     );
   }
@@ -2955,6 +3051,7 @@ if (settingsSection == 1) ...[
               text: entry.text,
               style: theme.textTheme.bodyMedium?.copyWith(
                 height: 1.6,
+                fontFamily: _readerFontFamily,
                 color: _translationColor,
               ),
               onTap: () => unawaited(

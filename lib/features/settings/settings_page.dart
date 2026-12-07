@@ -259,6 +259,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             _KeyValueRow('llamadart', 'MIT'),
             _KeyValueRow('llama.cpp', 'MIT'),
             _KeyValueRow('Hy-MT3', 'Apache-2.0'),
+            _KeyValueRow('hyph_en_US', 'BSD-style (TeX / LibreOffice)'),
           ],
         ),
       ],

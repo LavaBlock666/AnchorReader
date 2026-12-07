@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/first_line_indent.dart';
+import '../../domain/reader/hyphenator.dart';
 
 class PagedEntry {
   const PagedEntry({
@@ -45,6 +46,8 @@ class ChapterPaginator {
     required double gap,
     required double Function(EpubBlock) indentEmFor,
     required double Function(EpubBlock) paragraphSpacingFor,
+    TextAlign Function(EpubBlock)? textAlignFor,
+    String Function(EpubBlock)? displayTextFor,
     bool keepTranslationTogether = true,
   }) {
     if (width <= 40 || height <= 40) {
@@ -103,12 +106,15 @@ class ChapterPaginator {
       }
 
       final style = styleFor(block);
-      final text = block.text;
-      if (text.trim().isEmpty) continue;
+      final origText = block.text;
+      if (origText.trim().isEmpty) continue;
+      final displayText = displayTextFor?.call(block) ?? origText;
+      final align = textAlignFor?.call(block) ?? TextAlign.start;
       final indentEm = indentEmFor(block);
       final indent = firstLineIndentText(indentEm);
       final painter = TextPainter(
-        text: TextSpan(text: '$indent$text', style: style),
+        text: TextSpan(text: '$indent$displayText', style: style),
+        textAlign: align,
         textDirection: TextDirection.ltr,
         maxLines: null,
       )..layout(maxWidth: width);
@@ -125,35 +131,63 @@ class ChapterPaginator {
 
       var y = 0.0;
       var lineIndex = 0;
-      for (final metric in metrics) {
-        final position =
-            painter.getPositionForOffset(Offset(0, y + metric.height / 2));
-        final range = painter.getLineBoundary(position);
-        var lineStart = range.start;
-        var lineEnd = range.end;
-        lineStart = (lineStart - indent.length).clamp(0, text.length);
-        lineEnd = (lineEnd - indent.length).clamp(0, text.length);
-        lineEnd = lineEnd.clamp(lineStart, text.length);
-        y += metric.height;
-        lineIndex++;
-        if (lineEnd <= lineStart) continue;
-        if (entries.isNotEmpty && used + metric.height > height) {
-          flush(index);
-        }
+      int? chunkStart;
+      var chunkEnd = 0;
+      var chunkStartsParagraph = false;
+      var chunkSpacingBefore = 0.0;
+
+      void emitChunk() {
+        final start = chunkStart;
+        if (start == null || chunkEnd <= start) return;
         entries.add(
           PagedEntry(
             block: block,
             index: index,
-            text: text.substring(lineStart, lineEnd),
-            startsParagraph: lineIndex == 1,
-            startOffset: lineStart,
-            spacingBefore: lineIndex == 1
-                ? (entries.isEmpty ? 0 : paragraphSpacing)
-                : 0,
+            text: origText.substring(start, chunkEnd),
+            startsParagraph: chunkStartsParagraph,
+            startOffset: start,
+            spacingBefore: chunkSpacingBefore,
           ),
         );
+        chunkStart = null;
+        chunkEnd = 0;
+        chunkStartsParagraph = false;
+        chunkSpacingBefore = 0;
+      }
+
+      for (final metric in metrics) {
+        final position =
+            painter.getPositionForOffset(Offset(0, y + metric.height / 2));
+        final range = painter.getLineBoundary(position);
+        final displayLineStart =
+            (range.start - indent.length).clamp(0, displayText.length);
+        final displayLineEnd = (range.end - indent.length)
+            .clamp(displayLineStart, displayText.length);
+        final origLineStart =
+            displayOffsetToOriginal(displayText, displayLineStart)
+                .clamp(0, origText.length);
+        final origLineEnd = displayOffsetToOriginal(displayText, displayLineEnd)
+            .clamp(origLineStart, origText.length);
+        y += metric.height;
+        lineIndex++;
+        if (origLineEnd <= origLineStart) continue;
+        if ((entries.isNotEmpty || chunkStart != null) &&
+            used + metric.height > height) {
+          emitChunk();
+          flush(index);
+        }
+        if (chunkStart == null) {
+          chunkStart = origLineStart;
+          chunkEnd = origLineEnd;
+          chunkStartsParagraph = lineIndex == 1;
+          chunkSpacingBefore =
+              lineIndex == 1 ? (entries.isEmpty ? 0 : paragraphSpacing) : 0;
+        } else {
+          chunkEnd = origLineEnd;
+        }
         used += metric.height;
       }
+      emitChunk();
 
       final translated = translations[index];
       if (translated != null) {
