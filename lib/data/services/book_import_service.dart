@@ -7,15 +7,19 @@ import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'epub_parser_service.dart';
+
 class PickedEpub {
   const PickedEpub({
     required this.title,
+    this.author = '',
     required this.filePath,
     required this.sha256,
     required this.sizeBytes,
   });
 
   final String title;
+  final String author;
   final String filePath;
   final String sha256;
   final int sizeBytes;
@@ -59,18 +63,24 @@ class BookImportService {
     if (path != null) {
       result = await Isolate.run<Map<String, Object>>(() async {
         final bytes = await File(path).readAsBytes();
+        final meta = EpubParserService.parseMetadataBytes(bytes);
         return <String, Object>{
           'valid': isLikelyEpubBytes(bytes),
           'sha256': sha256.convert(bytes).toString(),
           'size': bytes.length,
+          'title': meta.title,
+          'author': meta.author,
         };
       });
     } else {
       final bytes = await picked.readAsBytes();
+      final meta = EpubParserService.parseMetadataBytes(bytes);
       result = <String, Object>{
         'valid': isLikelyEpubBytes(bytes),
         'sha256': sha256.convert(bytes).toString(),
         'size': bytes.length,
+        'title': meta.title,
+        'author': meta.author,
       };
     }
     if (result['valid'] != true) {
@@ -92,8 +102,12 @@ class BookImportService {
       }
     }
 
+    final opfTitle = (result['title'] as String? ?? '').trim();
+    final opfAuthor = (result['author'] as String? ?? '').trim();
+
     return PickedEpub(
-      title: _titleFromFileName(picked.name),
+      title: opfTitle.isNotEmpty ? opfTitle : _titleFromFileName(picked.name),
+      author: opfAuthor,
       filePath: target.path,
       sha256: digest,
       sizeBytes: result['size']! as int,

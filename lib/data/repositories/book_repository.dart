@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
@@ -11,6 +12,7 @@ import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../models/shelf_book.dart';
 import '../services/book_import_service.dart';
+import '../services/epub_parser_service.dart';
 
 class BookRepository {
   BookRepository(this._db);
@@ -183,6 +185,13 @@ class BookRepository {
     for (final favorite in legacyFavorites) {
       await removeWordData(favorite.word);
     }
+    await (_db.delete(_db.appSettings)
+          ..where(
+            (s) =>
+                s.key.equals(_customTitleKey(bookId)) |
+                s.key.equals(_metadataSyncedKey(bookId)),
+          ))
+        .go();
 
     // Only delete the app's private copy. Never touch an imported original.
     try {
@@ -266,18 +275,59 @@ class BookRepository {
       BooksCompanion.insert(
         id: id,
         title: picked.title,
-        author: const Value(''),
+        author: Value(picked.author),
         filePath: picked.filePath,
         fileSha256: picked.sha256,
         fileSize: picked.sizeBytes,
         addedAt: DateTime.now(),
       ),
     );
+    if (picked.author.isNotEmpty) {
+      await _db.setSetting(_metadataSyncedKey(id), '1');
+    }
     final book = await _db.bookById(id);
     if (book == null) {
       throw StateError('导入后无法读取书籍记录。');
     }
     return _mapBook(book, null, null);
+  }
+
+  static String _customTitleKey(String bookId) => 'book.custom_title.$bookId';
+  static String _metadataSyncedKey(String bookId) =>
+      'book.metadata_synced.$bookId';
+
+  Future<bool> hasCustomTitle(String bookId) async {
+    return (await _db.setting(_customTitleKey(bookId))) == '1';
+  }
+
+  Future<void> renameBook(String bookId, String title) async {
+    final clean = title.trim();
+    if (clean.isEmpty) throw ArgumentError('书籍名称不能为空。');
+    await _db.updateBookMetadata(bookId: bookId, title: clean);
+    await _db.setSetting(_customTitleKey(bookId), '1');
+  }
+
+  Future<void> backfillMissingMetadata() async {
+    final books = await _db.select(_db.books).get();
+    for (final book in books) {
+      if (await _db.setting(_metadataSyncedKey(book.id)) == '1') continue;
+      final file = File(book.filePath);
+      if (!file.existsSync()) continue;
+      try {
+        final path = file.path;
+        final meta = await Isolate.run<EpubMetadata>(() async {
+          final bytes = await File(path).readAsBytes();
+          return EpubParserService.parseMetadataBytes(bytes);
+        });
+        final custom = await hasCustomTitle(book.id);
+        final nextTitle = !custom && meta.title.isNotEmpty ? meta.title : null;
+        final nextAuthor = meta.author.isNotEmpty ? meta.author : null;
+        if (nextTitle != null || nextAuthor != null) {
+          await updateMetadata(book.id, title: nextTitle, author: nextAuthor);
+        }
+        await _db.setSetting(_metadataSyncedKey(book.id), '1');
+      } catch (_) {}
+    }
   }
 
   Future<void> markOpened(String bookId) {

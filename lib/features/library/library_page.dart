@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -43,6 +45,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       if (sample != null) {
         await ref.read(glossaryRepositoryProvider).ensureSampleTerms(sample.id);
       }
+      unawaited(books.backfillMissingMetadata());
     } catch (error) {
       if (!mounted) return;
       showAppToast(context, '内置样书准备失败：$error');
@@ -113,14 +116,19 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
   }
 
-  Future<String?> _askText(String title, String hint) async {
-    final controller = TextEditingController();
+  Future<String?> _askText(
+    String title,
+    String hint, {
+    String initialValue = '',
+  }) async {
+    final controller = TextEditingController(text: initialValue);
     final result = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(title),
         content: TextField(
           controller: controller,
+          autofocus: initialValue.isNotEmpty,
           decoration: InputDecoration(hintText: hint),
           onSubmitted: (value) {
             FocusScope.of(context).unfocus();
@@ -144,6 +152,20 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
     Future<void>.delayed(const Duration(milliseconds: 400), controller.dispose);
     return result;
+  }
+
+  Future<void> _renameBook(ShelfBook book) async {
+    final name = await _askText(
+      '重命名书籍',
+      book.title,
+      initialValue: book.title,
+    );
+    if (name == null || name.trim().isEmpty || name.trim() == book.title) {
+      return;
+    }
+    await ref.read(bookRepositoryProvider).renameBook(book.id, name);
+    if (!mounted) return;
+    showAppToast(context, '已重命名为《${name.trim()}》');
   }
 
   Future<CollectionRow?> _createCollection() async {
@@ -404,6 +426,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       collection: collection,
                       books: grouped[collection.id] ?? const <ShelfBook>[],
                       onOpenBook: _openBook,
+                      onRenameBook: _renameBook,
                       onMoveBook: _moveBook,
                       onDeleteBook: _deleteBook,
                       onRename: () => _renameCollection(collection),
@@ -420,6 +443,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                         child: _BookTile(
                           book: book,
                           onTap: () => _openBook(book),
+                          onRename: () => _renameBook(book),
                           onMove: () => _moveBook(book),
                           onDelete: () => _deleteBook(book),
                         ),
@@ -520,12 +544,14 @@ class _BookTile extends StatelessWidget {
   const _BookTile({
     required this.book,
     required this.onTap,
+    this.onRename,
     this.onMove,
     this.onDelete,
   });
 
   final ShelfBook book;
   final VoidCallback onTap;
+  final VoidCallback? onRename;
   final VoidCallback? onMove;
   final VoidCallback? onDelete;
 
@@ -606,10 +632,12 @@ class _BookTile extends StatelessWidget {
               PopupMenuButton<String>(
                 tooltip: '书籍操作',
                 onSelected: (value) {
+                  if (value == 'rename') onRename?.call();
                   if (value == 'move') onMove?.call();
                   if (value == 'delete') onDelete?.call();
                 },
                 itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'rename', child: Text('重命名书籍')),
                   PopupMenuItem(value: 'move', child: Text('移动到合集')),
                   PopupMenuItem(value: 'delete', child: Text('从书架删除')),
                 ],
@@ -627,6 +655,7 @@ class _CollectionSection extends StatelessWidget {
     required this.collection,
     required this.books,
     required this.onOpenBook,
+    required this.onRenameBook,
     required this.onMoveBook,
     required this.onDeleteBook,
     required this.onRename,
@@ -636,6 +665,7 @@ class _CollectionSection extends StatelessWidget {
   final CollectionRow collection;
   final List<ShelfBook> books;
   final void Function(ShelfBook) onOpenBook;
+  final void Function(ShelfBook) onRenameBook;
   final void Function(ShelfBook) onMoveBook;
   final void Function(ShelfBook) onDeleteBook;
   final VoidCallback onRename;
@@ -661,6 +691,7 @@ class _CollectionSection extends StatelessWidget {
               child: _BookTile(
                 book: book,
                 onTap: () => onOpenBook(book),
+                onRename: () => onRenameBook(book),
                 onMove: () => onMoveBook(book),
                 onDelete: () => onDeleteBook(book),
               ),

@@ -27,6 +27,7 @@ class EpubBlock {
     this.inlines = const [],
     this.level = 0,
     this.anchor,
+    this.anchors = const [],
     this.image,
     this.imageHref,
     this.imageWidth = 0,
@@ -47,7 +48,10 @@ class EpubBlock {
   final List<EpubInline> inlines;
   final int level;
   final String? anchor;
+  final List<String> anchors;
   final Uint8List? image;
+
+  bool hasAnchor(String id) => anchor == id || anchors.contains(id);
   /// ZIP 内路径；图片按需从 EPUB 读取，避免整本图片常驻内存。
   final String? imageHref;
   final int imageWidth;
@@ -87,11 +91,13 @@ class EpubTocEntry {
     required this.title,
     required this.chapter,
     this.anchor,
+    this.depth = 0,
   });
 
   final String title;
   final int chapter;
   final String? anchor;
+  final int depth;
 }
 
 class EpubDocument {

@@ -19,8 +19,9 @@ BlockTapMode blockTapModeFor(EpubBlockType type) {
       return BlockTapMode.translatableNonParagraph;
     case EpubBlockType.heading:
     case EpubBlockType.pre:
-    case EpubBlockType.tableRow:
       return BlockTapMode.lookupOnlyNonParagraph;
+    case EpubBlockType.tableRow:
+      return BlockTapMode.translatableNonParagraph;
     case EpubBlockType.image:
       return BlockTapMode.nonText;
   }
@@ -38,6 +39,22 @@ double tableCellWidth(double rowWidth, int cellCount) {
   return ((rowWidth - tableColumnGap * (cellCount - 1)) / cellCount)
       .clamp(24.0, rowWidth)
       .toDouble();
+}
+
+String tableCellTranslationKey(int chapter, int paragraph, int cellIndex) =>
+    'canvas:$chapter:$paragraph:c$cellIndex';
+
+({int chapter, int paragraph, int cellIndex})? parseTableCellTranslationKey(
+  String? raw,
+) {
+  if (raw == null || !raw.startsWith('canvas:')) return null;
+  final parts = raw.split(':');
+  if (parts.length != 4 || !parts[3].startsWith('c')) return null;
+  final chapter = int.tryParse(parts[1]);
+  final paragraph = int.tryParse(parts[2]);
+  final cellIndex = int.tryParse(parts[3].substring(1));
+  if (chapter == null || paragraph == null || cellIndex == null) return null;
+  return (chapter: chapter, paragraph: paragraph, cellIndex: cellIndex);
 }
 
 /// 将渲染层 `sliceDisplay` 中的局部显示字符偏移映射回原始文本 `sourceText` 并提取目标单词。

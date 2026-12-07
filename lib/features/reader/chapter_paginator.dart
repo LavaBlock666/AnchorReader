@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/first_line_indent.dart';
+import '../../domain/reader/forced_hyphenation.dart';
 import '../../domain/reader/hyphenator.dart';
 import '../../domain/reader/non_paragraph_lookup.dart';
 
@@ -17,6 +18,7 @@ class PagedEntry {
     this.startOffset = 0,
     this.spacingBefore = 0,
     this.cellRanges,
+    this.cellTranslations,
   });
 
   final EpubBlock block;
@@ -27,6 +29,7 @@ class PagedEntry {
   final int startOffset;
   final double spacingBefore;
   final List<({int start, int end})>? cellRanges;
+  final Map<int, String>? cellTranslations;
 }
 
 class ChapterPage {
@@ -44,6 +47,7 @@ class ChapterPaginator {
   List<ChapterPage> paginate({
     required List<EpubBlock> blocks,
     required Map<int, String> translations,
+    Map<int, Map<int, String>> tableCellTranslations = const {},
     required TextStyle Function(EpubBlock) styleFor,
     required TextStyle translationStyle,
     required double width,
@@ -128,36 +132,59 @@ class ChapterPaginator {
 
       if (block.type == EpubBlockType.tableRow && block.cells.isNotEmpty) {
         final style = styleFor(block);
+        final effectiveBoldWeight = boldFontWeight ?? FontWeight.bold;
         final cellCount = block.cells.length;
         final cellWidth = tableCellWidth(width, cellCount);
+        final cellDisplayTexts = <String>[];
         final cellLines = <List<({int start, int end, double height})>>[];
-        var totalRowHeight = 0.0;
+        final cellHeights = <double>[];
 
         for (final runs in block.cells) {
           final plain = runs.map((r) => r.text).join();
           if (plain.isEmpty) {
+            cellDisplayTexts.add('');
             cellLines.add(const []);
+            cellHeights.add(0.0);
             continue;
           }
+          final hasBold = runs.any((r) => r.bold);
+          final measureStyle = hasBold
+              ? style.copyWith(
+                  fontWeight: effectiveBoldWeight,
+                  fontVariations: boldFontVariations,
+                )
+              : style;
+          final displayCell = insertForcedWordHyphens(
+            plain,
+            style: measureStyle,
+            maxWidth: cellWidth,
+            hyphenator: Hyphenator.shared,
+          );
+          cellDisplayTexts.add(displayCell);
+
+          final spanChildren = <InlineSpan>[];
+          var cursor = 0;
+          for (final run in runs) {
+            final runStart = cursor;
+            cursor += run.text.length;
+            final runDisplay = displayCell == plain
+                ? run.text
+                : sliceDisplayByOriginalRange(displayCell, runStart, cursor);
+            spanChildren.add(
+              TextSpan(
+                text: runDisplay,
+                style: TextStyle(
+                  fontWeight: run.bold ? effectiveBoldWeight : null,
+                  fontVariations: run.bold ? boldFontVariations : null,
+                  fontStyle: run.italic ? FontStyle.italic : null,
+                  decoration: run.underline ? TextDecoration.underline : null,
+                ),
+              ),
+            );
+          }
+
           final painter = TextPainter(
-            text: TextSpan(
-              style: style,
-              children: [
-                for (final run in runs)
-                  TextSpan(
-                    text: run.text,
-                    style: TextStyle(
-                      fontWeight: run.bold
-                          ? (boldFontWeight ?? FontWeight.bold)
-                          : null,
-                      fontVariations: run.bold ? boldFontVariations : null,
-                      fontStyle: run.italic ? FontStyle.italic : null,
-                      decoration:
-                          run.underline ? TextDecoration.underline : null,
-                    ),
-                  ),
-              ],
-            ),
+            text: TextSpan(style: style, children: spanChildren),
             textDirection: TextDirection.ltr,
             maxLines: null,
           )..layout(maxWidth: cellWidth);
@@ -171,8 +198,14 @@ class ChapterPaginator {
               Offset(0, y + metric.height / 2),
             );
             final range = painter.getLineBoundary(pos);
-            final start = range.start.clamp(0, plain.length);
-            final end = range.end.clamp(start, plain.length);
+            final dStart = range.start.clamp(0, displayCell.length);
+            final dEnd = range.end.clamp(dStart, displayCell.length);
+            final start = displayCell == plain
+                ? dStart
+                : displayOffsetToOriginal(displayCell, dStart);
+            final end = displayCell == plain
+                ? dEnd
+                : displayOffsetToOriginal(displayCell, dEnd);
             y += metric.height;
             if (end > start) {
               lines.add((start: start, end: end, height: metric.height));
@@ -180,44 +213,103 @@ class ChapterPaginator {
             }
           }
           cellLines.add(lines);
-          totalRowHeight = math.max(totalRowHeight, cellHeight);
+          cellHeights.add(cellHeight);
         }
 
-        if (totalRowHeight <= 0) continue;
+        final maxSourceHeight = cellHeights.fold<double>(0.0, math.max);
+        if (maxSourceHeight <= 0) continue;
 
+        final cellTrans = tableCellTranslations[index];
+        final hasCellTrans = cellTrans != null && cellTrans.isNotEmpty;
         final translated = translations[index];
-        final tHeight = translated == null
-            ? 0.0
-            : ChapterPaginator.measureTextHeight(
+
+        final cellTransTexts = List<String?>.filled(cellCount, null);
+        final cellTransLines =
+            List<List<({int start, int end, double height})>>.generate(
+          cellCount,
+          (_) => const [],
+        );
+        final innerCellWidth = (cellWidth - 19.0).clamp(24.0, cellWidth);
+        var maxCombinedColHeight = maxSourceHeight;
+
+        if (hasCellTrans) {
+          for (var c = 0; c < cellCount; c++) {
+            final rawTr = cellTrans[c];
+            if (rawTr == null || rawTr.trim().isEmpty) continue;
+            cellTransTexts[c] = rawTr;
+            final tPainter = TextPainter(
+              text: TextSpan(text: rawTr, style: translationStyle),
+              textDirection: TextDirection.ltr,
+              maxLines: null,
+            )..layout(maxWidth: innerCellWidth);
+            final tMetrics = tPainter.computeLineMetrics();
+            final tLines = <({int start, int end, double height})>[];
+            var ty = 0.0;
+            var tColHeight = 0.0;
+            for (final metric in tMetrics) {
+              final pos = tPainter.getPositionForOffset(
+                Offset(0, ty + metric.height / 2),
+              );
+              final range = tPainter.getLineBoundary(pos);
+              final start = range.start.clamp(0, rawTr.length);
+              final end = range.end.clamp(start, rawTr.length);
+              ty += metric.height;
+              if (end > start) {
+                tLines.add((start: start, end: end, height: metric.height));
+                tColHeight += metric.height;
+              }
+            }
+            if (tLines.isNotEmpty) {
+              cellTransLines[c] = tLines;
+              final combined = cellHeights[c] + 20.0 + tColHeight;
+              if (combined > maxCombinedColHeight) {
+                maxCombinedColHeight = combined;
+              }
+            }
+          }
+        }
+
+        final legacyRowTHeight = (!hasCellTrans && translated != null)
+            ? ChapterPaginator.measureTextHeight(
                   translated,
                   translationStyle,
                   width - 30,
                 ) +
-                30;
+                30
+            : 0.0;
+        final hasAnyRowTrans =
+            hasCellTrans || (!hasCellTrans && translated != null);
+        final combinedRowHeight = hasCellTrans
+            ? tableRowVerticalPadding + maxCombinedColHeight
+            : tableRowVerticalPadding + maxSourceHeight + legacyRowTHeight;
         if (keepTranslationTogether &&
-            translated != null &&
+            hasAnyRowTrans &&
             entries.isNotEmpty &&
-            tableRowVerticalPadding + totalRowHeight + tHeight <= height &&
-            used +
-                    paragraphSpacing +
-                    tableRowVerticalPadding +
-                    totalRowHeight +
-                    tHeight >
-                height) {
+            combinedRowHeight <= height &&
+            used + paragraphSpacing + combinedRowHeight > height) {
           flush(index);
         }
 
         final lineCursors = List<int>.filled(cellCount, 0);
+        final transCursors = List<int>.filled(cellCount, 0);
         var firstSlice = true;
         while (true) {
           var minStepHeight = 0.0;
           var hasRemaining = false;
           for (var c = 0; c < cellCount; c++) {
             final cur = lineCursors[c];
+            final tCur = transCursors[c];
             if (cur < cellLines[c].length) {
               hasRemaining = true;
               minStepHeight =
                   math.max(minStepHeight, cellLines[c][cur].height);
+            } else if (tCur < cellTransLines[c].length) {
+              hasRemaining = true;
+              final tOverhead = tCur == 0 ? 14.0 : 14.0;
+              minStepHeight = math.max(
+                minStepHeight,
+                tOverhead + cellTransLines[c][tCur].height,
+              );
             }
           }
           if (!hasRemaining) break;
@@ -236,30 +328,65 @@ class ChapterPaginator {
           final available =
               (height - used - tableRowVerticalPadding).clamp(0.0, height).toDouble();
           final cellRanges = <({int start, int end})>[];
+          final sliceCellTranslations = <int, String>{};
           var sliceHeight = 0.0;
 
           for (var c = 0; c < cellCount; c++) {
             final lines = cellLines[c];
             var cur = lineCursors[c];
+            var colHeight = 0.0;
             if (cur >= lines.length) {
               cellRanges.add(const (start: 0, end: 0));
-              continue;
-            }
-            final startIdx = lines[cur].start;
-            var endIdx = startIdx;
-            var colHeight = 0.0;
-            while (cur < lines.length) {
-              final lineH = lines[cur].height;
-              if ((entries.isNotEmpty || colHeight > 0) &&
-                  colHeight + lineH > available + 0.01) {
-                break;
+            } else {
+              final startIdx = lines[cur].start;
+              var endIdx = startIdx;
+              while (cur < lines.length) {
+                final lineH = lines[cur].height;
+                if ((entries.isNotEmpty || colHeight > 0) &&
+                    colHeight + lineH > available + 0.01) {
+                  break;
+                }
+                endIdx = lines[cur].end;
+                colHeight += lineH;
+                cur++;
               }
-              endIdx = lines[cur].end;
-              colHeight += lineH;
-              cur++;
+              lineCursors[c] = cur;
+              cellRanges.add((start: startIdx, end: endIdx));
             }
-            lineCursors[c] = cur;
-            cellRanges.add((start: startIdx, end: endIdx));
+
+            final tLines = cellTransLines[c];
+            var tCur = transCursors[c];
+            if (lineCursors[c] >= lines.length && tCur < tLines.length) {
+              final rawTr = cellTransTexts[c]!;
+              final hasSourceInSlice = colHeight > 0;
+              final topMargin = (tCur == 0 && hasSourceInSlice) ? 6.0 : 0.0;
+              final boxOverhead = topMargin + 14.0;
+              final tStart = tLines[tCur].start;
+              var tEnd = tStart;
+              var tHeightUsed = 0.0;
+              final initialT = tCur;
+              while (tCur < tLines.length) {
+                final lineH = tLines[tCur].height;
+                final needed =
+                    colHeight + boxOverhead + tHeightUsed + lineH;
+                if ((entries.isNotEmpty || colHeight > 0 || tCur > initialT) &&
+                    needed > available + 0.01) {
+                  break;
+                }
+                tEnd = tLines[tCur].end;
+                tHeightUsed += lineH;
+                tCur++;
+              }
+              if (tEnd > tStart) {
+                transCursors[c] = tCur;
+                colHeight += boxOverhead + tHeightUsed;
+                final trSlice = rawTr.substring(tStart, tEnd).trimRight();
+                if (trSlice.isNotEmpty) {
+                  sliceCellTranslations[c] = trSlice;
+                }
+              }
+            }
+
             sliceHeight = math.max(sliceHeight, colHeight);
           }
 
@@ -275,6 +402,9 @@ class ChapterPaginator {
               startOffset: sliceStartOffset,
               spacingBefore: spacingBefore,
               cellRanges: cellRanges,
+              cellTranslations: sliceCellTranslations.isEmpty
+                  ? null
+                  : Map<int, String>.unmodifiable(sliceCellTranslations),
             ),
           );
           used += tableRowVerticalPadding + sliceHeight;
@@ -282,7 +412,8 @@ class ChapterPaginator {
 
           var stillMore = false;
           for (var c = 0; c < cellCount; c++) {
-            if (lineCursors[c] < cellLines[c].length) {
+            if (lineCursors[c] < cellLines[c].length ||
+                transCursors[c] < cellTransLines[c].length) {
               stillMore = true;
               break;
             }
@@ -292,8 +423,8 @@ class ChapterPaginator {
           }
         }
 
-        if (translated != null) {
-          if (entries.isNotEmpty && used + tHeight > height) {
+        if (!hasCellTrans && translated != null) {
+          if (entries.isNotEmpty && used + legacyRowTHeight > height) {
             flush(index);
           }
           entries.add(
@@ -304,7 +435,7 @@ class ChapterPaginator {
               translation: true,
             ),
           );
-          used += tHeight;
+          used += legacyRowTHeight;
         }
         continue;
       }
@@ -312,14 +443,22 @@ class ChapterPaginator {
       final style = styleFor(block);
       final origText = block.text;
       if (origText.trim().isEmpty) continue;
-      final displayText = displayTextFor?.call(block) ?? origText;
+      final effectiveWidth = effectiveWidthForBlock(block, style, width);
+      final baseDisplay = displayTextFor?.call(block) ?? origText;
+      final displayText = block.type == EpubBlockType.pre
+          ? baseDisplay
+          : insertForcedWordHyphens(
+              baseDisplay,
+              style: style,
+              maxWidth: effectiveWidth,
+              hyphenator: Hyphenator.shared,
+            );
       final align = textAlignFor?.call(block) ?? TextAlign.start;
       final indentEm = indentEmFor(block);
       final indentChars = firstLineIndentCodeUnits(indentEm);
       final fontSize = style.fontSize ?? 18;
       final placeholders =
           firstLineIndentPlaceholderDimensions(indentEm, fontSize);
-      final effectiveWidth = effectiveWidthForBlock(block, style, width);
       final preVerticalPadding = block.type == EpubBlockType.pre ? 16.0 : 0.0;
 
       final builtSpan = buildMeasuredSpan(

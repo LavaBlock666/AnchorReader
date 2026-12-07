@@ -15,7 +15,7 @@ void main() {
     expect(blockTapModeFor(EpubBlockType.listItem), BlockTapMode.translatableNonParagraph);
     expect(blockTapModeFor(EpubBlockType.heading), BlockTapMode.lookupOnlyNonParagraph);
     expect(blockTapModeFor(EpubBlockType.pre), BlockTapMode.lookupOnlyNonParagraph);
-    expect(blockTapModeFor(EpubBlockType.tableRow), BlockTapMode.lookupOnlyNonParagraph);
+    expect(blockTapModeFor(EpubBlockType.tableRow), BlockTapMode.translatableNonParagraph);
     expect(blockTapModeFor(EpubBlockType.image), BlockTapMode.nonText);
 
     for (final t in [
