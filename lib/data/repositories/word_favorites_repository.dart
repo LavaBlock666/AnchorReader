@@ -85,6 +85,12 @@ class WordFavoritesRepository {
     );
   }
 
+  Future<void> updateTranslation(String word, String translation) async {
+    await (_db.update(_db.wordFavorites)
+          ..where((t) => t.word.equals(word)))
+        .write(WordFavoritesCompanion(translation: Value(translation)));
+  }
+
   Future<void> removeNote(String word) async {
     final escaped = word
         .replaceAll('\\', '\\\\')

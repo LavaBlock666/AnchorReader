@@ -4,9 +4,22 @@ import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
+import '../../domain/glossary/glossary_codec.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/term_type.dart';
 import '../../domain/translation/translation_result.dart';
+
+class GlossaryImportSummary {
+  const GlossaryImportSummary({
+    required this.inserted,
+    required this.overwritten,
+    required this.skipped,
+  });
+
+  final int inserted;
+  final int overwritten;
+  final int skipped;
+}
 
 class GlossaryRepository {
   GlossaryRepository(this._db);
@@ -141,8 +154,258 @@ class GlossaryRepository {
   }
 
   Future<void> delete(String id) async {
-    await (_db.delete(_db.glossaryTerms)..where((term) => term.id.equals(id)))
-        .go();
+    await deleteMany(<String>[id]);
+  }
+
+  Future<GlossaryTerm?> findMatchingTermForBook(
+    String bookId,
+    String word, {
+    bool includeInactive = true,
+  }) async {
+    final clean = word.trim();
+    if (clean.isEmpty) return null;
+    final lower = clean.toLowerCase();
+    final terms = await termsForBook(bookId);
+
+    GlossaryTerm? findIn(Iterable<GlossaryTerm> pool) {
+      for (final term in pool) {
+        if (term.source == clean) return term;
+      }
+      for (final term in pool) {
+        if (term.source.toLowerCase() == lower) return term;
+      }
+      for (final term in pool) {
+        if (term.variants.contains(clean)) return term;
+      }
+      for (final term in pool) {
+        if (!term.caseSensitive &&
+            term.variants.any((variant) => variant.toLowerCase() == lower)) {
+          return term;
+        }
+      }
+      return null;
+    }
+
+    final activeMatch = findIn(terms.where((term) => term.active));
+    if (activeMatch != null || !includeInactive) return activeMatch;
+    return findIn(terms.where((term) => !term.active));
+  }
+
+  Future<int> deleteMany(Iterable<String> ids) async {
+    final idList = ids.toSet().toList(growable: false);
+    if (idList.isEmpty) return 0;
+    return _db.transaction(() async {
+      await (_db.delete(_db.termVariants)
+            ..where((variant) => variant.termId.isIn(idList)))
+          .go();
+      return (_db.delete(_db.glossaryTerms)
+            ..where((term) => term.id.isIn(idList)))
+          .go();
+    });
+  }
+
+  Future<int> setActiveMany(Iterable<String> ids, bool active) async {
+    final idList = ids.toSet().toList(growable: false);
+    if (idList.isEmpty) return 0;
+    return _db.transaction(() async {
+      return (_db.update(_db.glossaryTerms)
+            ..where((term) => term.id.isIn(idList)))
+          .write(
+            GlossaryTermsCompanion(
+              active: Value(active),
+              updatedAt: Value(DateTime.now()),
+            ),
+          );
+    });
+  }
+
+  Future<int> updateTypeMany(
+    Iterable<String> ids, {
+    required String typeKey,
+  }) async {
+    final idList = ids.toSet().toList(growable: false);
+    if (idList.isEmpty) return 0;
+    return _db.transaction(() async {
+      return (_db.update(_db.glossaryTerms)
+            ..where((term) => term.id.isIn(idList)))
+          .write(
+            GlossaryTermsCompanion(
+              type: Value(typeKey),
+              updatedAt: Value(DateTime.now()),
+            ),
+          );
+    });
+  }
+
+  Future<int> updateScopeMany(
+    Iterable<String> ids, {
+    required GlossaryScope scope,
+    required String? bookId,
+    required String? collectionId,
+  }) async {
+    final idList = ids.toSet().toList(growable: false);
+    if (idList.isEmpty) return 0;
+    String? effectiveBookId;
+    String? effectiveCollectionId;
+    switch (scope) {
+      case GlossaryScope.book:
+        if (bookId == null) throw ArgumentError('本书术语必须提供 bookId。');
+        effectiveBookId = bookId;
+      case GlossaryScope.collection:
+        if (collectionId == null) {
+          throw ArgumentError('本合集术语必须提供 collectionId。');
+        }
+        effectiveCollectionId = collectionId;
+      case GlossaryScope.global:
+        throw ArgumentError('不再支持全局范围；请选择本书或本合集。');
+    }
+    return _db.transaction(() async {
+      return (_db.update(_db.glossaryTerms)
+            ..where((term) => term.id.isIn(idList)))
+          .write(
+            GlossaryTermsCompanion(
+              bookId: Value(effectiveBookId),
+              collectionId: Value(effectiveCollectionId),
+              updatedAt: Value(DateTime.now()),
+            ),
+          );
+    });
+  }
+
+  Future<GlossaryImportSummary> importDrafts({
+    required String bookId,
+    String? collectionId,
+    required List<GlossaryImportEntry> entries,
+    required GlossaryScope defaultScope,
+    GlossaryImportConflictPolicy conflictPolicy =
+        GlossaryImportConflictPolicy.skip,
+  }) async {
+    if (entries.isEmpty) {
+      return const GlossaryImportSummary(
+        inserted: 0,
+        overwritten: 0,
+        skipped: 0,
+      );
+    }
+
+    return _db.transaction(() async {
+      final allTypes = await types();
+      final typesByKey = <String, TermTypeDef>{
+        for (final type in allTypes) type.key: type,
+      };
+      final typesByLabel = <String, TermTypeDef>{
+        for (final type in allTypes) type.label.trim().toLowerCase(): type,
+      };
+
+      final existingRows = await (_db.select(_db.glossaryTerms)
+            ..where(
+              (term) =>
+                  term.bookId.equals(bookId) |
+                  (collectionId == null
+                      ? const Constant(false)
+                      : term.collectionId.equals(collectionId)),
+            ))
+          .get();
+      final existingByKey = <String, String>{};
+      for (final row in existingRows) {
+        final scope = row.bookId != null
+            ? GlossaryScope.book
+            : GlossaryScope.collection;
+        final key = '${scope.name}|${row.source.trim().toLowerCase()}';
+        existingByKey[key] = row.id;
+      }
+
+      var inserted = 0;
+      var overwritten = 0;
+      var skipped = 0;
+
+      for (final entry in entries) {
+        final draft = entry.draft;
+        final cleanSource = draft.source.trim();
+        final cleanTarget = draft.target.trim();
+        if (cleanSource.isEmpty || cleanTarget.isEmpty) {
+          skipped++;
+          continue;
+        }
+
+        final GlossaryScope effectiveScope;
+        if (entry.rawScope == 'collection' && collectionId != null) {
+          effectiveScope = GlossaryScope.collection;
+        } else if (entry.rawScope == 'book') {
+          effectiveScope = GlossaryScope.book;
+        } else if (defaultScope == GlossaryScope.collection &&
+            collectionId != null) {
+          effectiveScope = GlossaryScope.collection;
+        } else {
+          effectiveScope = GlossaryScope.book;
+        }
+
+        TermTypeDef? resolvedType = typesByKey[draft.typeKey];
+        resolvedType ??= typesByLabel[draft.typeLabel.trim().toLowerCase()];
+        resolvedType ??= typesByLabel[draft.typeKey.trim().toLowerCase()];
+        if (resolvedType == null) {
+          final label = draft.typeLabel.trim().isNotEmpty
+              ? draft.typeLabel.trim()
+              : draft.typeKey.trim();
+          final customKey = 'custom_${_uuid.v4().substring(0, 8)}';
+          await _db.into(_db.customTermTypes).insert(
+            CustomTermTypesCompanion.insert(
+              key: customKey,
+              label: label,
+              createdAt: DateTime.now(),
+            ),
+          );
+          resolvedType = TermTypeDef(key: customKey, label: label);
+          typesByKey[customKey] = resolvedType;
+          typesByLabel[label.toLowerCase()] = resolvedType;
+        }
+
+        final normalizedDraft = GlossaryTermDraft(
+          source: cleanSource,
+          target: cleanTarget,
+          typeKey: resolvedType.key,
+          typeLabel: resolvedType.label,
+          scope: effectiveScope,
+          note: draft.note.trim(),
+          priority: draft.priority,
+          active: draft.active,
+          caseSensitive: draft.caseSensitive,
+          attributes: draft.attributes,
+          variants: draft.variants,
+        );
+
+        final conflictKey =
+            '${effectiveScope.name}|${cleanSource.toLowerCase()}';
+        final existingId = existingByKey[conflictKey];
+        if (existingId != null) {
+          if (conflictPolicy == GlossaryImportConflictPolicy.skip) {
+            skipped++;
+            continue;
+          }
+          await upsert(
+            id: existingId,
+            bookId: bookId,
+            collectionId: collectionId,
+            draft: normalizedDraft,
+          );
+          overwritten++;
+        } else {
+          final created = await upsert(
+            bookId: bookId,
+            collectionId: collectionId,
+            draft: normalizedDraft,
+          );
+          existingByKey[conflictKey] = created.id;
+          inserted++;
+        }
+      }
+
+      return GlossaryImportSummary(
+        inserted: inserted,
+        overwritten: overwritten,
+        skipped: skipped,
+      );
+    });
   }
 
   Future<Map<String, List<String>>> variantsForTerms(

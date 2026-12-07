@@ -41,6 +41,7 @@ import '../../domain/reader/text_selection_range.dart';
 import '../../domain/reader/toc_helper.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../glossary/glossary_page.dart';
+import '../glossary/glossary_term_editor_dialog.dart';
 import 'chapter_paginator.dart';
 import 'selection_action_bar.dart';
 
@@ -1884,10 +1885,74 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     }
   }
 
-  Future<void> _addGlossaryEntry(String word) async {
-    // 预留：后续从查词窗口快速创建术语条目。
-    if (!mounted) return;
-    showAppToast(context, '快捷添加术语：$word（后续版本提供）');
+  Future<_LookupSnapshot?> _addGlossaryEntry(
+    String word,
+    GlossaryTerm? existing,
+    String? fallbackTarget,
+  ) async {
+    final cleanWord = word.trim();
+    if (cleanWord.isEmpty) return null;
+    final matched =
+        existing ??
+        await widget.glossaryRepository.findMatchingTermForBook(
+          widget.book.id,
+          cleanWord,
+          includeInactive: true,
+        );
+    if (!mounted) return null;
+
+    final result = await _withToolbarPinned(
+      () => showGlossaryTermEditorDialog(
+        context,
+        term: matched,
+        initialSource: matched == null ? cleanWord : null,
+        initialTarget: matched == null ? fallbackTarget : null,
+        bookId: widget.book.id,
+        collectionId: widget.book.collectionId,
+        collectionName: widget.book.collectionName,
+        repository: widget.glossaryRepository,
+        allowDelete: matched != null,
+      ),
+    );
+    if (!mounted || result == null) return null;
+
+    try {
+      if (result.deleted && matched != null) {
+        await widget.glossaryRepository.delete(matched.id);
+        await widget.favoritesRepository.removeWord(matched.source);
+        await widget.favoritesRepository.removeNote(matched.source);
+        if (mounted) {
+          showAppToast(context, '已删除术语：${matched.source}');
+        }
+        return await _buildSnapshot(cleanWord);
+      }
+      final draft = result.draft;
+      if (draft == null) return null;
+      final saved = await widget.glossaryRepository.upsert(
+        id: matched?.id,
+        bookId: widget.book.id,
+        collectionId: widget.book.collectionId,
+        draft: draft,
+      );
+      await widget.favoritesRepository.updateTranslation(
+        saved.source,
+        saved.target,
+      );
+      if (mounted) {
+        showAppToast(
+          context,
+          matched == null
+              ? '已加入术语库：${saved.source}'
+              : '已更新术语：${saved.source}，后续翻译立即生效',
+        );
+      }
+      return await _buildSnapshot(cleanWord);
+    } catch (error) {
+      if (mounted) {
+        showAppToast(context, '保存术语失败：$error');
+      }
+      return null;
+    }
   }
 
   Future<String> _editWordNote(
@@ -2753,7 +2818,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                     _editWordNote(entry, currentNote),
                 onEditNoteForText: (text) => _openNoteForText(text),
                 onTranslateWord: (next) => _translateWord(next),
-                onAddGlossary: (next) => _addGlossaryEntry(next),
+                onAddGlossary: (next, existing, fallbackTarget) =>
+                    _addGlossaryEntry(next, existing, fallbackTarget),
               ),
             ),
           if (!_overlayRemoved)
@@ -3331,6 +3397,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         ),
       ),
     ));
+    final snapshot = _activeLookupSnapshot;
+    if (!mounted || snapshot == null) return;
+    final refreshed = await _buildSnapshot(snapshot.headerWord);
+    if (!mounted) return;
+    setState(() => _activeLookupSnapshot = refreshed);
   }
 
   Widget _buildToc(EpubDocument doc, ThemeData theme) {
@@ -5208,7 +5279,11 @@ class _WordPopup extends StatefulWidget {
       onEditNote;
   final Future<String> Function(String text) onEditNoteForText;
   final Future<String> Function(String word) onTranslateWord;
-  final Future<void> Function(String word) onAddGlossary;
+  final Future<_LookupSnapshot?> Function(
+    String word,
+    GlossaryTerm? existing,
+    String? fallbackTarget,
+  ) onAddGlossary;
   final Size initialSize;
   final ValueChanged<Size> onSizeChanged;
   final Future<_LookupSnapshot?> Function(
@@ -6334,8 +6409,36 @@ class _WordPopupState extends State<_WordPopup> {
                                     ? '修改当前术语条目'
                                     : '加入术语库',
                                 visualDensity: VisualDensity.compact,
-                                onPressed: () =>
-                                    widget.onAddGlossary(headerWord),
+                                onPressed: () async {
+                                  final fallbackTarget =
+                                      _translation.trim().isNotEmpty &&
+                                              !_translation
+                                                  .startsWith('翻译失败')
+                                          ? _translation.trim()
+                                          : null;
+                                  final updated = await widget.onAddGlossary(
+                                    headerWord,
+                                    glossaryTerm,
+                                    fallbackTarget,
+                                  );
+                                  if (!mounted || updated == null) return;
+                                  setState(() {
+                                    _current = updated;
+                                    _saved = updated.favorite;
+                                    _note = updated.note;
+                                    if (updated.glossaryTerm != null) {
+                                      for (final option
+                                          in widget.config.options) {
+                                        if (option.key == 'custom') {
+                                          _expanded[option.title] = true;
+                                        }
+                                      }
+                                    }
+                                    if (_note.trim().isNotEmpty) {
+                                      _expanded['笔记'] = true;
+                                    }
+                                  });
+                                },
                                 icon: Icon(
                                   glossaryTerm != null
                                       ? Icons.account_tree_rounded
