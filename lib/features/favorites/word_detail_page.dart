@@ -48,10 +48,10 @@ class _WordDetailPageState extends State<WordDetailPage> {
       if (!item.active) continue;
       final word = widget.word;
       final matched = item.caseSensitive
-          ? (item.source == word || item.variants.contains(word))
+          ? (item.source == word || item.sourceAliases.contains(word))
           : (item.source.toLowerCase() == word.toLowerCase() ||
-              item.variants.any(
-                (variant) => variant.toLowerCase() == word.toLowerCase(),
+              item.sourceAliases.any(
+                (alias) => alias.toLowerCase() == word.toLowerCase(),
               ));
       if (matched) {
         term = item;

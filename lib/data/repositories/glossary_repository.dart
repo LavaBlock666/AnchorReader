@@ -8,6 +8,7 @@ import '../../domain/glossary/glossary_codec.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/term_type.dart';
 import '../../domain/translation/translation_result.dart';
+import 'note_repository.dart';
 
 class GlossaryImportSummary {
   const GlossaryImportSummary({
@@ -22,10 +23,169 @@ class GlossaryImportSummary {
 }
 
 class GlossaryRepository {
-  GlossaryRepository(this._db);
+  GlossaryRepository(this._db, [NoteRepository? notes])
+      : _notes = notes ?? NoteRepository(_db);
 
   final AppDatabase _db;
+  final NoteRepository _notes;
   static const _uuid = Uuid();
+
+  static String _defaultKey(String field, String? bookId) => bookId == null
+      ? 'glossary.default.$field'
+      : 'glossary.default.book.$bookId.$field';
+
+  Future<GlossaryDefaults> getDefaults({String? bookId}) async {
+    final allTypes = await types(bookId: bookId);
+    final rawType =
+        await _db.setting(_defaultKey('type_key', bookId)) ??
+        await _db.setting(_defaultKey('type_key', null));
+    final validType = rawType != null && allTypes.any((t) => t.key == rawType)
+        ? rawType
+        : 'character';
+    final rawCase =
+        await _db.setting(_defaultKey('case_sensitive', bookId)) ??
+        await _db.setting(_defaultKey('case_sensitive', null));
+    final rawActive =
+        await _db.setting(_defaultKey('active', bookId)) ??
+        await _db.setting(_defaultKey('active', null));
+    final rawScope =
+        await _db.setting(_defaultKey('scope', bookId)) ??
+        await _db.setting(_defaultKey('scope', null));
+    return GlossaryDefaults(
+      typeKey: validType,
+      caseSensitive: rawCase == null ? true : rawCase == '1',
+      active: rawActive == null ? true : rawActive == '1',
+      scope: rawScope == 'collection'
+          ? GlossaryScope.collection
+          : GlossaryScope.book,
+    );
+  }
+
+  Future<void> saveDefaults(
+    GlossaryDefaults defaults, {
+    String? bookId,
+  }) async {
+    await _db.setSetting(_defaultKey('type_key', bookId), defaults.typeKey);
+    await _db.setSetting(
+      _defaultKey('case_sensitive', bookId),
+      defaults.caseSensitive ? '1' : '0',
+    );
+    await _db.setSetting(
+      _defaultKey('active', bookId),
+      defaults.active ? '1' : '0',
+    );
+    await _db.setSetting(
+      _defaultKey('scope', bookId),
+      defaults.scope == GlossaryScope.collection ? 'collection' : 'book',
+    );
+  }
+
+  Future<GlossaryBookSettingsSnapshot> exportBookSettings(String bookId) async {
+    final defaults = await getDefaults(bookId: bookId);
+    final allTypes = await types(bookId: bookId);
+    final defaultTypeLabel = allTypes
+        .where((t) => t.key == defaults.typeKey)
+        .map((t) => t.label)
+        .firstOrNull ??
+        termTypeLabelFor(defaults.typeKey);
+    final customTypes = <String>[
+      for (final t in allTypes)
+        if (!t.isBuiltIn) t.label,
+    ];
+    final optionsByTypeLabel = <String, List<GlossaryAttributeOptionDef>>{};
+    for (final t in allTypes) {
+      final defs = await attributeDefs(
+        bookId: bookId,
+        collectionId: null,
+        typeKey: t.key,
+        scope: GlossaryScope.book,
+      );
+      if (defs.isEmpty) continue;
+      optionsByTypeLabel[t.label] = [
+        for (final row in defs)
+          GlossaryAttributeOptionDef(
+            label: row.label,
+            defaultValue: row.defaultValue,
+          ),
+      ];
+    }
+    return GlossaryBookSettingsSnapshot(
+      defaults: defaults,
+      defaultTypeLabel: defaultTypeLabel,
+      customTypes: customTypes,
+      optionsByTypeLabel: optionsByTypeLabel,
+    );
+  }
+
+  Future<void> applyBookSettings(
+    String bookId,
+    GlossaryBookSettingsSnapshot snapshot,
+  ) async {
+    await _db.transaction(() async {
+      final allTypes = (await types(bookId: bookId)).toList();
+      final byLabel = <String, TermTypeDef>{
+        for (final t in allTypes) t.label.trim().toLowerCase(): t,
+      };
+
+      Future<TermTypeDef> ensureTypeLabel(String rawLabel) async {
+        final clean = rawLabel.trim();
+        final existing = byLabel[clean.toLowerCase()];
+        if (existing != null) return existing;
+        final created = await addCustomType(clean, bookId: bookId);
+        byLabel[clean.toLowerCase()] = created;
+        allTypes.add(created);
+        return created;
+      }
+
+      for (final label in snapshot.customTypes) {
+        if (label.trim().isEmpty) continue;
+        await ensureTypeLabel(label);
+      }
+      for (final label in snapshot.optionsByTypeLabel.keys) {
+        if (label.trim().isEmpty) continue;
+        await ensureTypeLabel(label);
+      }
+
+      final defaultType = await ensureTypeLabel(snapshot.defaultTypeLabel);
+      await saveDefaults(
+        snapshot.defaults.copyWith(typeKey: defaultType.key),
+        bookId: bookId,
+      );
+
+      for (final entry in snapshot.optionsByTypeLabel.entries) {
+        final typeDef = await ensureTypeLabel(entry.key);
+        final existingDefs = await attributeDefs(
+          bookId: bookId,
+          collectionId: null,
+          typeKey: typeDef.key,
+          scope: GlossaryScope.book,
+        );
+        final existingByLabel = <String, TermAttributeDefRow>{
+          for (final d in existingDefs) d.label.trim().toLowerCase(): d,
+        };
+        for (final opt in entry.value) {
+          final cleanOpt = opt.label.trim();
+          if (cleanOpt.isEmpty) continue;
+          final found = existingByLabel[cleanOpt.toLowerCase()];
+          if (found != null) {
+            if (found.defaultValue != opt.defaultValue.trim()) {
+              await updateAttributeDefDefaultValue(found.id, opt.defaultValue);
+            }
+          } else {
+            final inserted = await addAttributeDef(
+              bookId: bookId,
+              collectionId: null,
+              typeKey: typeDef.key,
+              label: cleanOpt,
+              scope: GlossaryScope.book,
+              defaultValue: opt.defaultValue,
+            );
+            existingByLabel[cleanOpt.toLowerCase()] = inserted;
+          }
+        }
+      }
+    });
+  }
 
   Stream<List<GlossaryTerm>> watchForBook(String bookId) {
     final bookQuery = _db.select(_db.books)
@@ -62,9 +222,12 @@ class GlossaryRepository {
       return null;
     }();
     if (match == null) return;
-    await (_db.update(_db.glossaryTerms)
-          ..where((term) => term.id.equals(match!.id)))
-        .write(GlossaryTermsCompanion(note: Value(note.trim())));
+    await _notes.saveForTerm(
+      termId: match.id,
+      source: match.source,
+      bookId: match.bookId,
+      content: note.trim(),
+    );
   }
 
   Future<GlossaryTerm> upsert({
@@ -100,6 +263,11 @@ class GlossaryRepository {
       for (final entry in draft.attributes.entries)
         if (entry.value.trim().isNotEmpty) entry.key: entry.value.trim(),
     };
+    final sourceAliases = draft.sourceAliases
+        .map((alias) => alias.trim())
+        .where((alias) => alias.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
     await _db.into(_db.glossaryTerms).insertOnConflictUpdate(
       GlossaryTermsCompanion.insert(
         id: termId,
@@ -112,6 +280,7 @@ class GlossaryRepository {
         priority: Value(draft.priority),
         active: Value(draft.active),
         caseSensitive: Value(draft.caseSensitive),
+        sourceAliases: Value(jsonEncode(sourceAliases)),
         attributes: Value(jsonEncode(attributes)),
         gender: Value(attributes['gender']),
         species: Value(attributes['species']),
@@ -121,6 +290,13 @@ class GlossaryRepository {
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       ),
+    );
+
+    await _notes.saveForTerm(
+      termId: termId,
+      source: draft.source.trim(),
+      bookId: effectiveBookId,
+      content: draft.note.trim(),
     );
 
     await _recordOptionValues(
@@ -169,17 +345,14 @@ class GlossaryRepository {
 
     GlossaryTerm? findIn(Iterable<GlossaryTerm> pool) {
       for (final term in pool) {
-        if (term.source == clean) return term;
+        if (term.source == clean || term.sourceAliases.contains(clean)) {
+          return term;
+        }
       }
       for (final term in pool) {
-        if (term.source.toLowerCase() == lower) return term;
-      }
-      for (final term in pool) {
-        if (term.variants.contains(clean)) return term;
-      }
-      for (final term in pool) {
-        if (!term.caseSensitive &&
-            term.variants.any((variant) => variant.toLowerCase() == lower)) {
+        if (term.caseSensitive) continue;
+        if (term.source.toLowerCase() == lower ||
+            term.sourceAliases.any((alias) => alias.toLowerCase() == lower)) {
           return term;
         }
       }
@@ -194,7 +367,10 @@ class GlossaryRepository {
   Future<int> deleteMany(Iterable<String> ids) async {
     final idList = ids.toSet().toList(growable: false);
     if (idList.isEmpty) return 0;
-    return _db.transaction(() async {
+    final existing = await (_db.select(_db.glossaryTerms)
+          ..where((term) => term.id.isIn(idList)))
+        .get();
+    final deletedCount = await _db.transaction(() async {
       await (_db.delete(_db.termVariants)
             ..where((variant) => variant.termId.isIn(idList)))
           .go();
@@ -202,6 +378,13 @@ class GlossaryRepository {
             ..where((term) => term.id.isIn(idList)))
           .go();
     });
+    if (existing.isNotEmpty) {
+      await _notes.onTermsDeleted([
+        for (final row in existing)
+          (id: row.id, source: row.source, bookId: row.bookId),
+      ]);
+    }
+    return deletedCount;
   }
 
   Future<int> setActiveMany(Iterable<String> ids, bool active) async {
@@ -289,7 +472,7 @@ class GlossaryRepository {
     }
 
     return _db.transaction(() async {
-      final allTypes = await types();
+      final allTypes = await types(bookId: bookId);
       final typesByKey = <String, TermTypeDef>{
         for (final type in allTypes) type.key: type,
       };
@@ -351,6 +534,7 @@ class GlossaryRepository {
           await _db.into(_db.customTermTypes).insert(
             CustomTermTypesCompanion.insert(
               key: customKey,
+              bookId: Value(bookId),
               label: label,
               createdAt: DateTime.now(),
             ),
@@ -371,6 +555,7 @@ class GlossaryRepository {
           active: draft.active,
           caseSensitive: draft.caseSensitive,
           attributes: draft.attributes,
+          sourceAliases: draft.sourceAliases,
           variants: draft.variants,
         );
 
@@ -423,8 +608,12 @@ class GlossaryRepository {
     return result;
   }
 
-  Future<List<TermTypeDef>> types() async {
-    final custom = await _db.select(_db.customTermTypes).get();
+  Future<List<TermTypeDef>> types({String? bookId}) async {
+    final query = _db.select(_db.customTermTypes);
+    if (bookId != null) {
+      query.where((t) => t.bookId.isNull() | t.bookId.equals(bookId));
+    }
+    final custom = await query.get();
     return <TermTypeDef>[
       ...builtInTermTypes,
       ...custom.map(
@@ -433,18 +622,38 @@ class GlossaryRepository {
     ];
   }
 
-  Future<TermTypeDef> addCustomType(String label) async {
+  Future<TermTypeDef> addCustomType(String label, {String? bookId}) async {
     final clean = label.trim();
     if (clean.isEmpty) throw ArgumentError('类型名称不能为空。');
-    final key = 'custom_${DateTime.now().microsecondsSinceEpoch}';
+    final existing = await types(bookId: bookId);
+    for (final t in existing) {
+      if (t.label.trim().toLowerCase() == clean.toLowerCase()) return t;
+    }
+    final key = 'custom_${_uuid.v4().substring(0, 8)}';
     await _db.into(_db.customTermTypes).insert(
       CustomTermTypesCompanion.insert(
         key: key,
+        bookId: Value(bookId),
         label: clean,
         createdAt: DateTime.now(),
       ),
     );
     return TermTypeDef(key: key, label: clean);
+  }
+
+  Future<void> deleteCustomType(String key) async {
+    await _db.transaction(() async {
+      await (_db.update(_db.glossaryTerms)..where((t) => t.type.equals(key)))
+          .write(const GlossaryTermsCompanion(type: Value('term')));
+      await (_db.delete(_db.termAttributeDefs)
+            ..where((d) => d.typeKey.equals(key)))
+          .go();
+      await (_db.delete(_db.termOptionValues)
+            ..where((v) => v.typeKey.equals(key)))
+          .go();
+      await (_db.delete(_db.customTermTypes)..where((c) => c.key.equals(key)))
+          .go();
+    });
   }
 
   Future<List<TermAttributeDefRow>> attributeDefs({
@@ -484,6 +693,7 @@ class GlossaryRepository {
     required String typeKey,
     required String label,
     required GlossaryScope scope,
+    String defaultValue = '',
   }) async {
     final clean = label.trim();
     if (clean.isEmpty) throw ArgumentError('选项名称不能为空。');
@@ -507,6 +717,7 @@ class GlossaryRepository {
         typeKey: typeKey,
         optionKey: clean,
         label: clean,
+        defaultValue: Value(defaultValue.trim()),
         sortOrder: Value(existing.length),
         createdAt: DateTime.now(),
       ),
@@ -514,6 +725,14 @@ class GlossaryRepository {
     return (_db.select(_db.termAttributeDefs)
           ..where((def) => def.id.equals(id)))
         .getSingle();
+  }
+
+  Future<void> updateAttributeDefDefaultValue(
+    String id,
+    String defaultValue,
+  ) async {
+    await (_db.update(_db.termAttributeDefs)..where((row) => row.id.equals(id)))
+        .write(TermAttributeDefsCompanion(defaultValue: Value(defaultValue.trim())));
   }
 
   Future<void> deleteAttributeDef(String id) async {
@@ -801,11 +1020,25 @@ class GlossaryRepository {
       attributes: _decodeAttributes(row),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
+      sourceAliases: _decodeStringList(row.sourceAliases),
       variants: variantRows.map((variant) => variant.wrongText).toList(),
       variantHits: <String, int>{
         for (final variant in variantRows) variant.wrongText: variant.hitCount,
       },
     );
+  }
+
+  List<String> _decodeStringList(String raw) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false);
+      }
+    } catch (_) {}
+    return const <String>[];
   }
 
   Map<String, String> _decodeAttributes(GlossaryTermRow row) {

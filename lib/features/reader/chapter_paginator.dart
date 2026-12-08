@@ -7,6 +7,7 @@ import '../../domain/reader/first_line_indent.dart';
 import '../../domain/reader/forced_hyphenation.dart';
 import '../../domain/reader/hyphenator.dart';
 import '../../domain/reader/non_paragraph_lookup.dart';
+import '../../domain/reader/visible_hyphenation.dart';
 
 class PagedEntry {
   const PagedEntry({
@@ -17,8 +18,10 @@ class PagedEntry {
     this.startsParagraph = true,
     this.startOffset = 0,
     this.spacingBefore = 0,
+    this.trailingHyphen = false,
     this.cellRanges,
     this.cellTranslations,
+    this.cellTrailingHyphens,
   });
 
   final EpubBlock block;
@@ -28,8 +31,10 @@ class PagedEntry {
   final bool startsParagraph;
   final int startOffset;
   final double spacingBefore;
+  final bool trailingHyphen;
   final List<({int start, int end})>? cellRanges;
   final Map<int, String>? cellTranslations;
+  final Map<int, bool>? cellTrailingHyphens;
 }
 
 class ChapterPage {
@@ -154,11 +159,17 @@ class ChapterPaginator {
                   fontVariations: boldFontVariations,
                 )
               : style;
-          final displayCell = insertForcedWordHyphens(
+          final candidateCell = insertForcedWordHyphens(
             plain,
             style: measureStyle,
             maxWidth: cellWidth,
             hyphenator: Hyphenator.shared,
+          );
+          final displayCell = materializeVisibleHyphens(
+            origText: plain,
+            candidateText: candidateCell,
+            style: measureStyle,
+            maxWidth: cellWidth,
           );
           cellDisplayTexts.add(displayCell);
 
@@ -329,6 +340,7 @@ class ChapterPaginator {
               (height - used - tableRowVerticalPadding).clamp(0.0, height).toDouble();
           final cellRanges = <({int start, int end})>[];
           final sliceCellTranslations = <int, String>{};
+          final sliceTrailingHyphens = <int, bool>{};
           var sliceHeight = 0.0;
 
           for (var c = 0; c < cellCount; c++) {
@@ -352,6 +364,13 @@ class ChapterPaginator {
               }
               lineCursors[c] = cur;
               cellRanges.add((start: startIdx, end: endIdx));
+              if (cur < lines.length &&
+                  hasSyntheticHyphenAtOriginalOffset(
+                    cellDisplayTexts[c],
+                    endIdx,
+                  )) {
+                sliceTrailingHyphens[c] = true;
+              }
             }
 
             final tLines = cellTransLines[c];
@@ -405,6 +424,9 @@ class ChapterPaginator {
               cellTranslations: sliceCellTranslations.isEmpty
                   ? null
                   : Map<int, String>.unmodifiable(sliceCellTranslations),
+              cellTrailingHyphens: sliceTrailingHyphens.isEmpty
+                  ? null
+                  : Map<int, bool>.unmodifiable(sliceTrailingHyphens),
             ),
           );
           used += tableRowVerticalPadding + sliceHeight;
@@ -445,7 +467,9 @@ class ChapterPaginator {
       if (origText.trim().isEmpty) continue;
       final effectiveWidth = effectiveWidthForBlock(block, style, width);
       final baseDisplay = displayTextFor?.call(block) ?? origText;
-      final displayText = block.type == EpubBlockType.pre
+      final align = textAlignFor?.call(block) ?? TextAlign.start;
+      final indentEm = indentEmFor(block);
+      final candidateDisplay = block.type == EpubBlockType.pre
           ? baseDisplay
           : insertForcedWordHyphens(
               baseDisplay,
@@ -453,8 +477,23 @@ class ChapterPaginator {
               maxWidth: effectiveWidth,
               hyphenator: Hyphenator.shared,
             );
-      final align = textAlignFor?.call(block) ?? TextAlign.start;
-      final indentEm = indentEmFor(block);
+      final displayText = block.type == EpubBlockType.pre
+          ? candidateDisplay
+          : materializeVisibleHyphens(
+              origText: origText,
+              candidateText: candidateDisplay,
+              style: style,
+              maxWidth: effectiveWidth,
+              textAlign: align,
+              firstLineIndentEm: indentEm,
+              inlines: (block.type == EpubBlockType.paragraph ||
+                      block.type == EpubBlockType.quote ||
+                      block.type == EpubBlockType.listItem)
+                  ? block.inlines
+                  : const <EpubInline>[],
+              boldFontWeight: boldFontWeight ?? FontWeight.bold,
+              boldFontVariations: boldFontVariations,
+            );
       final indentChars = firstLineIndentCodeUnits(indentEm);
       final fontSize = style.fontSize ?? 18;
       final placeholders =
@@ -518,6 +557,8 @@ class ChapterPaginator {
       void emitChunk() {
         final start = chunkStart;
         if (start == null || chunkEnd <= start) return;
+        final trailingHyphen = chunkEnd < origText.length &&
+            hasSyntheticHyphenAtOriginalOffset(measuredDisplayText, chunkEnd);
         entries.add(
           PagedEntry(
             block: block,
@@ -526,6 +567,7 @@ class ChapterPaginator {
             startsParagraph: chunkStartsParagraph,
             startOffset: start,
             spacingBefore: chunkSpacingBefore,
+            trailingHyphen: trailingHyphen,
           ),
         );
         chunkStart = null;

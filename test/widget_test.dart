@@ -83,4 +83,38 @@ void main() {
     expect(find.text('合集'), findsOneWidget);
     expect(find.text('Book One'), findsOneWidget);
   });
+
+  testWidgets('system back on non-shelf tab returns to shelf and shows exit hint', (tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          shelfProvider.overrideWith(
+            (ref) => Stream<List<ShelfBook>>.value(const <ShelfBook>[]),
+          ),
+          collectionsProvider.overrideWith(
+            (ref) => Stream<List<CollectionRow>>.value(
+              const <CollectionRow>[],
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: buildAnchorTheme(),
+          home: const LibraryPage(seedSample: false),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.pumpAndSettle();
+    expect(find.text('导入 EPUB'), findsNothing);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('导入 EPUB'), findsWidgets);
+    expect(find.text('再按一次退出'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 4));
+  });
 }

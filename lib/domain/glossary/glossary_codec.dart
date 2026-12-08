@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'glossary_term.dart';
 import 'term_type.dart';
@@ -28,68 +29,130 @@ class GlossaryParseResult {
     required this.skippedLines,
     required this.warnings,
     required this.detectedFormat,
+    this.settings,
   });
 
   final List<GlossaryImportEntry> entries;
   final int skippedLines;
   final List<String> warnings;
   final String detectedFormat;
+  final GlossaryBookSettingsSnapshot? settings;
 
   String get formatLabel => switch (detectedFormat) {
-    'json' => 'JSON',
+    'xlsx' => 'XLSX',
     'csv' => 'CSV',
     _ => '文本',
   };
 }
 
-String encodeGlossaryJson(List<GlossaryTerm> terms, {DateTime? exportedAt}) {
-  final payload = <String, Object?>{
-    'version': 1,
-    'exportedAt': (exportedAt ?? DateTime.now()).toIso8601String(),
-    'terms': <Map<String, Object?>>[
-      for (final term in terms)
-        <String, Object?>{
-          'source': term.source,
-          'target': term.target,
-          'typeKey': term.typeKey,
-          'typeLabel': term.typeLabel,
-          'scope': _scopeToken(term.scope),
-          'active': term.active,
-          'caseSensitive': term.caseSensitive,
-          'priority': term.priority,
-          'note': term.note,
-          'variants': term.variants,
-          'attributes': term.attributes,
-        },
+const List<String> glossaryFixedHeaders = <String>[
+  'source',
+  'target',
+  'type',
+  'sourceAliases',
+  'caseSensitive',
+  'variants',
+  'note',
+  'active',
+  'scope',
+];
+
+const String glossarySettingPrefix = '#SETTING';
+
+List<List<String>> encodeSettingRows(GlossaryBookSettingsSnapshot settings) {
+  final rows = <List<String>>[
+    <String>[
+      glossarySettingPrefix,
+      'defaults',
+      'type=${settings.defaultTypeLabel}',
+      'caseSensitive=${settings.defaults.caseSensitive}',
+      'active=${settings.defaults.active}',
+      'defaultCollection=${settings.defaults.scope == GlossaryScope.collection}',
     ],
-  };
-  return const JsonEncoder.withIndent('  ').convert(payload);
+  ];
+  if (settings.customTypes.isNotEmpty) {
+    rows.add(<String>[
+      glossarySettingPrefix,
+      'types',
+      ...settings.customTypes,
+    ]);
+  }
+  for (final entry in settings.optionsByTypeLabel.entries) {
+    if (entry.value.isEmpty) continue;
+    rows.add(<String>[
+      glossarySettingPrefix,
+      'options',
+      entry.key,
+      for (final opt in entry.value) '${opt.label}=${opt.defaultValue}',
+    ]);
+  }
+  return rows;
 }
 
-String encodeGlossaryCsv(List<GlossaryTerm> terms, {bool includeBom = true}) {
-  final buffer = StringBuffer();
-  if (includeBom) buffer.write('\uFEFF');
-  buffer.writeln(
-    'source,target,type,scope,active,caseSensitive,variants,note,attributes',
+List<List<String>> glossaryTermsToTableRows(
+  List<GlossaryTerm> terms, {
+  GlossaryBookSettingsSnapshot? settings,
+  bool templateOnly = false,
+}) {
+  final rows = <List<String>>[];
+  if (settings != null) {
+    rows.addAll(encodeSettingRows(settings));
+  }
+
+  final maxAttrPairs = terms.fold<int>(
+    0,
+    (maxLen, term) => math.max(maxLen, term.visibleAttributes.length),
   );
+  final pairCount = templateOnly
+      ? math.max(maxAttrPairs, 2)
+      : math.max(maxAttrPairs, 1);
+
+  rows.add(<String>[
+    ...glossaryFixedHeaders,
+    for (var i = 1; i <= pairCount; i++) ...<String>[
+      'attr${i}_name',
+      'attr${i}_value',
+    ],
+  ]);
+
+  if (templateOnly) return rows;
+
   for (final term in terms) {
     final typeText = term.typeLabel.trim().isNotEmpty
         ? term.typeLabel.trim()
         : term.typeKey;
-    final attrsText = term.attributes.isEmpty
-        ? ''
-        : jsonEncode(term.attributes);
-    final row = <String>[
+    rows.add(<String>[
       term.source,
       term.target,
       typeText,
-      _scopeToken(term.scope),
-      term.active ? 'true' : 'false',
+      term.sourceAliases.join('|'),
       term.caseSensitive ? 'true' : 'false',
       term.variants.join('|'),
       term.note,
-      attrsText,
-    ];
+      term.active ? 'true' : 'false',
+      _scopeToken(term.scope),
+      for (final attr in term.visibleAttributes) ...<String>[
+        attr.key,
+        attr.value,
+      ],
+    ]);
+  }
+  return rows;
+}
+
+String encodeGlossaryCsv(
+  List<GlossaryTerm> terms, {
+  GlossaryBookSettingsSnapshot? settings,
+  bool includeBom = true,
+  bool templateOnly = false,
+}) {
+  final buffer = StringBuffer();
+  if (includeBom) buffer.write('\uFEFF');
+  for (final row in glossaryTermsToTableRows(
+    terms,
+    settings: settings,
+    templateOnly: templateOnly,
+  )) {
     buffer.writeln(row.map(_escapeCsvField).join(','));
   }
   return buffer.toString();
@@ -113,6 +176,7 @@ String _escapeCsvField(String value) {
 GlossaryParseResult parseGlossaryImport(
   String raw, {
   required GlossaryScope defaultScope,
+  bool defaultCaseSensitive = true,
 }) {
   var text = raw;
   if (text.startsWith('\uFEFF')) {
@@ -128,125 +192,152 @@ GlossaryParseResult parseGlossaryImport(
     );
   }
 
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    return _parseJsonImport(trimmed, defaultScope: defaultScope);
-  }
-
   final csvRows = _parseCsvRows(trimmed);
   final nonEmptyCsvRows = csvRows
       .where((row) => row.any((cell) => cell.trim().isNotEmpty))
       .toList(growable: false);
+  final hasSettingRow = nonEmptyCsvRows.any(_isSettingRow);
   if (nonEmptyCsvRows.isNotEmpty &&
-      (_looksLikeCsvHeader(nonEmptyCsvRows.first) ||
+      (hasSettingRow ||
+          _looksLikeHeader(nonEmptyCsvRows.first) ||
           nonEmptyCsvRows.any((row) => row.length >= 2))) {
-    return _parseCsvImport(nonEmptyCsvRows, defaultScope: defaultScope);
-  }
-
-  return _parseLineTextImport(trimmed, defaultScope: defaultScope);
-}
-
-GlossaryParseResult _parseJsonImport(
-  String trimmed, {
-  required GlossaryScope defaultScope,
-}) {
-  final warnings = <String>[];
-  final entries = <GlossaryImportEntry>[];
-  var skipped = 0;
-
-  try {
-    final decoded = jsonDecode(trimmed);
-    List<dynamic>? rawList;
-    if (decoded is List) {
-      rawList = decoded;
-    } else if (decoded is Map && decoded['terms'] is List) {
-      rawList = decoded['terms'] as List<dynamic>;
-    } else if (decoded is Map) {
-      warnings.add('JSON 中未找到 terms 列表');
-      return GlossaryParseResult(
-        entries: entries,
-        skippedLines: 1,
-        warnings: warnings,
-        detectedFormat: 'json',
-      );
-    }
-
-    if (rawList == null) {
-      warnings.add('JSON 顶层需为数组或包含 terms 数组的对象');
-      return GlossaryParseResult(
-        entries: entries,
-        skippedLines: 1,
-        warnings: warnings,
-        detectedFormat: 'json',
-      );
-    }
-
-    for (final item in rawList) {
-      if (item is! Map) {
-        skipped++;
-        continue;
-      }
-      final source = _readString(item, const ['source', 'word', 'term', '原文', '英文源词']);
-      final target = _readString(item, const ['target', 'translation', '译名', '目标译名']);
-      if (source.isEmpty || target.isEmpty) {
-        skipped++;
-        continue;
-      }
-      final typeKeyRaw = _readString(item, const ['typeKey', 'type']);
-      final typeLabelRaw = _readString(item, const ['typeLabel', 'typeName', '类型']);
-      final type = _resolveType(typeKeyRaw, typeLabelRaw);
-      final rawScope = _normalizeScopeToken(
-        _readString(item, const ['scope', '范围']),
-      );
-      final scope = _resolveScope(rawScope, defaultScope);
-      final active = _readBool(item['active'], defaultValue: true);
-      final caseSensitive =
-          _readBool(item['caseSensitive'], defaultValue: false);
-      final priority = _readInt(item['priority'], defaultValue: 0);
-      final note = _readString(item, const ['note', '备注', '笔记']);
-      final variants = _parseVariants(item['variants'] ?? item['错误变体']);
-      final attributes = _parseAttributes(item['attributes'] ?? item['属性']);
-
-      entries.add(
-        GlossaryImportEntry(
-          rawScope: rawScope,
-          draft: GlossaryTermDraft(
-            source: source,
-            target: target,
-            typeKey: type.$1,
-            typeLabel: type.$2,
-            scope: scope,
-            note: note,
-            priority: priority,
-            active: active,
-            caseSensitive: caseSensitive,
-            attributes: attributes,
-            variants: variants,
-          ),
-        ),
-      );
-    }
-  } on FormatException catch (error) {
-    warnings.add('JSON 解析失败：${error.message}');
-    return GlossaryParseResult(
-      entries: const <GlossaryImportEntry>[],
-      skippedLines: 1,
-      warnings: warnings,
-      detectedFormat: 'json',
+    return parseGlossaryTabularRows(
+      nonEmptyCsvRows,
+      defaultScope: defaultScope,
+      defaultCaseSensitive: defaultCaseSensitive,
+      detectedFormat: 'csv',
     );
   }
 
-  return GlossaryParseResult(
-    entries: _dedupeEntries(entries),
-    skippedLines: skipped,
-    warnings: warnings,
-    detectedFormat: 'json',
+  return _parseLineTextImport(
+    trimmed,
+    defaultScope: defaultScope,
+    defaultCaseSensitive: defaultCaseSensitive,
   );
 }
 
-GlossaryParseResult _parseCsvImport(
+bool _isSettingRow(List<String> row) =>
+    row.isNotEmpty && row.first.trim().toUpperCase() == glossarySettingPrefix;
+
+GlossaryBookSettingsSnapshot? _parseSettingsRows(List<List<String>> settingRows) {
+  if (settingRows.isEmpty) return null;
+  var defaultTypeLabel = '角色名';
+  var defaultCaseSensitive = true;
+  var defaultActive = true;
+  var defaultScope = GlossaryScope.book;
+  final customTypes = <String>[];
+  final optionsByTypeLabel = <String, List<GlossaryAttributeOptionDef>>{};
+
+  for (final row in settingRows) {
+    if (row.length < 2) continue;
+    final section = row[1].trim().toLowerCase();
+    if (section == 'defaults') {
+      for (var i = 2; i < row.length; i++) {
+        final item = row[i].trim();
+        final eq = item.indexOf('=');
+        if (eq <= 0) continue;
+        final k = item.substring(0, eq).trim().toLowerCase();
+        final v = item.substring(eq + 1).trim();
+        switch (k) {
+          case 'type':
+            if (v.isNotEmpty) defaultTypeLabel = v;
+          case 'casesensitive':
+            defaultCaseSensitive = _readBool(v, defaultValue: true);
+          case 'active':
+            defaultActive = _readBool(v, defaultValue: true);
+          case 'defaultcollection':
+            defaultScope = _readBool(v, defaultValue: false)
+                ? GlossaryScope.collection
+                : GlossaryScope.book;
+        }
+      }
+    } else if (section == 'types') {
+      for (var i = 2; i < row.length; i++) {
+        final label = row[i].trim();
+        if (label.isNotEmpty && !customTypes.contains(label)) {
+          customTypes.add(label);
+        }
+      }
+    } else if (section == 'options' && row.length >= 3) {
+      final typeLabel = row[2].trim();
+      if (typeLabel.isEmpty) continue;
+      final defs = optionsByTypeLabel.putIfAbsent(
+        typeLabel,
+        () => <GlossaryAttributeOptionDef>[],
+      );
+      for (var i = 3; i < row.length; i++) {
+        final rawOpt = row[i].trim();
+        if (rawOpt.isEmpty) continue;
+        final eq = rawOpt.indexOf('=');
+        final label = (eq >= 0 ? rawOpt.substring(0, eq) : rawOpt).trim();
+        final defVal = eq >= 0 ? rawOpt.substring(eq + 1).trim() : '';
+        if (label.isEmpty) continue;
+        final idx = defs.indexWhere((d) => d.label == label);
+        final opt = GlossaryAttributeOptionDef(
+          label: label,
+          defaultValue: defVal,
+        );
+        if (idx >= 0) {
+          defs[idx] = opt;
+        } else {
+          defs.add(opt);
+        }
+      }
+    }
+  }
+
+  return GlossaryBookSettingsSnapshot(
+    defaults: GlossaryDefaults(
+      typeKey: _resolveType('', defaultTypeLabel).$1,
+      caseSensitive: defaultCaseSensitive,
+      active: defaultActive,
+      scope: defaultScope,
+    ),
+    defaultTypeLabel: defaultTypeLabel,
+    customTypes: customTypes,
+    optionsByTypeLabel: optionsByTypeLabel,
+  );
+}
+
+GlossaryParseResult parseGlossaryTabularRows(
   List<List<String>> rows, {
   required GlossaryScope defaultScope,
+  bool defaultCaseSensitive = true,
+  required String detectedFormat,
 }) {
+  final nonEmpty = rows
+      .where((row) => row.any((cell) => cell.trim().isNotEmpty))
+      .toList(growable: false);
+  if (nonEmpty.isEmpty) {
+    return GlossaryParseResult(
+      entries: const <GlossaryImportEntry>[],
+      skippedLines: 0,
+      warnings: const <String>[],
+      detectedFormat: detectedFormat,
+    );
+  }
+
+  final settingRows = <List<String>>[];
+  final dataRows = <List<String>>[];
+  for (final row in nonEmpty) {
+    if (_isSettingRow(row)) {
+      settingRows.add(row);
+    } else {
+      dataRows.add(row);
+    }
+  }
+  final settings = _parseSettingsRows(settingRows);
+
+  if (dataRows.isEmpty) {
+    return GlossaryParseResult(
+      entries: const <GlossaryImportEntry>[],
+      skippedLines: 0,
+      warnings: const <String>[],
+      detectedFormat: detectedFormat,
+      settings: settings,
+    );
+  }
+
   final warnings = <String>[];
   final entries = <GlossaryImportEntry>[];
   var skipped = 0;
@@ -255,41 +346,67 @@ GlossaryParseResult _parseCsvImport(
   var sourceCol = 0;
   var targetCol = 1;
   var typeCol = 2;
-  var scopeCol = -1;
-  var activeCol = -1;
-  var caseCol = -1;
-  var variantsCol = 4;
-  var noteCol = 3;
-  var attrsCol = -1;
+  var aliasesCol = 3;
+  var caseCol = 4;
+  var variantsCol = 5;
+  var noteCol = 6;
+  var activeCol = 7;
+  var scopeCol = 8;
+  var legacyAttrsCol = -1;
+  var trailingStartCol = 9;
 
-  if (_looksLikeCsvHeader(rows.first)) {
+  if (_looksLikeHeader(dataRows.first)) {
     startIndex = 1;
-    final header = rows.first
+    final header = dataRows.first
         .map((cell) => cell.trim().toLowerCase())
         .toList(growable: false);
-    sourceCol = _findCol(header, const ['source', 'word', '原文', '英文源词']);
+    sourceCol = _findCol(header, const ['source', 'word', '原文', '源词', '英文源词']);
     targetCol = _findCol(header, const ['target', 'translation', '译名', '目标译名']);
     typeCol = _findCol(header, const ['type', 'typekey', 'typelabel', '类型']);
-    scopeCol = _findCol(header, const ['scope', '范围']);
-    activeCol = _findCol(header, const ['active', 'enabled', '启用']);
-    caseCol = _findCol(header, const ['casesensitive', 'case_sensitive', '大小写']);
+    aliasesCol = _findCol(
+      header,
+      const ['sourcealiases', 'source_aliases', 'aliases', '译名变体', '别名'],
+    );
+    caseCol = _findCol(
+      header,
+      const ['casesensitive', 'case_sensitive', '强制匹配大小写', '大小写'],
+    );
     variantsCol = _findCol(header, const ['variants', '错误变体', '变体']);
     noteCol = _findCol(header, const ['note', '备注', '笔记']);
-    attrsCol = _findCol(header, const ['attributes', 'attrs', '属性']);
+    activeCol = _findCol(header, const ['active', 'enabled', '是否启用', '启用']);
+    scopeCol = _findCol(header, const ['scope', '适用范围', '范围']);
+    legacyAttrsCol = _findCol(
+      header,
+      const ['attributes', 'attrs', '附加选项', '属性'],
+    );
 
     if (sourceCol < 0 || targetCol < 0) {
-      warnings.add('CSV 表头缺少 source/target 列');
+      warnings.add('表格表头缺少 source/target 列');
       return GlossaryParseResult(
         entries: const <GlossaryImportEntry>[],
-        skippedLines: rows.length,
+        skippedLines: dataRows.length,
         warnings: warnings,
-        detectedFormat: 'csv',
+        detectedFormat: detectedFormat,
+        settings: settings,
       );
     }
+
+    trailingStartCol = <int>[
+      sourceCol,
+      targetCol,
+      typeCol,
+      aliasesCol,
+      caseCol,
+      variantsCol,
+      noteCol,
+      activeCol,
+      scopeCol,
+      legacyAttrsCol,
+    ].fold<int>(-1, math.max) + 1;
   }
 
-  for (var i = startIndex; i < rows.length; i++) {
-    final row = rows[i];
+  for (var i = startIndex; i < dataRows.length; i++) {
+    final row = dataRows[i];
     final source = _cellAt(row, sourceCol).trim();
     final target = _cellAt(row, targetCol).trim();
     if (source.isEmpty || target.isEmpty) {
@@ -302,15 +419,35 @@ GlossaryParseResult _parseCsvImport(
     final scope = _resolveScope(rawScope, defaultScope);
     final activeText = _cellAt(row, activeCol).trim();
     final active = activeText.isEmpty
-        ? true
+        ? (settings?.defaults.active ?? true)
         : _readBool(activeText, defaultValue: true);
     final caseText = _cellAt(row, caseCol).trim();
+    final effectiveDefaultCase =
+        settings?.defaults.caseSensitive ?? defaultCaseSensitive;
     final caseSensitive = caseText.isEmpty
-        ? false
-        : _readBool(caseText, defaultValue: false);
-    final variants = _parseVariants(_cellAt(row, variantsCol));
+        ? effectiveDefaultCase
+        : _readBool(caseText, defaultValue: effectiveDefaultCase);
+    final sourceAliases = _parseTokenList(_cellAt(row, aliasesCol));
+    final variants = _parseTokenList(_cellAt(row, variantsCol));
     final note = _cellAt(row, noteCol).trim();
-    final attributes = _parseAttributes(_cellAt(row, attrsCol));
+
+    final attributes = <String, String>{};
+    if (legacyAttrsCol >= 0) {
+      attributes.addAll(_parseAttributes(_cellAt(row, legacyAttrsCol)));
+    }
+    var col = trailingStartCol;
+    while (col < row.length) {
+      final key = row[col].trim();
+      if (key.isEmpty) {
+        col++;
+        continue;
+      }
+      final val = col + 1 < row.length ? row[col + 1].trim() : '';
+      if (val.isNotEmpty) {
+        attributes[key] = val;
+      }
+      col += 2;
+    }
 
     entries.add(
       GlossaryImportEntry(
@@ -325,6 +462,7 @@ GlossaryParseResult _parseCsvImport(
           active: active,
           caseSensitive: caseSensitive,
           attributes: attributes,
+          sourceAliases: sourceAliases,
           variants: variants,
         ),
       ),
@@ -335,13 +473,15 @@ GlossaryParseResult _parseCsvImport(
     entries: _dedupeEntries(entries),
     skippedLines: skipped,
     warnings: warnings,
-    detectedFormat: 'csv',
+    detectedFormat: detectedFormat,
+    settings: settings,
   );
 }
 
 GlossaryParseResult _parseLineTextImport(
   String text, {
   required GlossaryScope defaultScope,
+  required bool defaultCaseSensitive,
 }) {
   final entries = <GlossaryImportEntry>[];
   var skipped = 0;
@@ -364,6 +504,7 @@ GlossaryParseResult _parseLineTextImport(
           typeKey: 'term',
           typeLabel: termTypeLabelFor('term'),
           scope: defaultScope,
+          caseSensitive: defaultCaseSensitive,
         ),
       ),
     );
@@ -454,11 +595,12 @@ List<List<String>> _parseCsvRows(String input) {
   return rows;
 }
 
-bool _looksLikeCsvHeader(List<String> row) {
+bool _looksLikeHeader(List<String> row) {
   final lower = row.map((cell) => cell.trim().toLowerCase()).toSet();
   final hasSource =
       lower.contains('source') ||
       lower.contains('原文') ||
+      lower.contains('源词') ||
       lower.contains('英文源词');
   final hasTarget =
       lower.contains('target') ||
@@ -510,17 +652,6 @@ GlossaryScope _resolveScope(String? rawScope, GlossaryScope defaultScope) {
   return defaultScope;
 }
 
-String _readString(Map<dynamic, dynamic> map, List<String> keys) {
-  for (final key in keys) {
-    final val = map[key];
-    if (val != null) {
-      final text = val.toString().trim();
-      if (text.isNotEmpty) return text;
-    }
-  }
-  return '';
-}
-
 bool _readBool(Object? raw, {required bool defaultValue}) {
   if (raw is bool) return raw;
   if (raw is num) return raw != 0;
@@ -536,45 +667,26 @@ bool _readBool(Object? raw, {required bool defaultValue}) {
   return defaultValue;
 }
 
-int _readInt(Object? raw, {required int defaultValue}) {
-  if (raw is int) return raw;
-  if (raw is num) return raw.toInt();
-  if (raw is String) return int.tryParse(raw.trim()) ?? defaultValue;
-  return defaultValue;
+List<String> _parseTokenList(String raw) {
+  if (raw.trim().isEmpty) return const <String>[];
+  return raw
+      .split(RegExp(r'[|,，;\n]'))
+      .map((item) => item.trim())
+      .where((item) => item.isNotEmpty)
+      .toList(growable: false);
 }
 
-List<String> _parseVariants(Object? raw) {
-  if (raw is List) {
-    return raw
-        .map((item) => item.toString().trim())
-        .where((item) => item.isNotEmpty)
-        .toList(growable: false);
-  }
-  if (raw is String && raw.trim().isNotEmpty) {
-    return raw
-        .split(RegExp(r'[|,，;\n]'))
-        .map((item) => item.trim())
-        .where((item) => item.isNotEmpty)
-        .toList(growable: false);
-  }
-  return const <String>[];
-}
-
-Map<String, String> _parseAttributes(Object? raw) {
-  if (raw is Map) {
-    return <String, String>{
-      for (final entry in raw.entries)
-        if (entry.value != null && entry.value.toString().trim().isNotEmpty)
-          entry.key.toString().trim(): entry.value.toString().trim(),
-    };
-  }
-  if (raw is String && raw.trim().isNotEmpty) {
-    try {
-      final decoded = jsonDecode(raw.trim());
-      if (decoded is Map) return _parseAttributes(decoded);
-    } catch (_) {
-      return const <String, String>{};
+Map<String, String> _parseAttributes(String raw) {
+  if (raw.trim().isEmpty) return const <String, String>{};
+  try {
+    final decoded = jsonDecode(raw.trim());
+    if (decoded is Map) {
+      return <String, String>{
+        for (final entry in decoded.entries)
+          if (entry.value != null && entry.value.toString().trim().isNotEmpty)
+            entry.key.toString().trim(): entry.value.toString().trim(),
+      };
     }
-  }
+  } catch (_) {}
   return const <String, String>{};
 }

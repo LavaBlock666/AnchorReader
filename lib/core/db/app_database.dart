@@ -18,6 +18,7 @@ part 'app_database.g.dart';
     TermAttributeDefs,
     TermOptionValues,
     WordFavorites,
+    UnifiedNotes,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -26,7 +27,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -52,6 +53,14 @@ class AppDatabase extends _$AppDatabase {
       }
       if (from < 5) {
         await m.createTable(wordFavorites);
+      }
+      if (from < 6) {
+        await m.addColumn(glossaryTerms, glossaryTerms.sourceAliases);
+        await m.addColumn(termAttributeDefs, termAttributeDefs.defaultValue);
+        await m.createTable(unifiedNotes);
+      }
+      if (from < 7) {
+        await m.addColumn(customTermTypes, customTermTypes.bookId);
       }
     },
     beforeOpen: (details) async {

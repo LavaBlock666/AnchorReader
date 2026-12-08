@@ -1687,6 +1687,18 @@ class $GlossaryTermsTable extends GlossaryTerms
     requiredDuringInsert: false,
     defaultValue: const Constant('{}'),
   );
+  static const VerificationMeta _sourceAliasesMeta = const VerificationMeta(
+    'sourceAliases',
+  );
+  @override
+  late final GeneratedColumn<String> sourceAliases = GeneratedColumn<String>(
+    'source_aliases',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('[]'),
+  );
   static const VerificationMeta _genderMeta = const VerificationMeta('gender');
   @override
   late final GeneratedColumn<String> gender = GeneratedColumn<String>(
@@ -1777,6 +1789,7 @@ class $GlossaryTermsTable extends GlossaryTerms
     active,
     caseSensitive,
     attributes,
+    sourceAliases,
     gender,
     species,
     isNonhuman,
@@ -1872,6 +1885,15 @@ class $GlossaryTermsTable extends GlossaryTerms
       context.handle(
         _attributesMeta,
         attributes.isAcceptableOrUnknown(data['attributes']!, _attributesMeta),
+      );
+    }
+    if (data.containsKey('source_aliases')) {
+      context.handle(
+        _sourceAliasesMeta,
+        sourceAliases.isAcceptableOrUnknown(
+          data['source_aliases']!,
+          _sourceAliasesMeta,
+        ),
       );
     }
     if (data.containsKey('gender')) {
@@ -1973,6 +1995,10 @@ class $GlossaryTermsTable extends GlossaryTerms
         DriftSqlType.string,
         data['${effectivePrefix}attributes'],
       )!,
+      sourceAliases: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source_aliases'],
+      )!,
       gender: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}gender'],
@@ -2022,6 +2048,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
   final bool active;
   final bool caseSensitive;
   final String attributes;
+  final String sourceAliases;
   final String? gender;
   final String? species;
   final bool isNonhuman;
@@ -2041,6 +2068,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     required this.active,
     required this.caseSensitive,
     required this.attributes,
+    required this.sourceAliases,
     this.gender,
     this.species,
     required this.isNonhuman,
@@ -2067,6 +2095,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     map['active'] = Variable<bool>(active);
     map['case_sensitive'] = Variable<bool>(caseSensitive);
     map['attributes'] = Variable<String>(attributes);
+    map['source_aliases'] = Variable<String>(sourceAliases);
     if (!nullToAbsent || gender != null) {
       map['gender'] = Variable<String>(gender);
     }
@@ -2102,6 +2131,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
       active: Value(active),
       caseSensitive: Value(caseSensitive),
       attributes: Value(attributes),
+      sourceAliases: Value(sourceAliases),
       gender: gender == null && nullToAbsent
           ? const Value.absent()
           : Value(gender),
@@ -2137,6 +2167,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
       active: serializer.fromJson<bool>(json['active']),
       caseSensitive: serializer.fromJson<bool>(json['caseSensitive']),
       attributes: serializer.fromJson<String>(json['attributes']),
+      sourceAliases: serializer.fromJson<String>(json['sourceAliases']),
       gender: serializer.fromJson<String?>(json['gender']),
       species: serializer.fromJson<String?>(json['species']),
       isNonhuman: serializer.fromJson<bool>(json['isNonhuman']),
@@ -2161,6 +2192,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
       'active': serializer.toJson<bool>(active),
       'caseSensitive': serializer.toJson<bool>(caseSensitive),
       'attributes': serializer.toJson<String>(attributes),
+      'sourceAliases': serializer.toJson<String>(sourceAliases),
       'gender': serializer.toJson<String?>(gender),
       'species': serializer.toJson<String?>(species),
       'isNonhuman': serializer.toJson<bool>(isNonhuman),
@@ -2183,6 +2215,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     bool? active,
     bool? caseSensitive,
     String? attributes,
+    String? sourceAliases,
     Value<String?> gender = const Value.absent(),
     Value<String?> species = const Value.absent(),
     bool? isNonhuman,
@@ -2202,6 +2235,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     active: active ?? this.active,
     caseSensitive: caseSensitive ?? this.caseSensitive,
     attributes: attributes ?? this.attributes,
+    sourceAliases: sourceAliases ?? this.sourceAliases,
     gender: gender.present ? gender.value : this.gender,
     species: species.present ? species.value : this.species,
     isNonhuman: isNonhuman ?? this.isNonhuman,
@@ -2229,6 +2263,9 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
       attributes: data.attributes.present
           ? data.attributes.value
           : this.attributes,
+      sourceAliases: data.sourceAliases.present
+          ? data.sourceAliases.value
+          : this.sourceAliases,
       gender: data.gender.present ? data.gender.value : this.gender,
       species: data.species.present ? data.species.value : this.species,
       isNonhuman: data.isNonhuman.present
@@ -2255,6 +2292,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
           ..write('active: $active, ')
           ..write('caseSensitive: $caseSensitive, ')
           ..write('attributes: $attributes, ')
+          ..write('sourceAliases: $sourceAliases, ')
           ..write('gender: $gender, ')
           ..write('species: $species, ')
           ..write('isNonhuman: $isNonhuman, ')
@@ -2279,6 +2317,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     active,
     caseSensitive,
     attributes,
+    sourceAliases,
     gender,
     species,
     isNonhuman,
@@ -2302,6 +2341,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
           other.active == this.active &&
           other.caseSensitive == this.caseSensitive &&
           other.attributes == this.attributes &&
+          other.sourceAliases == this.sourceAliases &&
           other.gender == this.gender &&
           other.species == this.species &&
           other.isNonhuman == this.isNonhuman &&
@@ -2323,6 +2363,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
   final Value<bool> active;
   final Value<bool> caseSensitive;
   final Value<String> attributes;
+  final Value<String> sourceAliases;
   final Value<String?> gender;
   final Value<String?> species;
   final Value<bool> isNonhuman;
@@ -2343,6 +2384,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     this.active = const Value.absent(),
     this.caseSensitive = const Value.absent(),
     this.attributes = const Value.absent(),
+    this.sourceAliases = const Value.absent(),
     this.gender = const Value.absent(),
     this.species = const Value.absent(),
     this.isNonhuman = const Value.absent(),
@@ -2364,6 +2406,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     this.active = const Value.absent(),
     this.caseSensitive = const Value.absent(),
     this.attributes = const Value.absent(),
+    this.sourceAliases = const Value.absent(),
     this.gender = const Value.absent(),
     this.species = const Value.absent(),
     this.isNonhuman = const Value.absent(),
@@ -2390,6 +2433,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     Expression<bool>? active,
     Expression<bool>? caseSensitive,
     Expression<String>? attributes,
+    Expression<String>? sourceAliases,
     Expression<String>? gender,
     Expression<String>? species,
     Expression<bool>? isNonhuman,
@@ -2411,6 +2455,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
       if (active != null) 'active': active,
       if (caseSensitive != null) 'case_sensitive': caseSensitive,
       if (attributes != null) 'attributes': attributes,
+      if (sourceAliases != null) 'source_aliases': sourceAliases,
       if (gender != null) 'gender': gender,
       if (species != null) 'species': species,
       if (isNonhuman != null) 'is_nonhuman': isNonhuman,
@@ -2434,6 +2479,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     Value<bool>? active,
     Value<bool>? caseSensitive,
     Value<String>? attributes,
+    Value<String>? sourceAliases,
     Value<String?>? gender,
     Value<String?>? species,
     Value<bool>? isNonhuman,
@@ -2455,6 +2501,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
       active: active ?? this.active,
       caseSensitive: caseSensitive ?? this.caseSensitive,
       attributes: attributes ?? this.attributes,
+      sourceAliases: sourceAliases ?? this.sourceAliases,
       gender: gender ?? this.gender,
       species: species ?? this.species,
       isNonhuman: isNonhuman ?? this.isNonhuman,
@@ -2502,6 +2549,9 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     if (attributes.present) {
       map['attributes'] = Variable<String>(attributes.value);
     }
+    if (sourceAliases.present) {
+      map['source_aliases'] = Variable<String>(sourceAliases.value);
+    }
     if (gender.present) {
       map['gender'] = Variable<String>(gender.value);
     }
@@ -2543,6 +2593,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
           ..write('active: $active, ')
           ..write('caseSensitive: $caseSensitive, ')
           ..write('attributes: $attributes, ')
+          ..write('sourceAliases: $sourceAliases, ')
           ..write('gender: $gender, ')
           ..write('species: $species, ')
           ..write('isNonhuman: $isNonhuman, ')
@@ -3851,6 +3902,18 @@ class $CustomTermTypesTable extends CustomTermTypes
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _bookIdMeta = const VerificationMeta('bookId');
+  @override
+  late final GeneratedColumn<String> bookId = GeneratedColumn<String>(
+    'book_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES books (id) ON DELETE CASCADE',
+    ),
+  );
   static const VerificationMeta _labelMeta = const VerificationMeta('label');
   @override
   late final GeneratedColumn<String> label = GeneratedColumn<String>(
@@ -3872,7 +3935,7 @@ class $CustomTermTypesTable extends CustomTermTypes
     requiredDuringInsert: true,
   );
   @override
-  List<GeneratedColumn> get $columns => [key, label, createdAt];
+  List<GeneratedColumn> get $columns => [key, bookId, label, createdAt];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -3892,6 +3955,12 @@ class $CustomTermTypesTable extends CustomTermTypes
       );
     } else if (isInserting) {
       context.missing(_keyMeta);
+    }
+    if (data.containsKey('book_id')) {
+      context.handle(
+        _bookIdMeta,
+        bookId.isAcceptableOrUnknown(data['book_id']!, _bookIdMeta),
+      );
     }
     if (data.containsKey('label')) {
       context.handle(
@@ -3922,6 +3991,10 @@ class $CustomTermTypesTable extends CustomTermTypes
         DriftSqlType.string,
         data['${effectivePrefix}key'],
       )!,
+      bookId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}book_id'],
+      ),
       label: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}label'],
@@ -3942,10 +4015,12 @@ class $CustomTermTypesTable extends CustomTermTypes
 class CustomTermTypeRow extends DataClass
     implements Insertable<CustomTermTypeRow> {
   final String key;
+  final String? bookId;
   final String label;
   final DateTime createdAt;
   const CustomTermTypeRow({
     required this.key,
+    this.bookId,
     required this.label,
     required this.createdAt,
   });
@@ -3953,6 +4028,9 @@ class CustomTermTypeRow extends DataClass
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['key'] = Variable<String>(key);
+    if (!nullToAbsent || bookId != null) {
+      map['book_id'] = Variable<String>(bookId);
+    }
     map['label'] = Variable<String>(label);
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
@@ -3961,6 +4039,9 @@ class CustomTermTypeRow extends DataClass
   CustomTermTypesCompanion toCompanion(bool nullToAbsent) {
     return CustomTermTypesCompanion(
       key: Value(key),
+      bookId: bookId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bookId),
       label: Value(label),
       createdAt: Value(createdAt),
     );
@@ -3973,6 +4054,7 @@ class CustomTermTypeRow extends DataClass
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return CustomTermTypeRow(
       key: serializer.fromJson<String>(json['key']),
+      bookId: serializer.fromJson<String?>(json['bookId']),
       label: serializer.fromJson<String>(json['label']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
@@ -3982,6 +4064,7 @@ class CustomTermTypeRow extends DataClass
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
       'key': serializer.toJson<String>(key),
+      'bookId': serializer.toJson<String?>(bookId),
       'label': serializer.toJson<String>(label),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
@@ -3989,16 +4072,19 @@ class CustomTermTypeRow extends DataClass
 
   CustomTermTypeRow copyWith({
     String? key,
+    Value<String?> bookId = const Value.absent(),
     String? label,
     DateTime? createdAt,
   }) => CustomTermTypeRow(
     key: key ?? this.key,
+    bookId: bookId.present ? bookId.value : this.bookId,
     label: label ?? this.label,
     createdAt: createdAt ?? this.createdAt,
   );
   CustomTermTypeRow copyWithCompanion(CustomTermTypesCompanion data) {
     return CustomTermTypeRow(
       key: data.key.present ? data.key.value : this.key,
+      bookId: data.bookId.present ? data.bookId.value : this.bookId,
       label: data.label.present ? data.label.value : this.label,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
@@ -4008,6 +4094,7 @@ class CustomTermTypeRow extends DataClass
   String toString() {
     return (StringBuffer('CustomTermTypeRow(')
           ..write('key: $key, ')
+          ..write('bookId: $bookId, ')
           ..write('label: $label, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
@@ -4015,29 +4102,33 @@ class CustomTermTypeRow extends DataClass
   }
 
   @override
-  int get hashCode => Object.hash(key, label, createdAt);
+  int get hashCode => Object.hash(key, bookId, label, createdAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is CustomTermTypeRow &&
           other.key == this.key &&
+          other.bookId == this.bookId &&
           other.label == this.label &&
           other.createdAt == this.createdAt);
 }
 
 class CustomTermTypesCompanion extends UpdateCompanion<CustomTermTypeRow> {
   final Value<String> key;
+  final Value<String?> bookId;
   final Value<String> label;
   final Value<DateTime> createdAt;
   final Value<int> rowid;
   const CustomTermTypesCompanion({
     this.key = const Value.absent(),
+    this.bookId = const Value.absent(),
     this.label = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   CustomTermTypesCompanion.insert({
     required String key,
+    this.bookId = const Value.absent(),
     required String label,
     required DateTime createdAt,
     this.rowid = const Value.absent(),
@@ -4046,12 +4137,14 @@ class CustomTermTypesCompanion extends UpdateCompanion<CustomTermTypeRow> {
        createdAt = Value(createdAt);
   static Insertable<CustomTermTypeRow> custom({
     Expression<String>? key,
+    Expression<String>? bookId,
     Expression<String>? label,
     Expression<DateTime>? createdAt,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
       if (key != null) 'key': key,
+      if (bookId != null) 'book_id': bookId,
       if (label != null) 'label': label,
       if (createdAt != null) 'created_at': createdAt,
       if (rowid != null) 'rowid': rowid,
@@ -4060,12 +4153,14 @@ class CustomTermTypesCompanion extends UpdateCompanion<CustomTermTypeRow> {
 
   CustomTermTypesCompanion copyWith({
     Value<String>? key,
+    Value<String?>? bookId,
     Value<String>? label,
     Value<DateTime>? createdAt,
     Value<int>? rowid,
   }) {
     return CustomTermTypesCompanion(
       key: key ?? this.key,
+      bookId: bookId ?? this.bookId,
       label: label ?? this.label,
       createdAt: createdAt ?? this.createdAt,
       rowid: rowid ?? this.rowid,
@@ -4077,6 +4172,9 @@ class CustomTermTypesCompanion extends UpdateCompanion<CustomTermTypeRow> {
     final map = <String, Expression>{};
     if (key.present) {
       map['key'] = Variable<String>(key.value);
+    }
+    if (bookId.present) {
+      map['book_id'] = Variable<String>(bookId.value);
     }
     if (label.present) {
       map['label'] = Variable<String>(label.value);
@@ -4094,6 +4192,7 @@ class CustomTermTypesCompanion extends UpdateCompanion<CustomTermTypeRow> {
   String toString() {
     return (StringBuffer('CustomTermTypesCompanion(')
           ..write('key: $key, ')
+          ..write('bookId: $bookId, ')
           ..write('label: $label, ')
           ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
@@ -4174,6 +4273,18 @@ class $TermAttributeDefsTable extends TermAttributeDefs
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _defaultValueMeta = const VerificationMeta(
+    'defaultValue',
+  );
+  @override
+  late final GeneratedColumn<String> defaultValue = GeneratedColumn<String>(
+    'default_value',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _sortOrderMeta = const VerificationMeta(
     'sortOrder',
   );
@@ -4205,6 +4316,7 @@ class $TermAttributeDefsTable extends TermAttributeDefs
     typeKey,
     optionKey,
     label,
+    defaultValue,
     sortOrder,
     createdAt,
   ];
@@ -4264,6 +4376,15 @@ class $TermAttributeDefsTable extends TermAttributeDefs
     } else if (isInserting) {
       context.missing(_labelMeta);
     }
+    if (data.containsKey('default_value')) {
+      context.handle(
+        _defaultValueMeta,
+        defaultValue.isAcceptableOrUnknown(
+          data['default_value']!,
+          _defaultValueMeta,
+        ),
+      );
+    }
     if (data.containsKey('sort_order')) {
       context.handle(
         _sortOrderMeta,
@@ -4311,6 +4432,10 @@ class $TermAttributeDefsTable extends TermAttributeDefs
         DriftSqlType.string,
         data['${effectivePrefix}label'],
       )!,
+      defaultValue: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}default_value'],
+      )!,
       sortOrder: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}sort_order'],
@@ -4336,6 +4461,7 @@ class TermAttributeDefRow extends DataClass
   final String typeKey;
   final String optionKey;
   final String label;
+  final String defaultValue;
   final int sortOrder;
   final DateTime createdAt;
   const TermAttributeDefRow({
@@ -4345,6 +4471,7 @@ class TermAttributeDefRow extends DataClass
     required this.typeKey,
     required this.optionKey,
     required this.label,
+    required this.defaultValue,
     required this.sortOrder,
     required this.createdAt,
   });
@@ -4361,6 +4488,7 @@ class TermAttributeDefRow extends DataClass
     map['type_key'] = Variable<String>(typeKey);
     map['option_key'] = Variable<String>(optionKey);
     map['label'] = Variable<String>(label);
+    map['default_value'] = Variable<String>(defaultValue);
     map['sort_order'] = Variable<int>(sortOrder);
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
@@ -4378,6 +4506,7 @@ class TermAttributeDefRow extends DataClass
       typeKey: Value(typeKey),
       optionKey: Value(optionKey),
       label: Value(label),
+      defaultValue: Value(defaultValue),
       sortOrder: Value(sortOrder),
       createdAt: Value(createdAt),
     );
@@ -4395,6 +4524,7 @@ class TermAttributeDefRow extends DataClass
       typeKey: serializer.fromJson<String>(json['typeKey']),
       optionKey: serializer.fromJson<String>(json['optionKey']),
       label: serializer.fromJson<String>(json['label']),
+      defaultValue: serializer.fromJson<String>(json['defaultValue']),
       sortOrder: serializer.fromJson<int>(json['sortOrder']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
@@ -4409,6 +4539,7 @@ class TermAttributeDefRow extends DataClass
       'typeKey': serializer.toJson<String>(typeKey),
       'optionKey': serializer.toJson<String>(optionKey),
       'label': serializer.toJson<String>(label),
+      'defaultValue': serializer.toJson<String>(defaultValue),
       'sortOrder': serializer.toJson<int>(sortOrder),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
@@ -4421,6 +4552,7 @@ class TermAttributeDefRow extends DataClass
     String? typeKey,
     String? optionKey,
     String? label,
+    String? defaultValue,
     int? sortOrder,
     DateTime? createdAt,
   }) => TermAttributeDefRow(
@@ -4430,6 +4562,7 @@ class TermAttributeDefRow extends DataClass
     typeKey: typeKey ?? this.typeKey,
     optionKey: optionKey ?? this.optionKey,
     label: label ?? this.label,
+    defaultValue: defaultValue ?? this.defaultValue,
     sortOrder: sortOrder ?? this.sortOrder,
     createdAt: createdAt ?? this.createdAt,
   );
@@ -4443,6 +4576,9 @@ class TermAttributeDefRow extends DataClass
       typeKey: data.typeKey.present ? data.typeKey.value : this.typeKey,
       optionKey: data.optionKey.present ? data.optionKey.value : this.optionKey,
       label: data.label.present ? data.label.value : this.label,
+      defaultValue: data.defaultValue.present
+          ? data.defaultValue.value
+          : this.defaultValue,
       sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
@@ -4457,6 +4593,7 @@ class TermAttributeDefRow extends DataClass
           ..write('typeKey: $typeKey, ')
           ..write('optionKey: $optionKey, ')
           ..write('label: $label, ')
+          ..write('defaultValue: $defaultValue, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
@@ -4471,6 +4608,7 @@ class TermAttributeDefRow extends DataClass
     typeKey,
     optionKey,
     label,
+    defaultValue,
     sortOrder,
     createdAt,
   );
@@ -4484,6 +4622,7 @@ class TermAttributeDefRow extends DataClass
           other.typeKey == this.typeKey &&
           other.optionKey == this.optionKey &&
           other.label == this.label &&
+          other.defaultValue == this.defaultValue &&
           other.sortOrder == this.sortOrder &&
           other.createdAt == this.createdAt);
 }
@@ -4495,6 +4634,7 @@ class TermAttributeDefsCompanion extends UpdateCompanion<TermAttributeDefRow> {
   final Value<String> typeKey;
   final Value<String> optionKey;
   final Value<String> label;
+  final Value<String> defaultValue;
   final Value<int> sortOrder;
   final Value<DateTime> createdAt;
   final Value<int> rowid;
@@ -4505,6 +4645,7 @@ class TermAttributeDefsCompanion extends UpdateCompanion<TermAttributeDefRow> {
     this.typeKey = const Value.absent(),
     this.optionKey = const Value.absent(),
     this.label = const Value.absent(),
+    this.defaultValue = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.rowid = const Value.absent(),
@@ -4516,6 +4657,7 @@ class TermAttributeDefsCompanion extends UpdateCompanion<TermAttributeDefRow> {
     required String typeKey,
     required String optionKey,
     required String label,
+    this.defaultValue = const Value.absent(),
     this.sortOrder = const Value.absent(),
     required DateTime createdAt,
     this.rowid = const Value.absent(),
@@ -4531,6 +4673,7 @@ class TermAttributeDefsCompanion extends UpdateCompanion<TermAttributeDefRow> {
     Expression<String>? typeKey,
     Expression<String>? optionKey,
     Expression<String>? label,
+    Expression<String>? defaultValue,
     Expression<int>? sortOrder,
     Expression<DateTime>? createdAt,
     Expression<int>? rowid,
@@ -4542,6 +4685,7 @@ class TermAttributeDefsCompanion extends UpdateCompanion<TermAttributeDefRow> {
       if (typeKey != null) 'type_key': typeKey,
       if (optionKey != null) 'option_key': optionKey,
       if (label != null) 'label': label,
+      if (defaultValue != null) 'default_value': defaultValue,
       if (sortOrder != null) 'sort_order': sortOrder,
       if (createdAt != null) 'created_at': createdAt,
       if (rowid != null) 'rowid': rowid,
@@ -4555,6 +4699,7 @@ class TermAttributeDefsCompanion extends UpdateCompanion<TermAttributeDefRow> {
     Value<String>? typeKey,
     Value<String>? optionKey,
     Value<String>? label,
+    Value<String>? defaultValue,
     Value<int>? sortOrder,
     Value<DateTime>? createdAt,
     Value<int>? rowid,
@@ -4566,6 +4711,7 @@ class TermAttributeDefsCompanion extends UpdateCompanion<TermAttributeDefRow> {
       typeKey: typeKey ?? this.typeKey,
       optionKey: optionKey ?? this.optionKey,
       label: label ?? this.label,
+      defaultValue: defaultValue ?? this.defaultValue,
       sortOrder: sortOrder ?? this.sortOrder,
       createdAt: createdAt ?? this.createdAt,
       rowid: rowid ?? this.rowid,
@@ -4593,6 +4739,9 @@ class TermAttributeDefsCompanion extends UpdateCompanion<TermAttributeDefRow> {
     if (label.present) {
       map['label'] = Variable<String>(label.value);
     }
+    if (defaultValue.present) {
+      map['default_value'] = Variable<String>(defaultValue.value);
+    }
     if (sortOrder.present) {
       map['sort_order'] = Variable<int>(sortOrder.value);
     }
@@ -4614,6 +4763,7 @@ class TermAttributeDefsCompanion extends UpdateCompanion<TermAttributeDefRow> {
           ..write('typeKey: $typeKey, ')
           ..write('optionKey: $optionKey, ')
           ..write('label: $label, ')
+          ..write('defaultValue: $defaultValue, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('createdAt: $createdAt, ')
           ..write('rowid: $rowid')
@@ -5547,6 +5697,517 @@ class WordFavoritesCompanion extends UpdateCompanion<WordFavoriteRow> {
   }
 }
 
+class $UnifiedNotesTable extends UnifiedNotes
+    with TableInfo<$UnifiedNotesTable, UnifiedNoteRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $UnifiedNotesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _targetKeyMeta = const VerificationMeta(
+    'targetKey',
+  );
+  @override
+  late final GeneratedColumn<String> targetKey = GeneratedColumn<String>(
+    'target_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _targetTextMeta = const VerificationMeta(
+    'targetText',
+  );
+  @override
+  late final GeneratedColumn<String> targetText = GeneratedColumn<String>(
+    'target_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _bookIdMeta = const VerificationMeta('bookId');
+  @override
+  late final GeneratedColumn<String> bookId = GeneratedColumn<String>(
+    'book_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _contentMeta = const VerificationMeta(
+    'content',
+  );
+  @override
+  late final GeneratedColumn<String> content = GeneratedColumn<String>(
+    'content',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<DateTime> updatedAt = GeneratedColumn<DateTime>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.dateTime,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    kind,
+    targetKey,
+    targetText,
+    bookId,
+    content,
+    createdAt,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'unified_notes';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<UnifiedNoteRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('target_key')) {
+      context.handle(
+        _targetKeyMeta,
+        targetKey.isAcceptableOrUnknown(data['target_key']!, _targetKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_targetKeyMeta);
+    }
+    if (data.containsKey('target_text')) {
+      context.handle(
+        _targetTextMeta,
+        targetText.isAcceptableOrUnknown(data['target_text']!, _targetTextMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_targetTextMeta);
+    }
+    if (data.containsKey('book_id')) {
+      context.handle(
+        _bookIdMeta,
+        bookId.isAcceptableOrUnknown(data['book_id']!, _bookIdMeta),
+      );
+    }
+    if (data.containsKey('content')) {
+      context.handle(
+        _contentMeta,
+        content.isAcceptableOrUnknown(data['content']!, _contentMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_contentMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  UnifiedNoteRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return UnifiedNoteRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      targetKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_key'],
+      )!,
+      targetText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}target_text'],
+      )!,
+      bookId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}book_id'],
+      ),
+      content: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}created_at'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.dateTime,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $UnifiedNotesTable createAlias(String alias) {
+    return $UnifiedNotesTable(attachedDatabase, alias);
+  }
+}
+
+class UnifiedNoteRow extends DataClass implements Insertable<UnifiedNoteRow> {
+  final String id;
+  final String kind;
+  final String targetKey;
+  final String targetText;
+  final String? bookId;
+  final String content;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+  const UnifiedNoteRow({
+    required this.id,
+    required this.kind,
+    required this.targetKey,
+    required this.targetText,
+    this.bookId,
+    required this.content,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['kind'] = Variable<String>(kind);
+    map['target_key'] = Variable<String>(targetKey);
+    map['target_text'] = Variable<String>(targetText);
+    if (!nullToAbsent || bookId != null) {
+      map['book_id'] = Variable<String>(bookId);
+    }
+    map['content'] = Variable<String>(content);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    map['updated_at'] = Variable<DateTime>(updatedAt);
+    return map;
+  }
+
+  UnifiedNotesCompanion toCompanion(bool nullToAbsent) {
+    return UnifiedNotesCompanion(
+      id: Value(id),
+      kind: Value(kind),
+      targetKey: Value(targetKey),
+      targetText: Value(targetText),
+      bookId: bookId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(bookId),
+      content: Value(content),
+      createdAt: Value(createdAt),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory UnifiedNoteRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return UnifiedNoteRow(
+      id: serializer.fromJson<String>(json['id']),
+      kind: serializer.fromJson<String>(json['kind']),
+      targetKey: serializer.fromJson<String>(json['targetKey']),
+      targetText: serializer.fromJson<String>(json['targetText']),
+      bookId: serializer.fromJson<String?>(json['bookId']),
+      content: serializer.fromJson<String>(json['content']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+      updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'kind': serializer.toJson<String>(kind),
+      'targetKey': serializer.toJson<String>(targetKey),
+      'targetText': serializer.toJson<String>(targetText),
+      'bookId': serializer.toJson<String?>(bookId),
+      'content': serializer.toJson<String>(content),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+      'updatedAt': serializer.toJson<DateTime>(updatedAt),
+    };
+  }
+
+  UnifiedNoteRow copyWith({
+    String? id,
+    String? kind,
+    String? targetKey,
+    String? targetText,
+    Value<String?> bookId = const Value.absent(),
+    String? content,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) => UnifiedNoteRow(
+    id: id ?? this.id,
+    kind: kind ?? this.kind,
+    targetKey: targetKey ?? this.targetKey,
+    targetText: targetText ?? this.targetText,
+    bookId: bookId.present ? bookId.value : this.bookId,
+    content: content ?? this.content,
+    createdAt: createdAt ?? this.createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  UnifiedNoteRow copyWithCompanion(UnifiedNotesCompanion data) {
+    return UnifiedNoteRow(
+      id: data.id.present ? data.id.value : this.id,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      targetKey: data.targetKey.present ? data.targetKey.value : this.targetKey,
+      targetText: data.targetText.present
+          ? data.targetText.value
+          : this.targetText,
+      bookId: data.bookId.present ? data.bookId.value : this.bookId,
+      content: data.content.present ? data.content.value : this.content,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UnifiedNoteRow(')
+          ..write('id: $id, ')
+          ..write('kind: $kind, ')
+          ..write('targetKey: $targetKey, ')
+          ..write('targetText: $targetText, ')
+          ..write('bookId: $bookId, ')
+          ..write('content: $content, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    kind,
+    targetKey,
+    targetText,
+    bookId,
+    content,
+    createdAt,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is UnifiedNoteRow &&
+          other.id == this.id &&
+          other.kind == this.kind &&
+          other.targetKey == this.targetKey &&
+          other.targetText == this.targetText &&
+          other.bookId == this.bookId &&
+          other.content == this.content &&
+          other.createdAt == this.createdAt &&
+          other.updatedAt == this.updatedAt);
+}
+
+class UnifiedNotesCompanion extends UpdateCompanion<UnifiedNoteRow> {
+  final Value<String> id;
+  final Value<String> kind;
+  final Value<String> targetKey;
+  final Value<String> targetText;
+  final Value<String?> bookId;
+  final Value<String> content;
+  final Value<DateTime> createdAt;
+  final Value<DateTime> updatedAt;
+  final Value<int> rowid;
+  const UnifiedNotesCompanion({
+    this.id = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.targetKey = const Value.absent(),
+    this.targetText = const Value.absent(),
+    this.bookId = const Value.absent(),
+    this.content = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  UnifiedNotesCompanion.insert({
+    required String id,
+    required String kind,
+    required String targetKey,
+    required String targetText,
+    this.bookId = const Value.absent(),
+    required String content,
+    required DateTime createdAt,
+    required DateTime updatedAt,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       kind = Value(kind),
+       targetKey = Value(targetKey),
+       targetText = Value(targetText),
+       content = Value(content),
+       createdAt = Value(createdAt),
+       updatedAt = Value(updatedAt);
+  static Insertable<UnifiedNoteRow> custom({
+    Expression<String>? id,
+    Expression<String>? kind,
+    Expression<String>? targetKey,
+    Expression<String>? targetText,
+    Expression<String>? bookId,
+    Expression<String>? content,
+    Expression<DateTime>? createdAt,
+    Expression<DateTime>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (kind != null) 'kind': kind,
+      if (targetKey != null) 'target_key': targetKey,
+      if (targetText != null) 'target_text': targetText,
+      if (bookId != null) 'book_id': bookId,
+      if (content != null) 'content': content,
+      if (createdAt != null) 'created_at': createdAt,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  UnifiedNotesCompanion copyWith({
+    Value<String>? id,
+    Value<String>? kind,
+    Value<String>? targetKey,
+    Value<String>? targetText,
+    Value<String?>? bookId,
+    Value<String>? content,
+    Value<DateTime>? createdAt,
+    Value<DateTime>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return UnifiedNotesCompanion(
+      id: id ?? this.id,
+      kind: kind ?? this.kind,
+      targetKey: targetKey ?? this.targetKey,
+      targetText: targetText ?? this.targetText,
+      bookId: bookId ?? this.bookId,
+      content: content ?? this.content,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (targetKey.present) {
+      map['target_key'] = Variable<String>(targetKey.value);
+    }
+    if (targetText.present) {
+      map['target_text'] = Variable<String>(targetText.value);
+    }
+    if (bookId.present) {
+      map['book_id'] = Variable<String>(bookId.value);
+    }
+    if (content.present) {
+      map['content'] = Variable<String>(content.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<DateTime>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UnifiedNotesCompanion(')
+          ..write('id: $id, ')
+          ..write('kind: $kind, ')
+          ..write('targetKey: $targetKey, ')
+          ..write('targetText: $targetText, ')
+          ..write('bookId: $bookId, ')
+          ..write('content: $content, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -5568,6 +6229,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     this,
   );
   late final $WordFavoritesTable wordFavorites = $WordFavoritesTable(this);
+  late final $UnifiedNotesTable unifiedNotes = $UnifiedNotesTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -5584,6 +6246,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
     termAttributeDefs,
     termOptionValues,
     wordFavorites,
+    unifiedNotes,
   ];
   @override
   StreamQueryUpdateRules get streamUpdateRules => const StreamQueryUpdateRules([
@@ -5628,6 +6291,13 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('translations', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'books',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('custom_term_types', kind: UpdateKind.delete)],
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
@@ -6339,6 +7009,26 @@ final class $$BooksTableReferences
     );
   }
 
+  static MultiTypedResultKey<$CustomTermTypesTable, List<CustomTermTypeRow>>
+  _customTermTypesRefsTable(_$AppDatabase db) => MultiTypedResultKey.fromTable(
+    db.customTermTypes,
+    aliasName: 'books__id__custom_term_types__book_id',
+  );
+
+  $$CustomTermTypesTableProcessedTableManager get customTermTypesRefs {
+    final manager = $$CustomTermTypesTableTableManager(
+      $_db,
+      $_db.customTermTypes,
+    ).filter((f) => f.bookId.id.sqlEquals($_itemColumn<String>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _customTermTypesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+
   static MultiTypedResultKey<$TermAttributeDefsTable, List<TermAttributeDefRow>>
   _termAttributeDefsRefsTable(_$AppDatabase db) =>
       MultiTypedResultKey.fromTable(
@@ -6523,6 +7213,31 @@ class $$BooksTableFilterComposer extends Composer<_$AppDatabase, $BooksTable> {
           }) => $$TranslationsTableFilterComposer(
             $db: $db,
             $table: $db.translations,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
+  Expression<bool> customTermTypesRefs(
+    Expression<bool> Function($$CustomTermTypesTableFilterComposer f) f,
+  ) {
+    final $$CustomTermTypesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.customTermTypes,
+      getReferencedColumn: (t) => t.bookId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CustomTermTypesTableFilterComposer(
+            $db: $db,
+            $table: $db.customTermTypes,
             $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
             joinBuilder: joinBuilder,
             $removeJoinBuilderFromRootComposer:
@@ -6799,6 +7514,31 @@ class $$BooksTableAnnotationComposer
     return f(composer);
   }
 
+  Expression<T> customTermTypesRefs<T extends Object>(
+    Expression<T> Function($$CustomTermTypesTableAnnotationComposer a) f,
+  ) {
+    final $$CustomTermTypesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.customTermTypes,
+      getReferencedColumn: (t) => t.bookId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$CustomTermTypesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.customTermTypes,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
+
   Expression<T> termAttributeDefsRefs<T extends Object>(
     Expression<T> Function($$TermAttributeDefsTableAnnotationComposer a) f,
   ) {
@@ -6869,6 +7609,7 @@ class $$BooksTableTableManager
             bool readingProgressRefs,
             bool glossaryTermsRefs,
             bool translationsRefs,
+            bool customTermTypesRefs,
             bool termAttributeDefsRefs,
             bool termOptionValuesRefs,
           })
@@ -6950,6 +7691,7 @@ class $$BooksTableTableManager
                 readingProgressRefs = false,
                 glossaryTermsRefs = false,
                 translationsRefs = false,
+                customTermTypesRefs = false,
                 termAttributeDefsRefs = false,
                 termOptionValuesRefs = false,
               }) {
@@ -6959,6 +7701,7 @@ class $$BooksTableTableManager
                     if (readingProgressRefs) db.readingProgress,
                     if (glossaryTermsRefs) db.glossaryTerms,
                     if (translationsRefs) db.translations,
+                    if (customTermTypesRefs) db.customTermTypes,
                     if (termAttributeDefsRefs) db.termAttributeDefs,
                     if (termOptionValuesRefs) db.termOptionValues,
                   ],
@@ -7054,6 +7797,26 @@ class $$BooksTableTableManager
                           referencedColumn: 'book_id',
                           typedResults: items,
                         ),
+                      if (customTermTypesRefs)
+                        await $_getPrefetchedDataByColumns<
+                          BookRow,
+                          $BooksTable,
+                          CustomTermTypeRow,
+                          $CustomTermTypesTable
+                        >(
+                          currentTable: table,
+                          referencedTable: $$BooksTableReferences
+                              ._customTermTypesRefsTable(db),
+                          managerFromTypedResult: (p0) =>
+                              $$BooksTableReferences(
+                                db,
+                                table,
+                                p0,
+                              ).customTermTypesRefs,
+                          currentColumn: 'id',
+                          referencedColumn: 'book_id',
+                          typedResults: items,
+                        ),
                       if (termAttributeDefsRefs)
                         await $_getPrefetchedDataByColumns<
                           BookRow,
@@ -7119,6 +7882,7 @@ typedef $$BooksTableProcessedTableManager =
         bool readingProgressRefs,
         bool glossaryTermsRefs,
         bool translationsRefs,
+        bool customTermTypesRefs,
         bool termAttributeDefsRefs,
         bool termOptionValuesRefs,
       })
@@ -7630,6 +8394,7 @@ typedef $$GlossaryTermsTableCreateCompanionBuilder =
       Value<bool> active,
       Value<bool> caseSensitive,
       Value<String> attributes,
+      Value<String> sourceAliases,
       Value<String?> gender,
       Value<String?> species,
       Value<bool> isNonhuman,
@@ -7652,6 +8417,7 @@ typedef $$GlossaryTermsTableUpdateCompanionBuilder =
       Value<bool> active,
       Value<bool> caseSensitive,
       Value<String> attributes,
+      Value<String> sourceAliases,
       Value<String?> gender,
       Value<String?> species,
       Value<bool> isNonhuman,
@@ -7776,6 +8542,11 @@ class $$GlossaryTermsTableFilterComposer
 
   ColumnFilters<String> get attributes => $composableBuilder(
     column: $table.attributes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sourceAliases => $composableBuilder(
+    column: $table.sourceAliases,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -7940,6 +8711,11 @@ class $$GlossaryTermsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get sourceAliases => $composableBuilder(
+    column: $table.sourceAliases,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get gender => $composableBuilder(
     column: $table.gender,
     builder: (column) => ColumnOrderings(column),
@@ -8059,6 +8835,11 @@ class $$GlossaryTermsTableAnnotationComposer
 
   GeneratedColumn<String> get attributes => $composableBuilder(
     column: $table.attributes,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get sourceAliases => $composableBuilder(
+    column: $table.sourceAliases,
     builder: (column) => column,
   );
 
@@ -8200,6 +8981,7 @@ class $$GlossaryTermsTableTableManager
                 Value<bool> active = const Value.absent(),
                 Value<bool> caseSensitive = const Value.absent(),
                 Value<String> attributes = const Value.absent(),
+                Value<String> sourceAliases = const Value.absent(),
                 Value<String?> gender = const Value.absent(),
                 Value<String?> species = const Value.absent(),
                 Value<bool> isNonhuman = const Value.absent(),
@@ -8220,6 +9002,7 @@ class $$GlossaryTermsTableTableManager
                 active: active,
                 caseSensitive: caseSensitive,
                 attributes: attributes,
+                sourceAliases: sourceAliases,
                 gender: gender,
                 species: species,
                 isNonhuman: isNonhuman,
@@ -8242,6 +9025,7 @@ class $$GlossaryTermsTableTableManager
                 Value<bool> active = const Value.absent(),
                 Value<bool> caseSensitive = const Value.absent(),
                 Value<String> attributes = const Value.absent(),
+                Value<String> sourceAliases = const Value.absent(),
                 Value<String?> gender = const Value.absent(),
                 Value<String?> species = const Value.absent(),
                 Value<bool> isNonhuman = const Value.absent(),
@@ -8262,6 +9046,7 @@ class $$GlossaryTermsTableTableManager
                 active: active,
                 caseSensitive: caseSensitive,
                 attributes: attributes,
+                sourceAliases: sourceAliases,
                 gender: gender,
                 species: species,
                 isNonhuman: isNonhuman,
@@ -9235,6 +10020,7 @@ typedef $$TranslationsTableProcessedTableManager =
 typedef $$CustomTermTypesTableCreateCompanionBuilder =
     CustomTermTypesCompanion Function({
       required String key,
+      Value<String?> bookId,
       required String label,
       required DateTime createdAt,
       Value<int> rowid,
@@ -9242,10 +10028,42 @@ typedef $$CustomTermTypesTableCreateCompanionBuilder =
 typedef $$CustomTermTypesTableUpdateCompanionBuilder =
     CustomTermTypesCompanion Function({
       Value<String> key,
+      Value<String?> bookId,
       Value<String> label,
       Value<DateTime> createdAt,
       Value<int> rowid,
     });
+
+final class $$CustomTermTypesTableReferences
+    extends
+        BaseReferences<
+          _$AppDatabase,
+          $CustomTermTypesTable,
+          CustomTermTypeRow
+        > {
+  $$CustomTermTypesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $BooksTable _bookIdTable(_$AppDatabase db) =>
+      db.books.createAlias('custom_term_types__book_id__books__id');
+
+  $$BooksTableProcessedTableManager? get bookId {
+    final $_column = $_itemColumn<String>('book_id');
+    if ($_column == null) return null;
+    final manager = $$BooksTableTableManager(
+      $_db,
+      $_db.books,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_bookIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
 
 class $$CustomTermTypesTableFilterComposer
     extends Composer<_$AppDatabase, $CustomTermTypesTable> {
@@ -9270,6 +10088,29 @@ class $$CustomTermTypesTableFilterComposer
     column: $table.createdAt,
     builder: (column) => ColumnFilters(column),
   );
+
+  $$BooksTableFilterComposer get bookId {
+    final $$BooksTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.bookId,
+      referencedTable: $db.books,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$BooksTableFilterComposer(
+            $db: $db,
+            $table: $db.books,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 }
 
 class $$CustomTermTypesTableOrderingComposer
@@ -9295,6 +10136,29 @@ class $$CustomTermTypesTableOrderingComposer
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  $$BooksTableOrderingComposer get bookId {
+    final $$BooksTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.bookId,
+      referencedTable: $db.books,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$BooksTableOrderingComposer(
+            $db: $db,
+            $table: $db.books,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 }
 
 class $$CustomTermTypesTableAnnotationComposer
@@ -9314,6 +10178,29 @@ class $$CustomTermTypesTableAnnotationComposer
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  $$BooksTableAnnotationComposer get bookId {
+    final $$BooksTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.bookId,
+      referencedTable: $db.books,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$BooksTableAnnotationComposer(
+            $db: $db,
+            $table: $db.books,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 }
 
 class $$CustomTermTypesTableTableManager
@@ -9327,16 +10214,9 @@ class $$CustomTermTypesTableTableManager
           $$CustomTermTypesTableAnnotationComposer,
           $$CustomTermTypesTableCreateCompanionBuilder,
           $$CustomTermTypesTableUpdateCompanionBuilder,
-          (
-            CustomTermTypeRow,
-            BaseReferences<
-              _$AppDatabase,
-              $CustomTermTypesTable,
-              CustomTermTypeRow
-            >,
-          ),
+          (CustomTermTypeRow, $$CustomTermTypesTableReferences),
           CustomTermTypeRow,
-          PrefetchHooks Function()
+          PrefetchHooks Function({bool bookId})
         > {
   $$CustomTermTypesTableTableManager(
     _$AppDatabase db,
@@ -9354,11 +10234,13 @@ class $$CustomTermTypesTableTableManager
           updateCompanionCallback:
               ({
                 Value<String> key = const Value.absent(),
+                Value<String?> bookId = const Value.absent(),
                 Value<String> label = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => CustomTermTypesCompanion(
                 key: key,
+                bookId: bookId,
                 label: label,
                 createdAt: createdAt,
                 rowid: rowid,
@@ -9366,11 +10248,13 @@ class $$CustomTermTypesTableTableManager
           createCompanionCallback:
               ({
                 required String key,
+                Value<String?> bookId = const Value.absent(),
                 required String label,
                 required DateTime createdAt,
                 Value<int> rowid = const Value.absent(),
               }) => CustomTermTypesCompanion.insert(
                 key: key,
+                bookId: bookId,
                 label: label,
                 createdAt: createdAt,
                 rowid: rowid,
@@ -9379,15 +10263,49 @@ class $$CustomTermTypesTableTableManager
               .map(
                 (e) => (
                   e.readTable<$CustomTermTypesTable, CustomTermTypeRow>(table),
-                  BaseReferences<
-                    _$AppDatabase,
-                    $CustomTermTypesTable,
-                    CustomTermTypeRow
-                  >(db, table, e),
+                  $$CustomTermTypesTableReferences(db, table, e),
                 ),
               )
               .toList(),
-          prefetchHooksCallback: null,
+          prefetchHooksCallback: ({bookId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (bookId) {
+                      state = state.withJoin(
+                        currentTable: table,
+                        currentColumn: table.bookId,
+                        referencedTable: $$CustomTermTypesTableReferences
+                            ._bookIdTable(db),
+                        referencedColumn: $$CustomTermTypesTableReferences
+                            ._bookIdTable(db)
+                            .id,
+                      ) as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
         ),
       );
 }
@@ -9402,12 +10320,9 @@ typedef $$CustomTermTypesTableProcessedTableManager =
       $$CustomTermTypesTableAnnotationComposer,
       $$CustomTermTypesTableCreateCompanionBuilder,
       $$CustomTermTypesTableUpdateCompanionBuilder,
-      (
-        CustomTermTypeRow,
-        BaseReferences<_$AppDatabase, $CustomTermTypesTable, CustomTermTypeRow>,
-      ),
+      (CustomTermTypeRow, $$CustomTermTypesTableReferences),
       CustomTermTypeRow,
-      PrefetchHooks Function()
+      PrefetchHooks Function({bool bookId})
     >;
 typedef $$TermAttributeDefsTableCreateCompanionBuilder =
     TermAttributeDefsCompanion Function({
@@ -9417,6 +10332,7 @@ typedef $$TermAttributeDefsTableCreateCompanionBuilder =
       required String typeKey,
       required String optionKey,
       required String label,
+      Value<String> defaultValue,
       Value<int> sortOrder,
       required DateTime createdAt,
       Value<int> rowid,
@@ -9429,6 +10345,7 @@ typedef $$TermAttributeDefsTableUpdateCompanionBuilder =
       Value<String> typeKey,
       Value<String> optionKey,
       Value<String> label,
+      Value<String> defaultValue,
       Value<int> sortOrder,
       Value<DateTime> createdAt,
       Value<int> rowid,
@@ -9509,6 +10426,11 @@ class $$TermAttributeDefsTableFilterComposer
 
   ColumnFilters<String> get label => $composableBuilder(
     column: $table.label,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get defaultValue => $composableBuilder(
+    column: $table.defaultValue,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -9598,6 +10520,11 @@ class $$TermAttributeDefsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get defaultValue => $composableBuilder(
+    column: $table.defaultValue,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get sortOrder => $composableBuilder(
     column: $table.sortOrder,
     builder: (column) => ColumnOrderings(column),
@@ -9675,6 +10602,11 @@ class $$TermAttributeDefsTableAnnotationComposer
 
   GeneratedColumn<String> get label =>
       $composableBuilder(column: $table.label, builder: (column) => column);
+
+  GeneratedColumn<String> get defaultValue => $composableBuilder(
+    column: $table.defaultValue,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get sortOrder =>
       $composableBuilder(column: $table.sortOrder, builder: (column) => column);
@@ -9768,6 +10700,7 @@ class $$TermAttributeDefsTableTableManager
                 Value<String> typeKey = const Value.absent(),
                 Value<String> optionKey = const Value.absent(),
                 Value<String> label = const Value.absent(),
+                Value<String> defaultValue = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
                 Value<DateTime> createdAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
@@ -9778,6 +10711,7 @@ class $$TermAttributeDefsTableTableManager
                 typeKey: typeKey,
                 optionKey: optionKey,
                 label: label,
+                defaultValue: defaultValue,
                 sortOrder: sortOrder,
                 createdAt: createdAt,
                 rowid: rowid,
@@ -9790,6 +10724,7 @@ class $$TermAttributeDefsTableTableManager
                 required String typeKey,
                 required String optionKey,
                 required String label,
+                Value<String> defaultValue = const Value.absent(),
                 Value<int> sortOrder = const Value.absent(),
                 required DateTime createdAt,
                 Value<int> rowid = const Value.absent(),
@@ -9800,6 +10735,7 @@ class $$TermAttributeDefsTableTableManager
                 typeKey: typeKey,
                 optionKey: optionKey,
                 label: label,
+                defaultValue: defaultValue,
                 sortOrder: sortOrder,
                 createdAt: createdAt,
                 rowid: rowid,
@@ -10578,6 +11514,274 @@ typedef $$WordFavoritesTableProcessedTableManager =
       WordFavoriteRow,
       PrefetchHooks Function()
     >;
+typedef $$UnifiedNotesTableCreateCompanionBuilder =
+    UnifiedNotesCompanion Function({
+      required String id,
+      required String kind,
+      required String targetKey,
+      required String targetText,
+      Value<String?> bookId,
+      required String content,
+      required DateTime createdAt,
+      required DateTime updatedAt,
+      Value<int> rowid,
+    });
+typedef $$UnifiedNotesTableUpdateCompanionBuilder =
+    UnifiedNotesCompanion Function({
+      Value<String> id,
+      Value<String> kind,
+      Value<String> targetKey,
+      Value<String> targetText,
+      Value<String?> bookId,
+      Value<String> content,
+      Value<DateTime> createdAt,
+      Value<DateTime> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$UnifiedNotesTableFilterComposer
+    extends Composer<_$AppDatabase, $UnifiedNotesTable> {
+  $$UnifiedNotesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get targetKey => $composableBuilder(
+    column: $table.targetKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get targetText => $composableBuilder(
+    column: $table.targetText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get bookId => $composableBuilder(
+    column: $table.bookId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$UnifiedNotesTableOrderingComposer
+    extends Composer<_$AppDatabase, $UnifiedNotesTable> {
+  $$UnifiedNotesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get targetKey => $composableBuilder(
+    column: $table.targetKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get targetText => $composableBuilder(
+    column: $table.targetText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get bookId => $composableBuilder(
+    column: $table.bookId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get content => $composableBuilder(
+    column: $table.content,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<DateTime> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$UnifiedNotesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $UnifiedNotesTable> {
+  $$UnifiedNotesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get targetKey =>
+      $composableBuilder(column: $table.targetKey, builder: (column) => column);
+
+  GeneratedColumn<String> get targetText => $composableBuilder(
+    column: $table.targetText,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get bookId =>
+      $composableBuilder(column: $table.bookId, builder: (column) => column);
+
+  GeneratedColumn<String> get content =>
+      $composableBuilder(column: $table.content, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$UnifiedNotesTableTableManager
+    extends
+        RootTableManager<
+          _$AppDatabase,
+          $UnifiedNotesTable,
+          UnifiedNoteRow,
+          $$UnifiedNotesTableFilterComposer,
+          $$UnifiedNotesTableOrderingComposer,
+          $$UnifiedNotesTableAnnotationComposer,
+          $$UnifiedNotesTableCreateCompanionBuilder,
+          $$UnifiedNotesTableUpdateCompanionBuilder,
+          (
+            UnifiedNoteRow,
+            BaseReferences<_$AppDatabase, $UnifiedNotesTable, UnifiedNoteRow>,
+          ),
+          UnifiedNoteRow,
+          PrefetchHooks Function()
+        > {
+  $$UnifiedNotesTableTableManager(_$AppDatabase db, $UnifiedNotesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$UnifiedNotesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$UnifiedNotesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$UnifiedNotesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<String> targetKey = const Value.absent(),
+                Value<String> targetText = const Value.absent(),
+                Value<String?> bookId = const Value.absent(),
+                Value<String> content = const Value.absent(),
+                Value<DateTime> createdAt = const Value.absent(),
+                Value<DateTime> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UnifiedNotesCompanion(
+                id: id,
+                kind: kind,
+                targetKey: targetKey,
+                targetText: targetText,
+                bookId: bookId,
+                content: content,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                required String kind,
+                required String targetKey,
+                required String targetText,
+                Value<String?> bookId = const Value.absent(),
+                required String content,
+                required DateTime createdAt,
+                required DateTime updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => UnifiedNotesCompanion.insert(
+                id: id,
+                kind: kind,
+                targetKey: targetKey,
+                targetText: targetText,
+                bookId: bookId,
+                content: content,
+                createdAt: createdAt,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$UnifiedNotesTable, UnifiedNoteRow>(table),
+                  BaseReferences<
+                    _$AppDatabase,
+                    $UnifiedNotesTable,
+                    UnifiedNoteRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$UnifiedNotesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$AppDatabase,
+      $UnifiedNotesTable,
+      UnifiedNoteRow,
+      $$UnifiedNotesTableFilterComposer,
+      $$UnifiedNotesTableOrderingComposer,
+      $$UnifiedNotesTableAnnotationComposer,
+      $$UnifiedNotesTableCreateCompanionBuilder,
+      $$UnifiedNotesTableUpdateCompanionBuilder,
+      (
+        UnifiedNoteRow,
+        BaseReferences<_$AppDatabase, $UnifiedNotesTable, UnifiedNoteRow>,
+      ),
+      UnifiedNoteRow,
+      PrefetchHooks Function()
+    >;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -10604,4 +11808,6 @@ class $AppDatabaseManager {
       $$TermOptionValuesTableTableManager(_db, _db.termOptionValues);
   $$WordFavoritesTableTableManager get wordFavorites =>
       $$WordFavoritesTableTableManager(_db, _db.wordFavorites);
+  $$UnifiedNotesTableTableManager get unifiedNotes =>
+      $$UnifiedNotesTableTableManager(_db, _db.unifiedNotes);
 }

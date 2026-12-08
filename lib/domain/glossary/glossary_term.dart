@@ -20,6 +20,7 @@ class GlossaryTerm {
     required this.attributes,
     required this.createdAt,
     required this.updatedAt,
+    this.sourceAliases = const <String>[],
     this.variants = const <String>[],
     this.variantHits = const <String, int>{},
   });
@@ -38,6 +39,7 @@ class GlossaryTerm {
   final Map<String, String> attributes;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final List<String> sourceAliases;
   final List<String> variants;
 
   /// Repair count per wrong variant, shown in the glossary UI.
@@ -92,6 +94,7 @@ class GlossaryTerm {
         key: attributes[key]!,
     },
     'updatedAt': updatedAt.toIso8601String(),
+    'sourceAliases': sourceAliases,
     'variants': variants,
   };
 
@@ -105,6 +108,7 @@ class GlossaryTerm {
     bool? active,
     bool? caseSensitive,
     Map<String, String>? attributes,
+    List<String>? sourceAliases,
     List<String>? variants,
     Map<String, int>? variantHits,
     DateTime? updatedAt,
@@ -124,6 +128,7 @@ class GlossaryTerm {
       attributes: attributes ?? this.attributes,
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      sourceAliases: sourceAliases ?? this.sourceAliases,
       variants: variants ?? this.variants,
       variantHits: variantHits ?? this.variantHits,
     );
@@ -140,8 +145,9 @@ class GlossaryTermDraft {
     this.note = '',
     this.priority = 0,
     this.active = true,
-    this.caseSensitive = false,
+    this.caseSensitive = true,
     this.attributes = const <String, String>{},
+    this.sourceAliases = const <String>[],
     this.variants = const <String>[],
   });
 
@@ -155,5 +161,60 @@ class GlossaryTermDraft {
   final bool active;
   final bool caseSensitive;
   final Map<String, String> attributes;
+  final List<String> sourceAliases;
   final List<String> variants;
+}
+
+class GlossaryDefaults {
+  const GlossaryDefaults({
+    this.typeKey = 'character',
+    this.caseSensitive = true,
+    this.active = true,
+    this.scope = GlossaryScope.book,
+  });
+
+  final String typeKey;
+  final bool caseSensitive;
+  final bool active;
+  final GlossaryScope scope;
+
+  GlossaryDefaults copyWith({
+    String? typeKey,
+    bool? caseSensitive,
+    bool? active,
+    GlossaryScope? scope,
+  }) {
+    return GlossaryDefaults(
+      typeKey: typeKey ?? this.typeKey,
+      caseSensitive: caseSensitive ?? this.caseSensitive,
+      active: active ?? this.active,
+      scope: scope ?? this.scope,
+    );
+  }
+}
+
+class GlossaryAttributeOptionDef {
+  const GlossaryAttributeOptionDef({
+    required this.label,
+    this.defaultValue = '',
+  });
+
+  final String label;
+  final String defaultValue;
+}
+
+/// Complete per-book "类型与选项设置" snapshot used for template/data
+/// import & export.
+class GlossaryBookSettingsSnapshot {
+  const GlossaryBookSettingsSnapshot({
+    this.defaults = const GlossaryDefaults(),
+    this.defaultTypeLabel = '角色名',
+    this.customTypes = const <String>[],
+    this.optionsByTypeLabel = const <String, List<GlossaryAttributeOptionDef>>{},
+  });
+
+  final GlossaryDefaults defaults;
+  final String defaultTypeLabel;
+  final List<String> customTypes;
+  final Map<String, List<GlossaryAttributeOptionDef>> optionsByTypeLabel;
 }

@@ -1,21 +1,26 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/widgets/app_segmented_button.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../data/repositories/glossary_repository.dart';
+import '../../data/repositories/note_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
 import '../../data/services/dictionary_service.dart';
 import '../../domain/glossary/glossary_term.dart';
+import 'unified_notes_view.dart';
 import 'word_detail_page.dart';
 import 'word_note_page.dart';
 
-class WordFavoritesPage extends StatefulWidget {
+class WordFavoritesPage extends ConsumerStatefulWidget {
   const WordFavoritesPage({
     super.key,
     required this.repository,
     this.bookId,
     this.dictionaryService,
     this.glossaryRepository,
+    this.noteRepository,
     this.embedded = false,
   });
 
@@ -23,13 +28,15 @@ class WordFavoritesPage extends StatefulWidget {
   final String? bookId;
   final DictionaryService? dictionaryService;
   final GlossaryRepository? glossaryRepository;
+  final NoteRepository? noteRepository;
   final bool embedded;
 
   @override
-  State<WordFavoritesPage> createState() => _WordFavoritesPageState();
+  ConsumerState<WordFavoritesPage> createState() => _WordFavoritesPageState();
 }
 
-class _WordFavoritesPageState extends State<WordFavoritesPage> {
+class _WordFavoritesPageState extends ConsumerState<WordFavoritesPage> {
+  int _section = 0; // 0: 已收藏单词, 1: 全部笔记
   String _query = '';
   Map<String, GlossaryTerm> _terms = {};
   Set<String> _loadedWords = {};
@@ -48,11 +55,11 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
 
   bool _termMatches(GlossaryTerm term, String word) {
     if (term.caseSensitive) {
-      return term.source == word || term.variants.contains(word);
+      return term.source == word || term.sourceAliases.contains(word);
     }
     final lower = word.toLowerCase();
     return term.source.toLowerCase() == lower ||
-        term.variants.any((variant) => variant.toLowerCase() == lower);
+        term.sourceAliases.any((alias) => alias.toLowerCase() == lower);
   }
 
   Future<void> _loadInfo(List<WordFavoriteRow> rows) async {
@@ -125,187 +132,235 @@ class _WordFavoritesPageState extends State<WordFavoritesPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       appBar: widget.embedded
           ? null
           : AppBar(
-        title: const Text('已收藏单词'),
-        actions: [
-          IconButton(
-            tooltip: '刷新释义',
-            icon: const Icon(Icons.refresh),
-            onPressed: _refreshMeanings,
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      prefixIcon: Icon(Icons.search),
-                      hintText: '搜索单词',
-                      border: OutlineInputBorder(),
-                    ),
-                    onChanged: (value) =>
-                        setState(() => _query = value.trim().toLowerCase()),
-                  ),
-                ),
-                if (widget.embedded) ...[
-                  const SizedBox(width: 8),
+              title: const Text('词本与笔记'),
+              actions: [
+                if (_section == 0)
                   IconButton(
                     tooltip: '刷新释义',
                     icon: const Icon(Icons.refresh),
                     onPressed: _refreshMeanings,
                   ),
-                ],
               ],
+            ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+            child: SizedBox(
+              width: double.infinity,
+              child: AppSegmentedButton<int>(
+                segments: const [
+                  ButtonSegment<int>(
+                    value: 0,
+                    icon: Icon(Icons.bookmark_outline, size: 18),
+                    label: Text('已收藏单词'),
+                  ),
+                  ButtonSegment<int>(
+                    value: 1,
+                    icon: Icon(Icons.edit_note_rounded, size: 18),
+                    label: Text('全部笔记'),
+                  ),
+                ],
+                selected: {_section},
+                onSelectionChanged: (values) =>
+                    setState(() => _section = values.first),
+              ),
             ),
           ),
           Expanded(
-            child: StreamBuilder<List<WordFavoriteRow>>(
-              stream: widget.repository.watch(),
-              builder: (context, snapshot) {
-                if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final allItems = snapshot.data!;
-                final words = allItems.map((row) => row.word).toSet();
-                if (words.isNotEmpty &&
-                    !_loadedWords.containsAll(words) &&
-                    !_loadingInfo) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted) _loadInfo(allItems);
-                  });
-                }
-                final items = allItems
-                    .where((row) =>
-                        _query.isEmpty ||
-                        row.word.toLowerCase().contains(_query))
-                    .toList();
-                if (items.isEmpty) {
-                  return Center(
-                    child: Text(
-                      _query.isEmpty ? '还没有收藏的单词' : '没有匹配的单词',
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                  );
-                }
-                return ListView.separated(
-                  itemCount: items.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (context, index) {
-                    final row = items[index];
-                    return ListTile(
-                      title: Row(
-                        children: [
-                          Text(
-                            row.word,
-                            style: theme.textTheme.titleMedium,
-                          ),
-                          if (row.phonetic.isNotEmpty) ...[
-                            const SizedBox(width: 8),
-                            Text(
-                              '/${row.phonetic}/',
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
+            child: _section == 1
+                ? UnifiedNotesView(
+                    noteRepository: widget.noteRepository,
+                    bookId: widget.bookId,
+                  )
+                : Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                decoration: const InputDecoration(
+                                  isDense: true,
+                                  prefixIcon: Icon(Icons.search),
+                                  hintText: '搜索单词',
+                                  border: OutlineInputBorder(),
+                                ),
+                                onChanged: (value) => setState(
+                                  () => _query = value.trim().toLowerCase(),
+                                ),
                               ),
                             ),
+                            if (widget.embedded) ...[
+                              const SizedBox(width: 8),
+                              IconButton(
+                                tooltip: '刷新释义',
+                                icon: const Icon(Icons.refresh),
+                                onPressed: _refreshMeanings,
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
-                      onTap: () {
-                        final service = widget.dictionaryService;
-                        final glossary = widget.glossaryRepository;
-                        if (service == null || glossary == null) return;
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => WordDetailPage(
-                              word: row.word,
-                              bookId: widget.bookId,
-                              dictionaryService: service,
-                              glossaryRepository: glossary,
-                              favoritesRepository: widget.repository,
-                            ),
-                          ),
-                        );
-                      },
-                      subtitle: Text(
-                        _subtitleFor(row),
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: '编辑笔记',
-                            icon: const Icon(Icons.edit_note),
-                            onPressed: () async {
-                              GlossaryTerm? term;
-                              final glossary = widget.glossaryRepository;
-                              final bookId = widget.bookId;
-                              if (glossary != null && bookId != null) {
-                                final terms = await glossary.termsForBook(bookId);
-                                for (final item in terms) {
-                                  final matched = item.caseSensitive
-                                      ? (item.source == row.word ||
-                                          item.variants.contains(row.word))
-                                      : (item.source.toLowerCase() ==
-                                              row.word.toLowerCase() ||
-                                          item.variants.any((variant) =>
-                                              variant.toLowerCase() ==
-                                              row.word.toLowerCase()));
-                                  if (matched) {
-                                    term = item;
-                                    break;
-                                  }
-                                }
-                              }
-                              final note = term != null
-                                  ? term.note
-                                  : await widget.repository.getNote(row.word);
-                              if (!context.mounted) return;
-                              final result =
-                                  await Navigator.of(context).push<String>(
-                                MaterialPageRoute<String>(
-                                  builder: (_) => WordNotePage(
-                                    word: row.word,
-                                    initialNote: note,
-                                  ),
+                      Expanded(
+                        child: StreamBuilder<List<WordFavoriteRow>>(
+                          stream: widget.repository.watch(),
+                          builder: (context, snapshot) {
+                            if (!snapshot.hasData) {
+                              return const Center(
+                                child: CircularProgressIndicator(),
+                              );
+                            }
+                            final allItems = snapshot.data!;
+                            final words =
+                                allItems.map((row) => row.word).toSet();
+                            if (words.isNotEmpty &&
+                                !_loadedWords.containsAll(words) &&
+                                !_loadingInfo) {
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (mounted) _loadInfo(allItems);
+                              });
+                            }
+                            final items = allItems
+                                .where(
+                                  (row) =>
+                                      _query.isEmpty ||
+                                      row.word.toLowerCase().contains(_query),
+                                )
+                                .toList();
+                            if (items.isEmpty) {
+                              return Center(
+                                child: Text(
+                                  _query.isEmpty ? '还没有收藏的单词' : '没有匹配的单词',
+                                  style: theme.textTheme.bodyMedium,
                                 ),
                               );
-                              if (result == null) return;
-                              if (term != null) {
-                                await glossary!.updateNoteForWord(
-                                  bookId!,
-                                  row.word,
-                                  result,
+                            }
+                            return ListView.separated(
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
+                              itemCount: items.length,
+                              separatorBuilder: (_, _) =>
+                                  const Divider(height: 1),
+                              itemBuilder: (context, index) {
+                                final row = items[index];
+                                return ListTile(
+                                  title: Row(
+                                    children: [
+                                      Text(
+                                        row.word,
+                                        style: theme.textTheme.titleMedium,
+                                      ),
+                                      if (row.phonetic.isNotEmpty) ...[
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          '/${row.phonetic}/',
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                            color: theme
+                                                .colorScheme.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  onTap: () {
+                                    final service = widget.dictionaryService;
+                                    final glossary = widget.glossaryRepository;
+                                    if (service == null || glossary == null) {
+                                      return;
+                                    }
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => WordDetailPage(
+                                          word: row.word,
+                                          bookId: widget.bookId,
+                                          dictionaryService: service,
+                                          glossaryRepository: glossary,
+                                          favoritesRepository:
+                                              widget.repository,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  subtitle: Text(
+                                    _subtitleFor(row),
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      IconButton(
+                                        tooltip: '编辑笔记',
+                                        icon: const Icon(Icons.edit_note),
+                                        onPressed: () async {
+                                          GlossaryTerm? term;
+                                          final glossary =
+                                              widget.glossaryRepository;
+                                          final bookId = widget.bookId;
+                                          if (glossary != null &&
+                                              bookId != null) {
+                                            term = await glossary
+                                                .findMatchingTermForBook(
+                                              bookId,
+                                              row.word,
+                                              includeInactive: false,
+                                            );
+                                          }
+                                          final note = term != null
+                                              ? term.note
+                                              : await widget.repository
+                                                  .getNote(row.word);
+                                          if (!context.mounted) return;
+                                          final result =
+                                              await Navigator.of(context)
+                                                  .push<String>(
+                                            MaterialPageRoute<String>(
+                                              builder: (_) => WordNotePage(
+                                                word: row.word,
+                                                initialNote: note,
+                                              ),
+                                            ),
+                                          );
+                                          if (result == null) return;
+                                          if (term != null) {
+                                            await glossary!.updateNoteForWord(
+                                              bookId!,
+                                              term.source,
+                                              result,
+                                            );
+                                          } else {
+                                            await widget.repository
+                                                .setNote(row.word, result);
+                                          }
+                                        },
+                                      ),
+                                      IconButton(
+                                        tooltip: '删除',
+                                        icon: const Icon(Icons.delete_outline),
+                                        onPressed: () async {
+                                          await widget.repository
+                                              .remove(row.id);
+                                          await widget.repository
+                                              .onFavoriteRemoved(row.word);
+                                        },
+                                      ),
+                                    ],
+                                  ),
                                 );
-                              } else {
-                                await widget.repository.setNote(row.word, result);
-                              }
-                            },
-                          ),
-                          IconButton(
-                            tooltip: '删除',
-                            icon: const Icon(Icons.delete_outline),
-                            onPressed: () async {
-                              await widget.repository.remove(row.id);
-                              await widget.repository.removeNote(row.word);
-                            },
-                          ),
-                        ],
+                              },
+                            );
+                          },
+                        ),
                       ),
-                    );
-                  },
-                );
-              },
-            ),
+                    ],
+                  ),
           ),
         ],
       ),

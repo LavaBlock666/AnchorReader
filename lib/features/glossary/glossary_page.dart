@@ -13,7 +13,9 @@ import '../../data/repositories/glossary_repository.dart';
 import '../../domain/glossary/glossary_codec.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/glossary_view_filter.dart';
+import '../../domain/glossary/glossary_xlsx_codec.dart';
 import '../../domain/glossary/term_type.dart';
+import 'glossary_settings_page.dart';
 import 'glossary_term_editor_dialog.dart';
 
 class GlossaryPage extends ConsumerStatefulWidget {
@@ -83,13 +85,25 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
     });
   }
 
+  Future<void> _openSettings() async {
+    final repository = ref.read(glossaryRepositoryProvider);
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => GlossarySettingsPage(
+          bookId: widget.bookId,
+          collectionId: widget.collectionId,
+          repository: repository,
+        ),
+      ),
+    );
+  }
+
   Future<void> _edit([GlossaryTerm? term]) async {
     final repository = ref.read(glossaryRepositoryProvider);
-    final favorites = ref.read(wordFavoritesRepositoryProvider);
-    final favoriteNote = term == null
-        ? ''
-        : await favorites.getNote(term.source, bookId: widget.bookId);
-    final initialNote = term != null ? term.note : favoriteNote;
+    final notes = ref.read(noteRepositoryProvider);
+    final initialNote = term != null
+        ? ((await notes.findForTerm(term.id))?.content ?? term.note)
+        : '';
     if (!mounted) return;
     final result = await showGlossaryTermEditorDialog(
       context,
@@ -102,13 +116,12 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
     );
     if (result == null || result.draft == null) return;
     try {
-      final saved = await repository.upsert(
+      await repository.upsert(
         id: term?.id,
         bookId: widget.bookId,
         collectionId: widget.collectionId,
         draft: result.draft!,
       );
-      await favorites.updateTranslation(saved.source, saved.target);
       if (!mounted) return;
       showAppToast(context, '术语已保存，后续翻译立即生效。');
     } catch (error) {
@@ -137,9 +150,6 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
     );
     if (confirmed != true) return;
     await ref.read(glossaryRepositoryProvider).delete(term.id);
-    final favorites = ref.read(wordFavoritesRepositoryProvider);
-    await favorites.removeWord(term.source);
-    await favorites.removeNote(term.source);
     if (!mounted) return;
     showAppToast(context, '已删除术语：${term.source}');
   }
@@ -165,46 +175,17 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
       ),
     );
     if (confirmed != true) return;
-    final favorites = ref.read(wordFavoritesRepositoryProvider);
-    final termsToDelete = _selectedTermsSnapshot();
     final count = await ref.read(glossaryRepositoryProvider).deleteMany(ids);
-    for (final term in termsToDelete) {
-      await favorites.removeWord(term.source);
-      await favorites.removeNote(term.source);
-    }
     if (!mounted) return;
     _exitSelectionMode();
     showAppToast(context, '已删除 $count 条术语');
   }
 
-  Future<void> _batchSetActive(List<GlossaryTerm> selectedTerms) async {
+  Future<void> _batchSetActive(
+    List<GlossaryTerm> selectedTerms,
+    bool targetActive,
+  ) async {
     if (selectedTerms.isEmpty) return;
-    final hasInactive = selectedTerms.any((term) => !term.active);
-    final targetActive = await showDialog<bool>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: Text('批量启停（已选 ${selectedTerms.length} 项）'),
-        children: [
-          SimpleDialogOption(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: ListTile(
-              leading: const Icon(Icons.check_circle_outline_rounded),
-              title: const Text('全部启用'),
-              subtitle: hasInactive ? const Text('重新参与翻译注入与查词') : null,
-            ),
-          ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const ListTile(
-              leading: Icon(Icons.pause_circle_outline_rounded),
-              title: Text('全部停用'),
-              subtitle: Text('保留条目但暂不参与翻译与查词'),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (targetActive == null) return;
     final count = await ref.read(glossaryRepositoryProvider).setActiveMany(
       selectedTerms.map((term) => term.id),
       targetActive,
@@ -213,36 +194,62 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
     _exitSelectionMode();
     showAppToast(
       context,
-      targetActive ? '已启用 $count 条术语' : '已停用 $count 条术语',
+      targetActive ? '已启用 $count 条术语' : '已禁用 $count 条术语',
     );
   }
 
   Future<void> _batchChangeType(List<GlossaryTerm> selectedTerms) async {
     if (selectedTerms.isEmpty) return;
     final repository = ref.read(glossaryRepositoryProvider);
-    final types = await repository.types();
+    var types = await repository.types(bookId: widget.bookId);
     if (!mounted) return;
-    final picked = await showDialog<TermTypeDef>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: Text('修改分类（已选 ${selectedTerms.length} 项）'),
-        children: [
-          for (final type in types)
+
+    while (mounted) {
+      final picked = await showDialog<({TermTypeDef? type, bool openSettings})>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: Text('修改分类（已选 ${selectedTerms.length} 项）'),
+          children: [
+            for (final type in types)
+              SimpleDialogOption(
+                onPressed: () =>
+                    Navigator.of(context).pop((type: type, openSettings: false)),
+                child: ListTile(title: Text(type.label)),
+              ),
+            const Divider(height: 1),
             SimpleDialogOption(
-              onPressed: () => Navigator.of(context).pop(type),
-              child: ListTile(title: Text(type.label)),
+              onPressed: () =>
+                  Navigator.of(context).pop((type: null, openSettings: true)),
+              child: ListTile(
+                leading: const Icon(Icons.tune_rounded),
+                title: const Text('前往类型与选项设置管理类型'),
+                subtitle: Text(
+                  '新增或删除自定义类型后返回',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
             ),
-        ],
-      ),
-    );
-    if (picked == null) return;
-    final count = await repository.updateTypeMany(
-      selectedTerms.map((term) => term.id),
-      typeKey: picked.key,
-    );
-    if (!mounted) return;
-    _exitSelectionMode();
-    showAppToast(context, '已将 $count 条术语改为「${picked.label}」');
+          ],
+        ),
+      );
+      if (picked == null) return;
+      if (picked.openSettings) {
+        if (!mounted) return;
+        await _openSettings();
+        types = await repository.types(bookId: widget.bookId);
+        continue;
+      }
+      final chosen = picked.type;
+      if (chosen == null) return;
+      final count = await repository.updateTypeMany(
+        selectedTerms.map((term) => term.id),
+        typeKey: chosen.key,
+      );
+      if (!mounted) return;
+      _exitSelectionMode();
+      showAppToast(context, '已将 $count 条术语改为「${chosen.label}」');
+      return;
+    }
   }
 
   Future<void> _batchChangeScope(List<GlossaryTerm> selectedTerms) async {
@@ -289,41 +296,51 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
 
   Future<void> _openImportDialog() async {
     final repository = ref.read(glossaryRepositoryProvider);
-    final summary = await showDialog<GlossaryImportSummary>(
+    final defaults = await repository.getDefaults(bookId: widget.bookId);
+    if (!mounted) return;
+    final outcome = await showDialog<
+        ({GlossaryImportSummary? summary, bool settingsApplied})>(
       context: context,
       builder: (_) => _ImportGlossaryDialog(
         bookId: widget.bookId,
         collectionId: widget.collectionId,
         repository: repository,
+        defaults: defaults,
       ),
     );
-    if (summary == null || !mounted) return;
-    showAppToast(
-      context,
-      '导入完成：新增 ${summary.inserted} 条，覆盖 ${summary.overwritten} 条，跳过 ${summary.skipped} 条',
-    );
+    if (outcome == null || !mounted) return;
+    final summary = outcome.summary;
+    if (summary == null && outcome.settingsApplied) {
+      showAppToast(context, '已导入类型与选项设置');
+      return;
+    }
+    if (summary != null) {
+      final settingSuffix = outcome.settingsApplied ? '（已同步更新类型与选项设置）' : '';
+      showAppToast(
+        context,
+        '导入完成：新增 ${summary.inserted} 条，覆盖 ${summary.overwritten} 条，跳过 ${summary.skipped} 条$settingSuffix',
+      );
+    }
   }
 
-  Future<void> _openExportDialog(List<GlossaryTerm> targets) async {
-    if (targets.isEmpty) {
+  Future<void> _openExportDialog(
+    List<GlossaryTerm> targets, {
+    bool allowTemplateOnly = false,
+  }) async {
+    if (targets.isEmpty && !allowTemplateOnly) {
       showAppToast(context, '当前没有可导出的术语');
       return;
     }
+    final repository = ref.read(glossaryRepositoryProvider);
     await showDialog<void>(
       context: context,
       builder: (_) => _ExportGlossaryDialog(
+        bookId: widget.bookId,
         bookTitle: widget.bookTitle,
         terms: targets,
+        repository: repository,
       ),
     );
-  }
-
-  List<GlossaryTerm> _selectedTermsSnapshot() {
-    final terms = ref.read(glossaryTermsProvider(widget.bookId)).asData?.value ??
-        const <GlossaryTerm>[];
-    return terms
-        .where((term) => _selectedIds.contains(term.id))
-        .toList(growable: false);
   }
 
   @override
@@ -339,172 +356,193 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
         visibleIds.isNotEmpty && visibleIds.every(_selectedIds.contains);
     final theme = Theme.of(context);
 
-    return Scaffold(
-      resizeToAvoidBottomInset: false,
-      appBar: _selecting
-          ? AppBar(
-              leading: IconButton(
-                tooltip: '退出批量管理',
-                onPressed: _exitSelectionMode,
-                icon: const Icon(Icons.close_rounded),
-              ),
-              title: Text('已选 ${selectedTerms.length} 项'),
-              actions: [
-                TextButton(
-                  onPressed: visibleTerms.isEmpty
-                      ? null
-                      : () => _toggleSelectAll(visibleTerms),
-                  child: Text(allVisibleSelected ? '取消全选' : '全选'),
+    return PopScope(
+      canPop: !_selecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _selecting) {
+          _exitSelectionMode();
+        }
+      },
+      child: Scaffold(
+        resizeToAvoidBottomInset: true,
+        appBar: _selecting
+            ? AppBar(
+                leading: IconButton(
+                  tooltip: '退出批量管理',
+                  onPressed: _exitSelectionMode,
+                  icon: const Icon(Icons.close_rounded),
                 ),
-              ],
-            )
-          : AppBar(
-              title: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('术语库'),
-                  Text(
-                    widget.collectionName == null
-                        ? widget.bookTitle
-                        : '${widget.bookTitle} · ${widget.collectionName}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w400,
-                    ),
+                title: Text('已选 ${selectedTerms.length} 项'),
+                actions: [
+                  TextButton(
+                    onPressed: visibleTerms.isEmpty
+                        ? null
+                        : () => _toggleSelectAll(visibleTerms),
+                    child: Text(allVisibleSelected ? '取消全选' : '全选'),
                   ),
                 ],
-              ),
-              actions: [
-                IconButton(
-                  tooltip: '添加术语',
-                  onPressed: () => _edit(),
-                  icon: const Icon(Icons.add_rounded),
-                ),
-                PopupMenuButton<String>(
-                  tooltip: '更多操作',
-                  onSelected: (action) {
-                    switch (action) {
-                      case 'manage':
-                        _enterSelectionMode();
-                      case 'import':
-                        _openImportDialog();
-                      case 'export':
-                        _openExportDialog(
-                          _filter.isActive ? visibleTerms : allTerms,
-                        );
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    PopupMenuItem<String>(
-                      value: 'manage',
-                      enabled: allTerms.isNotEmpty,
-                      child: const Text('批量管理'),
-                    ),
-                    const PopupMenuItem<String>(
-                      value: 'import',
-                      child: Text('批量导入'),
-                    ),
-                    PopupMenuItem<String>(
-                      value: 'export',
-                      enabled: allTerms.isNotEmpty,
-                      child: Text(
-                        _filter.isActive ? '导出筛选结果' : '批量导出',
+              )
+            : AppBar(
+                title: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('术语库'),
+                    Text(
+                      widget.collectionName == null
+                          ? widget.bookTitle
+                          : '${widget.bookTitle} · ${widget.collectionName}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w400,
                       ),
                     ),
                   ],
                 ),
-              ],
-            ),
-      body: termsAsync.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(child: Text('读取术语失败：$error')),
-        data: (items) {
-          if (items.isEmpty) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Text(
-                  '暂无术语，点击右上角 + 添加',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                actions: [
+                  IconButton(
+                    tooltip: '添加术语',
+                    onPressed: () => _edit(),
+                    icon: const Icon(Icons.add_rounded),
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: '更多操作',
+                    onSelected: (action) {
+                      switch (action) {
+                        case 'manage':
+                          _enterSelectionMode();
+                        case 'import':
+                          _openImportDialog();
+                        case 'export':
+                          _openExportDialog(
+                            _filter.isActive ? visibleTerms : allTerms,
+                            allowTemplateOnly: true,
+                          );
+                        case 'settings':
+                          _openSettings();
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      PopupMenuItem<String>(
+                        value: 'manage',
+                        enabled: allTerms.isNotEmpty,
+                        child: const Text('批量管理'),
+                      ),
+                      const PopupMenuItem<String>(
+                        value: 'import',
+                        child: Text('批量导入'),
+                      ),
+                      PopupMenuItem<String>(
+                        value: 'export',
+                        child: Text(
+                          _filter.isActive ? '导出筛选结果 / 模板' : '批量导出 / 模板',
+                        ),
+                      ),
+                      const PopupMenuDivider(),
+                      const PopupMenuItem<String>(
+                        value: 'settings',
+                        child: Text('类型与选项设置'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+        body: termsAsync.when(
+          loading: () => const Center(child: CircularProgressIndicator()),
+          error: (error, _) => Center(child: Text('读取术语失败：$error')),
+          data: (items) {
+            if (items.isEmpty) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Text(
+                    '暂无术语，点击右上角 + 添加',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
-              ),
-            );
-          }
+              );
+            }
 
-          return Column(
-            children: [
-              _FilterToolbar(
-                allTerms: items,
-                hasCollection: widget.collectionId != null,
-                searchController: _searchController,
-                filter: _filter,
-                onFilterChanged: (next) => setState(() => _filter = next),
-                onReset: () {
-                  _searchController.clear();
-                  setState(() {
-                    _filter = GlossaryViewFilter(sortOrder: _filter.sortOrder);
-                  });
-                },
-              ),
-              Expanded(
-                child: visibleTerms.isEmpty
-                    ? Center(
-                        child: Text(
-                          '没有匹配的术语',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
+            return Column(
+              children: [
+                _FilterToolbar(
+                  allTerms: items,
+                  hasCollection: widget.collectionId != null,
+                  searchController: _searchController,
+                  filter: _filter,
+                  onFilterChanged: (next) => setState(() => _filter = next),
+                  onReset: () {
+                    _searchController.clear();
+                    setState(() {
+                      _filter = GlossaryViewFilter(
+                        sortOrder: _filter.sortOrder,
+                        ascending: _filter.ascending,
+                      );
+                    });
+                  },
+                ),
+                Expanded(
+                  child: visibleTerms.isEmpty
+                      ? Center(
+                          child: Text(
+                            '没有匹配的术语',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
                           ),
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          itemCount: visibleTerms.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 8),
+                          itemBuilder: (context, index) {
+                            final term = visibleTerms[index];
+                            final selected = _selectedIds.contains(term.id);
+                            return _TermCard(
+                              term: term,
+                              selecting: _selecting,
+                              selected: selected,
+                              onTap: () {
+                                if (_selecting) {
+                                  _toggleSelected(term.id);
+                                } else {
+                                  _edit(term);
+                                }
+                              },
+                              onLongPress: _selecting
+                                  ? null
+                                  : () => _enterSelectionMode(term.id),
+                              onDelete: () => _delete(term),
+                            );
+                          },
                         ),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                        itemCount: visibleTerms.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 8),
-                        itemBuilder: (context, index) {
-                          final term = visibleTerms[index];
-                          final selected = _selectedIds.contains(term.id);
-                          return _TermCard(
-                            term: term,
-                            selecting: _selecting,
-                            selected: selected,
-                            onTap: () {
-                              if (_selecting) {
-                                _toggleSelected(term.id);
-                              } else {
-                                _edit(term);
-                              }
-                            },
-                            onLongPress: _selecting
-                                ? null
-                                : () => _enterSelectionMode(term.id),
-                            onDelete: () => _delete(term),
-                          );
-                        },
-                      ),
-              ),
-            ],
-          );
-        },
+                ),
+              ],
+            );
+          },
+        ),
+        bottomNavigationBar: _selecting
+            ? _BatchActionBar(
+                enabled: selectedTerms.isNotEmpty,
+                hasCollection: widget.collectionId != null,
+                onEnable: () => _batchSetActive(selectedTerms, true),
+                onDisable: () => _batchSetActive(selectedTerms, false),
+                onChangeType: () => _batchChangeType(selectedTerms),
+                onChangeScope: () => _batchChangeScope(selectedTerms),
+                onExport: () => _openExportDialog(selectedTerms),
+                onDelete: _batchDelete,
+              )
+            : null,
       ),
-      bottomNavigationBar: _selecting
-          ? _BatchActionBar(
-              enabled: selectedTerms.isNotEmpty,
-              hasCollection: widget.collectionId != null,
-              onToggleActive: () => _batchSetActive(selectedTerms),
-              onChangeType: () => _batchChangeType(selectedTerms),
-              onChangeScope: () => _batchChangeScope(selectedTerms),
-              onExport: () => _openExportDialog(selectedTerms),
-              onDelete: _batchDelete,
-            )
-          : null,
     );
   }
 }
@@ -568,9 +606,9 @@ class _FilterToolbar extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 4),
+              const SizedBox(width: 2),
               PopupMenuButton<GlossarySortOrder>(
-                tooltip: '排序：${filter.sortOrder.label}',
+                tooltip: '排序字段：${filter.sortOrder.label}',
                 icon: Icon(
                   Icons.sort_rounded,
                   color: filter.sortOrder != GlossarySortOrder.updatedDesc
@@ -578,8 +616,12 @@ class _FilterToolbar extends StatelessWidget {
                       : null,
                 ),
                 initialValue: filter.sortOrder,
-                onSelected: (order) =>
-                    onFilterChanged(filter.copyWith(sortOrder: order)),
+                onSelected: (order) => onFilterChanged(
+                  filter.copyWith(
+                    sortOrder: order,
+                    ascending: order.defaultAscending,
+                  ),
+                ),
                 itemBuilder: (_) => [
                   for (final order in GlossarySortOrder.values)
                     PopupMenuItem<GlossarySortOrder>(
@@ -600,6 +642,22 @@ class _FilterToolbar extends StatelessWidget {
                       ),
                     ),
                 ],
+              ),
+              IconButton(
+                tooltip: filter.ascending ? '当前：升序（点击切换降序）' : '当前：降序（点击切换升序）',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => onFilterChanged(
+                  filter.copyWith(ascending: !filter.ascending),
+                ),
+                icon: Icon(
+                  filter.ascending
+                      ? Icons.arrow_upward_rounded
+                      : Icons.arrow_downward_rounded,
+                  size: 20,
+                  color: filter.ascending != filter.sortOrder.defaultAscending
+                      ? theme.colorScheme.primary
+                      : null,
+                ),
               ),
             ],
           ),
@@ -659,7 +717,7 @@ class _FilterToolbar extends StatelessWidget {
                   ChoiceChip(
                     label: Text(
                       filter.activeFilter == GlossaryActiveFilter.inactiveOnly
-                          ? '仅已停用'
+                          ? '仅已禁用'
                           : '仅已启用',
                     ),
                     selected: filter.activeFilter != GlossaryActiveFilter.all,
@@ -714,7 +772,7 @@ class _TermCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final mutedAlpha = term.active ? 1.0 : 0.55;
+    final mutedAlpha = term.active ? 1.0 : 0.52;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -744,11 +802,6 @@ class _TermCard extends StatelessWidget {
                             visualDensity: VisualDensity.compact,
                             label: Text(term.scopeLabel),
                           ),
-                          if (!term.active)
-                            const Chip(
-                              visualDensity: VisualDensity.compact,
-                              label: Text('停用'),
-                            ),
                         ],
                       ),
                       const SizedBox(height: 4),
@@ -772,6 +825,15 @@ class _TermCard extends StatelessWidget {
                           ],
                         ),
                       ),
+                      if (term.sourceAliases.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          '译名变体：${term.sourceAliases.join(' / ')}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall,
+                        ),
+                      ],
                       if (term.note.trim().isNotEmpty) ...[
                         const SizedBox(height: 3),
                         Text(
@@ -827,7 +889,8 @@ class _BatchActionBar extends StatelessWidget {
   const _BatchActionBar({
     required this.enabled,
     required this.hasCollection,
-    required this.onToggleActive,
+    required this.onEnable,
+    required this.onDisable,
     required this.onChangeType,
     required this.onChangeScope,
     required this.onExport,
@@ -836,7 +899,8 @@ class _BatchActionBar extends StatelessWidget {
 
   final bool enabled;
   final bool hasCollection;
-  final VoidCallback onToggleActive;
+  final VoidCallback onEnable;
+  final VoidCallback onDisable;
   final VoidCallback onChangeType;
   final VoidCallback onChangeScope;
   final VoidCallback onExport;
@@ -851,14 +915,19 @@ class _BatchActionBar extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
               _BatchActionButton(
-                icon: Icons.toggle_on_outlined,
-                label: '启停',
-                onPressed: enabled ? onToggleActive : null,
+                icon: Icons.check_circle_outline_rounded,
+                label: '启用',
+                onPressed: enabled ? onEnable : null,
+              ),
+              _BatchActionButton(
+                icon: Icons.pause_circle_outline_rounded,
+                label: '禁用',
+                onPressed: enabled ? onDisable : null,
               ),
               _BatchActionButton(
                 icon: Icons.category_outlined,
@@ -915,7 +984,7 @@ class _BatchActionButton extends StatelessWidget {
       onTap: onPressed,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -937,11 +1006,13 @@ class _ImportGlossaryDialog extends StatefulWidget {
     required this.bookId,
     required this.collectionId,
     required this.repository,
+    required this.defaults,
   });
 
   final String bookId;
   final String? collectionId;
   final GlossaryRepository repository;
+  final GlossaryDefaults defaults;
 
   @override
   State<_ImportGlossaryDialog> createState() => _ImportGlossaryDialogState();
@@ -949,9 +1020,15 @@ class _ImportGlossaryDialog extends StatefulWidget {
 
 class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
   final TextEditingController _input = TextEditingController();
-  GlossaryScope _defaultScope = GlossaryScope.book;
+  late GlossaryScope _defaultScope =
+      widget.collectionId != null &&
+              widget.defaults.scope == GlossaryScope.collection
+          ? GlossaryScope.collection
+          : GlossaryScope.book;
   GlossaryImportConflictPolicy _policy = GlossaryImportConflictPolicy.skip;
+  bool _applySettings = true;
   String? _fileName;
+  Uint8List? _xlsxBytes;
   bool _importing = false;
 
   @override
@@ -964,18 +1041,28 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
     try {
       final picked = await FilePicker.pickFile(
         type: FileType.custom,
-        allowedExtensions: const <String>['json', 'csv', 'txt'],
+        allowedExtensions: const <String>['xlsx', 'csv', 'txt'],
       );
       if (picked == null) return;
       final bytes = picked.path != null
           ? await File(picked.path!).readAsBytes()
           : await picked.readAsBytes();
-      final text = utf8.decode(bytes, allowMalformed: true);
+      final isXlsx = picked.name.toLowerCase().endsWith('.xlsx');
       if (!mounted) return;
-      setState(() {
-        _fileName = picked.name;
-        _input.text = text;
-      });
+      if (isXlsx) {
+        setState(() {
+          _fileName = picked.name;
+          _xlsxBytes = bytes;
+          _input.clear();
+        });
+      } else {
+        final text = utf8.decode(bytes, allowMalformed: true);
+        setState(() {
+          _fileName = picked.name;
+          _xlsxBytes = null;
+          _input.text = text;
+        });
+      }
     } catch (error) {
       if (!mounted) return;
       showAppToast(context, '读取文件失败：$error');
@@ -992,23 +1079,39 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
     }
     setState(() {
       _fileName = null;
+      _xlsxBytes = null;
       _input.text = text;
     });
   }
 
   Future<void> _submit(GlossaryParseResult parsed) async {
-    if (parsed.entries.isEmpty || _importing) return;
+    final hasSettings = _applySettings && parsed.settings != null;
+    if ((parsed.entries.isEmpty && !hasSettings) || _importing) return;
     setState(() => _importing = true);
     try {
-      final summary = await widget.repository.importDrafts(
-        bookId: widget.bookId,
-        collectionId: widget.collectionId,
-        entries: parsed.entries,
-        defaultScope: _defaultScope,
-        conflictPolicy: _policy,
-      );
+      var settingsApplied = false;
+      if (hasSettings) {
+        await widget.repository.applyBookSettings(
+          widget.bookId,
+          parsed.settings!,
+        );
+        settingsApplied = true;
+      }
+      GlossaryImportSummary? summary;
+      if (parsed.entries.isNotEmpty) {
+        summary = await widget.repository.importDrafts(
+          bookId: widget.bookId,
+          collectionId: widget.collectionId,
+          entries: parsed.entries,
+          defaultScope: _defaultScope,
+          conflictPolicy: _policy,
+        );
+      }
       if (!mounted) return;
-      Navigator.of(context).pop(summary);
+      Navigator.of(context).pop((
+        summary: summary,
+        settingsApplied: settingsApplied,
+      ));
     } catch (error) {
       if (!mounted) return;
       setState(() => _importing = false);
@@ -1016,12 +1119,24 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final parsed = parseGlossaryImport(
+  GlossaryParseResult _currentParsed() {
+    if (_xlsxBytes != null) {
+      return parseGlossaryXlsx(
+        _xlsxBytes!,
+        defaultScope: _defaultScope,
+        defaultCaseSensitive: widget.defaults.caseSensitive,
+      );
+    }
+    return parseGlossaryImport(
       _input.text,
       defaultScope: _defaultScope,
+      defaultCaseSensitive: widget.defaults.caseSensitive,
     );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final parsed = _currentParsed();
     final theme = Theme.of(context);
     final hasCollection = widget.collectionId != null;
 
@@ -1041,7 +1156,7 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
                   OutlinedButton.icon(
                     onPressed: _importing ? null : _pickFile,
                     icon: const Icon(Icons.folder_open_rounded, size: 18),
-                    label: const Text('选择文件'),
+                    label: const Text('选择文件（XLSX / CSV）'),
                   ),
                   OutlinedButton.icon(
                     onPressed: _importing ? null : _pasteClipboard,
@@ -1052,34 +1167,52 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
               ),
               if (_fileName != null) ...[
                 const SizedBox(height: 6),
-                Text(
-                  '已加载：$_fileName',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.primary,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '已加载：$_fileName',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                    ),
+                    if (_xlsxBytes != null)
+                      TextButton(
+                        onPressed: () => setState(() {
+                          _fileName = null;
+                          _xlsxBytes = null;
+                        }),
+                        child: const Text('清除'),
+                      ),
+                  ],
+                ),
+              ],
+              if (_xlsxBytes == null) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _input,
+                  minLines: 4,
+                  maxLines: 7,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    hintText:
+                        '支持 CSV、XLSX 文件，或每行一条（如 Arya -> 艾莉亚 / 原文\\t译名）',
                   ),
                 ),
               ],
-              const SizedBox(height: 10),
-              TextField(
-                controller: _input,
-                minLines: 4,
-                maxLines: 7,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
-                  hintText:
-                      '支持 JSON、CSV，或每行一条（如 Arya -> 艾莉亚 / 原文\\t译名）',
-                ),
-              ),
               const SizedBox(height: 8),
               Text(
-                _input.text.trim().isEmpty
-                    ? '支持从文件读取或直接粘贴内容，自动识别格式。'
+                (_xlsxBytes == null && _input.text.trim().isEmpty)
+                    ? '支持选择 XLSX / CSV 文件或直接粘贴 CSV / 文本内容。'
                     : parsed.warnings.isNotEmpty
                         ? parsed.warnings.first
-                        : '已识别 ${parsed.entries.length} 条术语（格式：${parsed.formatLabel}'
+                        : '已识别 ${parsed.entries.length} 条术语'
+                            '${parsed.settings != null ? '（含类型与选项设置）' : ''}'
+                            '（格式：${parsed.formatLabel}'
                             '${parsed.skippedLines > 0 ? '，跳过 ${parsed.skippedLines} 行' : ''}）',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: parsed.warnings.isNotEmpty
@@ -1087,6 +1220,20 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
                       : theme.colorScheme.onSurfaceVariant,
                 ),
               ),
+              if (parsed.settings != null) ...[
+                const SizedBox(height: 6),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _applySettings,
+                  onChanged: (value) =>
+                      setState(() => _applySettings = value ?? true),
+                  title: const Text('同时导入文件中的类型与选项设置'),
+                  subtitle: Text(
+                    '包含自定义类型、附加选项默认值与新建默认值',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              ],
               if (hasCollection) ...[
                 const SizedBox(height: 12),
                 Text('默认范围', style: theme.textTheme.labelMedium),
@@ -1135,11 +1282,17 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
           child: const Text('取消'),
         ),
         FilledButton(
-          onPressed: (_importing || parsed.entries.isEmpty)
+          onPressed: (_importing ||
+                  (parsed.entries.isEmpty &&
+                      !(_applySettings && parsed.settings != null)))
               ? null
               : () => _submit(parsed),
           child: Text(
-            _importing ? '导入中…' : '导入 ${parsed.entries.length} 条',
+            _importing
+                ? '导入中…'
+                : parsed.entries.isEmpty && parsed.settings != null
+                    ? '仅导入设置'
+                    : '导入 ${parsed.entries.length} 条',
           ),
         ),
       ],
@@ -1149,40 +1302,48 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
 
 class _ExportGlossaryDialog extends StatefulWidget {
   const _ExportGlossaryDialog({
+    required this.bookId,
     required this.bookTitle,
     required this.terms,
+    required this.repository,
   });
 
+  final String bookId;
   final String bookTitle;
   final List<GlossaryTerm> terms;
+  final GlossaryRepository repository;
 
   @override
   State<_ExportGlossaryDialog> createState() => _ExportGlossaryDialogState();
 }
 
 class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
-  String _format = 'json';
+  String _format = 'xlsx';
   bool _saving = false;
 
-  String _encodedContent() => _format == 'json'
-      ? encodeGlossaryJson(widget.terms)
-      : encodeGlossaryCsv(widget.terms);
-
-  Future<void> _copyToClipboard() async {
-    final content = _encodedContent();
-    await Clipboard.setData(ClipboardData(text: content));
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    showAppToast(
-      context,
-      '已复制 ${widget.terms.length} 条术语（${_format.toUpperCase()}）',
-    );
-  }
-
-  Future<void> _saveToFile() async {
-    if (_saving) return;
+  Future<void> _copyCsvToClipboard() async {
+    if (widget.terms.isEmpty || _saving) return;
     setState(() => _saving = true);
     try {
+      final settings = await widget.repository.exportBookSettings(widget.bookId);
+      final content = encodeGlossaryCsv(widget.terms, settings: settings);
+      await Clipboard.setData(ClipboardData(text: content));
+      if (!mounted) return;
+      Navigator.of(context).pop();
+      showAppToast(context, '已复制 ${widget.terms.length} 条术语（CSV）');
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showAppToast(context, '复制失败：$error');
+    }
+  }
+
+  Future<void> _saveToFile({required bool templateOnly}) async {
+    if (_saving) return;
+    if (!templateOnly && widget.terms.isEmpty) return;
+    setState(() => _saving = true);
+    try {
+      final settings = await widget.repository.exportBookSettings(widget.bookId);
       final now = DateTime.now();
       final dateTag =
           '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
@@ -1190,13 +1351,27 @@ class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
           .replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_')
           .replaceAll(RegExp(r'^_+|_+$'), '');
       final prefix = safeTitle.isEmpty ? 'glossary' : safeTitle;
-      final fileName = '${prefix}_glossary_$dateTag.$_format';
-      final bytes = Uint8List.fromList(utf8.encode(_encodedContent()));
+      final ext = templateOnly ? 'xlsx' : _format;
+      final fileName = templateOnly
+          ? '${prefix}_glossary_template_$dateTag.xlsx'
+          : '${prefix}_glossary_$dateTag.$ext';
+      final bytes = templateOnly
+          ? encodeGlossaryXlsxTemplate(settings: settings)
+          : (ext == 'xlsx'
+              ? encodeGlossaryXlsx(widget.terms, settings: settings)
+              : Uint8List.fromList(
+                  utf8.encode(
+                    encodeGlossaryCsv(widget.terms, settings: settings),
+                  ),
+                ));
+      final mimeType = ext == 'xlsx'
+          ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          : 'text/csv';
       final savedUri = await FilePicker.saveFile(
-        dialogTitle: '导出术语库',
+        dialogTitle: templateOnly ? '保存术语库模板' : '导出术语库',
         fileName: fileName,
         bytes: bytes,
-        mimeType: _format == 'json' ? 'application/json' : 'text/csv',
+        mimeType: mimeType,
       );
       if (!mounted) return;
       if (savedUri == null) {
@@ -1204,7 +1379,10 @@ class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
         return;
       }
       Navigator.of(context).pop();
-      showAppToast(context, '已导出 ${widget.terms.length} 条术语');
+      showAppToast(
+        context,
+        templateOnly ? '已保存导入模板' : '已导出 ${widget.terms.length} 条术语',
+      );
     } catch (error) {
       if (!mounted) return;
       setState(() => _saving = false);
@@ -1215,6 +1393,7 @@ class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final hasTerms = widget.terms.isNotEmpty;
     return AlertDialog(
       title: const Text('批量导出术语'),
       content: SizedBox(
@@ -1224,13 +1403,15 @@ class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              '共 ${widget.terms.length} 条术语（含译名、类型、范围、笔记与错误变体）',
+              hasTerms
+                  ? '共 ${widget.terms.length} 条术语（含本书类型与选项设置、末尾拆列附加选项）'
+                  : '当前暂无术语，可先保存 XLSX 模板按格式填写后导入',
               style: theme.textTheme.bodyMedium,
             ),
             const SizedBox(height: 12),
             AppSegmentedButton<String>(
               segments: const [
-                ButtonSegment(value: 'json', label: Text('JSON（完整）')),
+                ButtonSegment(value: 'xlsx', label: Text('XLSX（Excel）')),
                 ButtonSegment(value: 'csv', label: Text('CSV（表格）')),
               ],
               selected: {_format},
@@ -1240,19 +1421,33 @@ class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
             const SizedBox(height: 16),
             Row(
               children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _saving ? null : _copyToClipboard,
-                    icon: const Icon(Icons.copy_rounded, size: 18),
-                    label: const Text('复制文本'),
+                if (_format == 'xlsx')
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _saving
+                          ? null
+                          : () => _saveToFile(templateOnly: true),
+                      icon: const Icon(Icons.description_outlined, size: 18),
+                      label: const Text('保存模板'),
+                    ),
+                  )
+                else
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed:
+                          (_saving || !hasTerms) ? null : _copyCsvToClipboard,
+                      icon: const Icon(Icons.copy_rounded, size: 18),
+                      label: const Text('复制'),
+                    ),
                   ),
-                ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: _saving ? null : _saveToFile,
+                    onPressed: (_saving || !hasTerms)
+                        ? null
+                        : () => _saveToFile(templateOnly: false),
                     icon: const Icon(Icons.save_alt_rounded, size: 18),
-                    label: const Text('保存文件'),
+                    label: const Text('保存'),
                   ),
                 ),
               ],

@@ -2,10 +2,29 @@ import 'dart:collection';
 
 import 'package:flutter/services.dart';
 
-/// Unicode soft hyphen (U+00AD). Flutter breaks lines on this character and
-/// renders a visible hyphen only when a line break occurs there.
+/// Unicode soft hyphen (U+00AD). Used as a candidate breakpoint before
+/// [materializeVisibleHyphens] locks actual line breaks as [syntheticHyphenMarker].
 const String softHyphen = '\u00AD';
 const int _softHyphenCodeUnit = 0x00AD;
+
+/// Visible ASCII hyphen + zero-width space break inserted at actual mid-word
+/// line breaks so Android/Skia always renders a visible `-` while preserving
+/// clean unhyphenated text during offset mapping and copying.
+const String syntheticHyphenMarker = '-\u200B';
+const int _hyphenCodeUnit = 0x002D;
+const int _zwspCodeUnit = 0x200B;
+
+int _syntheticMarkerLengthAt(String text, int index) {
+  if (index < 0 || index >= text.length) return 0;
+  final code = text.codeUnitAt(index);
+  if (code == _softHyphenCodeUnit || code == _zwspCodeUnit) return 1;
+  if (code == _hyphenCodeUnit &&
+      index + 1 < text.length &&
+      text.codeUnitAt(index + 1) == _zwspCodeUnit) {
+    return 2;
+  }
+  return 0;
+}
 
 /// Pure-Dart Liang/TeX hyphenation engine compatible with Hunspell/LibreOffice
 /// `.dic` pattern files (e.g. `hyph_en_US.dic`).
@@ -233,55 +252,83 @@ class _TrieNode {
   Uint8List? values;
 }
 
-/// Maps an offset in [displayText] (which may contain `\u00AD` soft hyphens)
-/// back to the corresponding character offset in the original text.
+/// Maps an offset in [displayText] (which may contain `\u00AD` soft hyphens
+/// or [syntheticHyphenMarker]s) back to the corresponding character offset in the
+/// original text.
 int displayOffsetToOriginal(String displayText, int displayOffset) {
   final clamped = displayOffset.clamp(0, displayText.length);
   var orig = 0;
-  for (var i = 0; i < clamped; i++) {
-    if (displayText.codeUnitAt(i) != _softHyphenCodeUnit) {
+  var i = 0;
+  while (i < clamped) {
+    final skip = _syntheticMarkerLengthAt(displayText, i);
+    if (skip > 0) {
+      i += skip;
+    } else {
       orig++;
+      i++;
     }
   }
   return orig;
 }
 
 /// Maps an offset in the original text to the corresponding index in
-/// [displayText] (which may contain `\u00AD` soft hyphens).
+/// [displayText] (which may contain `\u00AD` or [syntheticHyphenMarker]s).
 ///
 /// For range starts, pass [preferAfterSoftHyphen] = `true` so the offset lands
-/// on the target character rather than a preceding soft hyphen.
+/// on the target character rather than a preceding hyphenation marker.
 int originalOffsetToDisplay(
   String displayText,
   int originalOffset, {
   bool preferAfterSoftHyphen = false,
 }) {
+  var i = 0;
   if (originalOffset <= 0) {
     if (!preferAfterSoftHyphen) return 0;
-    var i = 0;
-    while (i < displayText.length &&
-        displayText.codeUnitAt(i) == _softHyphenCodeUnit) {
-      i++;
+    while (i < displayText.length) {
+      final skip = _syntheticMarkerLengthAt(displayText, i);
+      if (skip == 0) break;
+      i += skip;
     }
     return i;
   }
   var seen = 0;
-  for (var i = 0; i < displayText.length; i++) {
-    if (displayText.codeUnitAt(i) != _softHyphenCodeUnit) {
-      seen++;
-      if (seen == originalOffset) {
-        var idx = i + 1;
-        if (preferAfterSoftHyphen) {
-          while (idx < displayText.length &&
-              displayText.codeUnitAt(idx) == _softHyphenCodeUnit) {
-            idx++;
-          }
+  while (i < displayText.length) {
+    final skip = _syntheticMarkerLengthAt(displayText, i);
+    if (skip > 0) {
+      i += skip;
+      continue;
+    }
+    seen++;
+    i++;
+    if (seen == originalOffset) {
+      if (preferAfterSoftHyphen) {
+        while (i < displayText.length) {
+          final tailSkip = _syntheticMarkerLengthAt(displayText, i);
+          if (tailSkip == 0) break;
+          i += tailSkip;
         }
-        return idx;
       }
+      return i;
     }
   }
   return displayText.length;
+}
+
+/// True if [displayText] contains a synthetic hyphenation break immediately
+/// after [originalOffset] characters of the original text.
+bool hasSyntheticHyphenAtOriginalOffset(String displayText, int originalOffset) {
+  if (originalOffset <= 0) return false;
+  final before = originalOffsetToDisplay(
+    displayText,
+    originalOffset,
+    preferAfterSoftHyphen: false,
+  );
+  final after = originalOffsetToDisplay(
+    displayText,
+    originalOffset,
+    preferAfterSoftHyphen: true,
+  );
+  return after > before;
 }
 
 /// Extracts the display substring of [displayText] corresponding to the

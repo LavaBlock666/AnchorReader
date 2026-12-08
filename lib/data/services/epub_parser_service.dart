@@ -257,13 +257,41 @@ class EpubParserService {
         _collectTocReferencedPaths(readText(ncxPath), ncxPath, isNav: false),
       );
     }
+    String? coverGuidePath;
+    for (final reference in opf.findAllElements('reference')) {
+      final refType = (reference.getAttribute('type') ?? '').toLowerCase();
+      final refHref = reference.getAttribute('href');
+      if (refHref == null || refHref.isEmpty) continue;
+      if (refType == 'cover' ||
+          refType == 'title-page' ||
+          refType == 'titlepage') {
+        final hashIdx = refHref.indexOf('#');
+        final file = hashIdx >= 0 ? refHref.substring(0, hashIdx) : refHref;
+        final resolved = _resolve(baseDir, _decodePath(file));
+        tocReferencedPaths.add(resolved);
+        tocReferencedPaths.add(_decodePath(resolved));
+        if (refType == 'cover') {
+          coverGuidePath ??= resolved;
+        }
+      }
+    }
 
     final mergedAliases = <String, String>{};
+    var seenTextChapter = false;
     for (var i = 0; i < rawChapters.length; i++) {
       final chapter = rawChapters[i];
-      if (hasText(chapter.blocks)) continue;
-      if (tocReferencedPaths.contains(chapter.path) ||
-          tocReferencedPaths.contains(_decodePath(chapter.path))) {
+      if (hasText(chapter.blocks)) {
+        seenTextChapter = true;
+        continue;
+      }
+      final isTocReferenced =
+          tocReferencedPaths.contains(chapter.path) ||
+          tocReferencedPaths.contains(_decodePath(chapter.path));
+      // Keep front-matter image pages (cover / title page) before the first
+      // text chapter when explicitly referenced in TOC/guide; merge all other
+      // image-only pages (especially mid-book decorative chapter openers even
+      // when TOC points to them) into the adjacent body chapter.
+      if (!seenTextChapter && isTocReferenced) {
         continue;
       }
       final target = i + 1 < rawChapters.length ? i + 1 : i - 1;
@@ -316,6 +344,63 @@ class EpubParserService {
         toc.add(EpubTocEntry(title: chapter.title, chapter: chapter.index));
       }
     }
+
+    // Resolve true cover chapter index from OPF <guide type="cover"> or
+    // Calibre cover meta/title so broken NCX cover entries (e.g. pointing to a
+    // removed cover XHTML inside Title Page) resolve back to the real Cover.
+    int? coverChapterIndex;
+    if (coverGuidePath != null) {
+      final lower = coverGuidePath.toLowerCase();
+      coverChapterIndex =
+          chapterByPath[coverGuidePath] ??
+          aliases[coverGuidePath] ??
+          chapterByPath.entries
+              .where((e) => e.key.toLowerCase() == lower)
+              .map((e) => e.value)
+              .firstOrNull ??
+          aliases.entries
+              .where((e) => e.key.toLowerCase() == lower)
+              .map((e) => e.value)
+              .firstOrNull;
+    }
+    coverChapterIndex ??= () {
+      for (var i = 0; i < rawChapters.length; i++) {
+        if (hasText(rawChapters[i].blocks)) break;
+        final rawLower = rawChapters[i].raw.toLowerCase();
+        if (rawLower.contains('calibre:cover') ||
+            RegExp(r'<title>\s*cover\s*</title>').hasMatch(rawLower)) {
+          return i;
+        }
+      }
+      return null;
+    }();
+    if (coverChapterIndex != null &&
+        coverChapterIndex >= 0 &&
+        coverChapterIndex < chapters.length) {
+      for (var i = 0; i < toc.length; i++) {
+        final entry = toc[i];
+        final tLower = entry.title.trim().toLowerCase();
+        if (tLower != 'cover' && entry.title.trim() != '封面') continue;
+        if (entry.chapter == coverChapterIndex) break;
+        final anchorMissing =
+            entry.anchor != null &&
+            !chapters[entry.chapter].blocks.any(
+              (b) => b.hasAnchor(entry.anchor!),
+            );
+        final sharesChapterWithAnotherToc = toc.asMap().entries.any(
+          (other) => other.key != i && other.value.chapter == entry.chapter,
+        );
+        if (anchorMissing || sharesChapterWithAnotherToc) {
+          toc[i] = EpubTocEntry(
+            title: entry.title,
+            chapter: coverChapterIndex,
+            anchor: null,
+            depth: entry.depth,
+          );
+        }
+        break;
+      }
+    }
     final collapsed = <EpubTocEntry>[];
     for (final entry in toc) {
       if (collapsed.isNotEmpty &&
@@ -351,6 +436,7 @@ class EpubParserService {
     final body = bodies.isEmpty ? doc.rootElement : bodies.first;
     final out = <EpubBlock>[];
     final pendingAnchors = <String>[];
+    _collectElementIds(body, pendingAnchors);
     _walk(body, chapterPath, readBytes, out, css, pendingAnchors);
     return out;
   }
@@ -501,7 +587,7 @@ class EpubParserService {
       }
       if (tag == 'p') {
         _collectElementIds(child, pendingAnchors);
-        _appendImages(child, chapterPath, readBytes, out);
+        _appendImages(child, chapterPath, readBytes, out, pendingAnchors);
         if (_hasText(child)) {
           out.add(
             _attachPendingAnchors(
@@ -532,7 +618,7 @@ class EpubParserService {
       }
       if (tag == 'blockquote') {
         _collectElementIds(child, pendingAnchors);
-        _appendImages(child, chapterPath, readBytes, out);
+        _appendImages(child, chapterPath, readBytes, out, pendingAnchors);
         if (_hasText(child)) {
           out.add(
             _attachPendingAnchors(
@@ -558,7 +644,7 @@ class EpubParserService {
       }
       if (tag == 'pre') {
         _collectElementIds(child, pendingAnchors);
-        _appendImages(child, chapterPath, readBytes, out);
+        _appendImages(child, chapterPath, readBytes, out, pendingAnchors);
         if (_hasText(child)) {
           out.add(
             _attachPendingAnchors(
@@ -596,8 +682,10 @@ class EpubParserService {
     XmlElement element,
     String chapterPath,
     Uint8List? Function(String) readBytes,
-    List<EpubBlock> out,
-  ) {
+    List<EpubBlock> out, [
+    List<String>? pendingAnchors,
+  ]) {
+    final mutablePending = pendingAnchors ?? <String>[];
     for (final img in element.findAllElements('img')) {
       final src = img.getAttribute('src');
       if (src == null || src.isEmpty) continue;
@@ -606,12 +694,16 @@ class EpubParserService {
       if (data != null && data.isNotEmpty) {
         final size = _imageSize(data);
         out.add(
-          EpubBlock(
-            type: EpubBlockType.image,
-            imageHref: resolvedSrc,
-            imageWidth: size.width,
-            imageHeight: size.height,
-            centered: true,
+          _attachPendingAnchors(
+            EpubBlock(
+              type: EpubBlockType.image,
+              imageHref: resolvedSrc,
+              imageWidth: size.width,
+              imageHeight: size.height,
+              centered: true,
+            ),
+            mutablePending,
+            img,
           ),
         );
       }
@@ -624,11 +716,15 @@ class EpubParserService {
       if (data != null && data.isNotEmpty) {
         final size = _imageSize(data);
         out.add(
-          EpubBlock(
-            type: EpubBlockType.image,
-            imageHref: resolvedSrc,
-            imageWidth: size.width,
-            imageHeight: size.height,
+          _attachPendingAnchors(
+            EpubBlock(
+              type: EpubBlockType.image,
+              imageHref: resolvedSrc,
+              imageWidth: size.width,
+              imageHeight: size.height,
+            ),
+            mutablePending,
+            img,
           ),
         );
       }
@@ -724,7 +820,8 @@ class EpubParserService {
           underline: childUnderline,
           scale: childScale,
         );
-        final href = child.getAttribute('href');
+        final href =
+            child.getAttribute('href') ?? child.getAttribute('xlink:href');
         if (href != null) {
           for (var i = before; i < out.length; i++) {
             final run = out[i];

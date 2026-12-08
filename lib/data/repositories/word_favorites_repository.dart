@@ -1,11 +1,14 @@
 import 'package:drift/drift.dart';
 
 import '../../core/db/app_database.dart';
+import 'note_repository.dart';
 
 class WordFavoritesRepository {
-  WordFavoritesRepository(this._db);
+  WordFavoritesRepository(this._db, [NoteRepository? notes])
+      : _notes = notes ?? NoteRepository(_db);
 
   final AppDatabase _db;
+  final NoteRepository _notes;
 
   Stream<List<WordFavoriteRow>> watch({String? bookId}) {
     final query = _db.select(_db.wordFavorites);
@@ -57,17 +60,11 @@ class WordFavoritesRepository {
     );
   }
 
-  String _noteKey(String word, String? bookId) =>
-      'word.note.${bookId ?? 'global'}.$word';
+  Future<String> getNote(String word, {String? bookId}) =>
+      _notes.getNoteForText(word, bookId: bookId);
 
-  Future<String> getNote(String word, {String? bookId}) async {
-    final value = await _db.setting(_noteKey(word, bookId));
-    return value ?? '';
-  }
-
-  Future<void> setNote(String word, String note, {String? bookId}) async {
-    await _db.setSetting(_noteKey(word, bookId), note);
-  }
+  Future<void> setNote(String word, String note, {String? bookId}) =>
+      _notes.saveForText(targetText: word, bookId: bookId, content: note);
 
   Future<void> updateMeaning(
     String word, {
@@ -91,15 +88,10 @@ class WordFavoritesRepository {
         .write(WordFavoritesCompanion(translation: Value(translation)));
   }
 
-  Future<void> removeNote(String word) async {
-    final escaped = word
-        .replaceAll('\\', '\\\\')
-        .replaceAll('%', '\\%')
-        .replaceAll('_', '\\_');
-    await _db.customStatement(
-      "DELETE FROM app_settings WHERE key LIKE 'word.note.%.$escaped' ESCAPE '\\'",
-    );
-  }
+  Future<void> removeNote(String word) => _notes.deleteAllForText(word);
+
+  Future<void> onFavoriteRemoved(String word) =>
+      _notes.onFavoriteWordRemoved(word);
 
   Future<void> removeByBook(String bookId) async {
     final rows = await (_db.select(_db.wordFavorites)
@@ -107,7 +99,7 @@ class WordFavoritesRepository {
         .get();
     for (final row in rows) {
       await remove(row.id);
-      await removeNote(row.word);
+      await onFavoriteRemoved(row.word);
     }
   }
 

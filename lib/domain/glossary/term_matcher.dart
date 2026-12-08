@@ -14,27 +14,41 @@ class TermMatch {
   final String matchedText;
 }
 
+class _TrieEntry {
+  const _TrieEntry(this.term, this.candidate);
+
+  final GlossaryTerm term;
+  final String candidate;
+}
+
 class _TrieNode {
   final Map<String, _TrieNode> children = <String, _TrieNode>{};
-  final List<GlossaryTerm> terms = <GlossaryTerm>[];
+  final List<_TrieEntry> entries = <_TrieEntry>[];
 }
 
 /// Longest-match, non-overlapping glossary matcher backed by a character trie.
-/// At each start position the trie finds every candidate; the longest valid
-/// term wins, so "Arya Stark" is not split into "Arya".
+/// Matches both primary `source` and any English aliases in `sourceAliases`.
 class TermMatcher {
   List<TermMatch> match(String text, Iterable<GlossaryTerm> terms) {
     if (text.isEmpty) return const <TermMatch>[];
 
     final root = _TrieNode();
-    for (final term in terms) {
-      final source = term.source.trim();
-      if (!term.active || source.isEmpty) continue;
+    void insertCandidate(GlossaryTerm term, String rawCandidate) {
+      final candidate = rawCandidate.trim();
+      if (candidate.isEmpty) return;
       var node = root;
-      for (final char in source.toLowerCase().split('')) {
+      for (final char in candidate.toLowerCase().split('')) {
         node = node.children.putIfAbsent(char, _TrieNode.new);
       }
-      node.terms.add(term);
+      node.entries.add(_TrieEntry(term, candidate));
+    }
+
+    for (final term in terms) {
+      if (!term.active) continue;
+      insertCandidate(term, term.source);
+      for (final alias in term.sourceAliases) {
+        insertCandidate(term, alias);
+      }
     }
 
     final matches = <TermMatch>[];
@@ -49,11 +63,11 @@ class TermMatcher {
         if (next == null) break;
         node = next;
         cursor++;
-        for (final term in node.terms) {
-          final source = term.source.trim();
+        for (final entry in node.entries) {
+          final term = entry.term;
           final found = text.substring(index, cursor);
-          if (term.caseSensitive && found != source) continue;
-          if (!_hasWordBoundary(text, index, cursor, source)) continue;
+          if (term.caseSensitive && found != entry.candidate) continue;
+          if (!_hasWordBoundary(text, index, cursor, entry.candidate)) continue;
           if (best == null ||
               cursor - index > best.end - best.start ||
               (cursor - index == best.end - best.start &&
@@ -80,9 +94,9 @@ class TermMatcher {
     return matches;
   }
 
-  bool _hasWordBoundary(String text, int start, int end, String source) {
-    final first = source[0];
-    final last = source[source.length - 1];
+  bool _hasWordBoundary(String text, int start, int end, String candidate) {
+    final first = candidate[0];
+    final last = candidate[candidate.length - 1];
     final firstIsWord = RegExp(r'[A-Za-z0-9]').hasMatch(first);
     final lastIsWord = RegExp(r'[A-Za-z0-9]').hasMatch(last);
     if (firstIsWord && start > 0) {

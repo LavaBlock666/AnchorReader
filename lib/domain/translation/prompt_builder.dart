@@ -47,9 +47,9 @@ class PromptBuilder {
 
     final selected = matches.take(PromptBudget.maxTerms).toList();
     final glossaryLines = <String>[];
+    final seenLines = <String>{};
     for (final match in selected) {
-      final raw =
-          '${match.term.source} 翻译成 ${match.term.target}';
+      final raw = '${match.matchedText} 翻译成 ${match.term.target}';
       final line = PromptBudget.truncate(
         raw,
         PromptBudget.termLineMaxChars,
@@ -57,7 +57,9 @@ class PromptBuilder {
       if (line.characters.length < raw.characters.length) {
         truncated = true;
       }
-      glossaryLines.add(line);
+      if (seenLines.add(line)) {
+        glossaryLines.add(line);
+      }
     }
 
     final styleSuffix = style.instruction.trim().isEmpty

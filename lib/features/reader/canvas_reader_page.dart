@@ -40,6 +40,7 @@ import '../../domain/reader/scroll_stability.dart';
 import '../../domain/reader/text_selection_range.dart';
 import '../../domain/reader/toc_helper.dart';
 import '../../domain/reader/typography_settings.dart';
+import '../../domain/reader/visible_hyphenation.dart';
 import '../glossary/glossary_page.dart';
 import '../glossary/glossary_term_editor_dialog.dart';
 import 'chapter_paginator.dart';
@@ -480,39 +481,144 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (_translationMode) _scheduleQueueRefill();
   }
 
-  Future<void> _openHref(String href) async {
+  Future<void> _openHref(
+    String href, {
+    String? sourceChapterHref,
+    String? linkText,
+  }) async {
     final doc = _doc;
-    if (doc == null) return;
-    final chapter = doc.chapters[_chapterIndex];
-    final parts = href.split('#');
-    final anchor = parts.length > 1 ? parts[1] : null;
-    var targetChapter = _chapterIndex;
-    if (parts.first.isNotEmpty) {
-      final decoded = Uri.decodeFull(parts.first.split('?').first);
-      final path = _resolve(_dirName(chapter.href), decoded);
+    if (doc == null || doc.chapters.isEmpty) return;
+    final raw = href.trim();
+    if (raw.isEmpty) return;
+    final lowerRaw = raw.toLowerCase();
+    if (lowerRaw.startsWith('http://') ||
+        lowerRaw.startsWith('https://') ||
+        lowerRaw.startsWith('mailto:') ||
+        lowerRaw.startsWith('tel:') ||
+        lowerRaw.startsWith('javascript:')) {
+      return;
+    }
+
+    final baseHref =
+        sourceChapterHref ?? doc.chapters[_chapterIndex.clamp(0, doc.chapters.length - 1)].href;
+    final parts = raw.split('#');
+    final filePart = parts.first.split('?').first.trim();
+    final anchor = parts.length > 1 && parts[1].trim().isNotEmpty
+        ? Uri.decodeFull(parts[1].trim())
+        : null;
+
+    var targetChapter = _chapterIndex.clamp(0, doc.chapters.length - 1);
+    var fileResolved = filePart.isEmpty;
+
+    if (filePart.isNotEmpty) {
+      final decoded = Uri.decodeFull(filePart);
+      final normalized =
+          decoded.startsWith('/') ? decoded.substring(1) : decoded;
+      final path = _resolve(_dirName(baseHref), normalized);
+      final pathLower = path.toLowerCase();
+      final decodedLower = normalized.toLowerCase();
+      final nameLower = normalized.split('/').last.toLowerCase();
+
       var index = doc.chapters.indexWhere((c) => c.href == path);
       if (index < 0) {
-        final name = decoded.split('/').last;
+        index = doc.chapters.indexWhere(
+          (c) => c.href.toLowerCase() == pathLower,
+        );
+      }
+      if (index < 0) {
+        final name = normalized.split('/').last;
         index = doc.chapters.indexWhere(
           (c) => c.href.split('/').last == name,
         );
       }
       if (index < 0) {
+        index = doc.chapters.indexWhere(
+          (c) => c.href.split('/').last.toLowerCase() == nameLower,
+        );
+      }
+      if (index < 0) {
         final alias = doc.aliases[path] ??
-            doc.aliases[decoded] ??
+            doc.aliases[normalized] ??
             doc.aliases.entries
-                .where((e) => e.key.split('/').last == decoded.split('/').last)
+                .where((e) =>
+                    e.key.toLowerCase() == pathLower ||
+                    e.key.toLowerCase() == decodedLower ||
+                    e.key.split('/').last.toLowerCase() == nameLower)
                 .map((e) => e.value)
                 .firstOrNull;
-        if (alias == null) return;
-        index = alias;
+        if (alias != null) {
+          index = alias;
+        }
       }
-      targetChapter = index;
+      if (index < 0) {
+        // Fallback: links sometimes point directly to a cover/illustration image.
+        for (var ci = 0; ci < doc.chapters.length; ci++) {
+          final hasImage = doc.chapters[ci].blocks.any((b) {
+            final img = b.imageHref;
+            if (img == null || img.isEmpty) return false;
+            final imgLower = img.toLowerCase();
+            return imgLower == pathLower ||
+                imgLower == decodedLower ||
+                imgLower.split('/').last == nameLower;
+          });
+          if (hasImage) {
+            index = ci;
+            break;
+          }
+        }
+      }
+      if (index >= 0) {
+        targetChapter = index;
+        fileResolved = true;
+      }
     }
+
     var blockIndex = 0;
     if (anchor != null) {
       blockIndex = resolveTocBlockIndex(doc.chapters[targetChapter], anchor);
+      // If anchor wasn't found on the current/fallback chapter, scan all chapters.
+      final foundHere = doc.chapters[targetChapter].blocks.any(
+        (b) => b.hasAnchor(anchor),
+      );
+      if (!foundHere) {
+        for (var ci = 0; ci < doc.chapters.length; ci++) {
+          final idx = resolveTocBlockIndex(doc.chapters[ci], anchor);
+          if (doc.chapters[ci].blocks.isNotEmpty &&
+              doc.chapters[ci].blocks[idx].hasAnchor(anchor)) {
+            targetChapter = ci;
+            blockIndex = idx;
+            fileResolved = true;
+            break;
+          }
+        }
+      }
     }
+
+    if (!fileResolved) {
+      final hint =
+          '${linkText ?? ''} ${filePart.toLowerCase()} ${anchor ?? ''}'.toLowerCase();
+      if (hint.contains('cover')) {
+        final coverToc = doc.toc.where((t) {
+          final titleLower = t.title.trim().toLowerCase();
+          return titleLower == 'cover' || t.title.trim() == '封面';
+        });
+        if (coverToc.isNotEmpty) {
+          targetChapter = coverToc.first.chapter.clamp(0, doc.chapters.length - 1);
+          blockIndex = coverToc.first.anchor == null
+              ? 0
+              : resolveTocBlockIndex(
+                  doc.chapters[targetChapter],
+                  coverToc.first.anchor!,
+                );
+        } else {
+          targetChapter = 0;
+          blockIndex = 0;
+        }
+      } else {
+        return;
+      }
+    }
+
     _jumpToBlock(targetChapter, blockIndex);
   }
 
@@ -1483,19 +1589,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Future<String> _openNoteForText(String rawText) async {
     final key = rawText.trim();
     if (key.isEmpty) return '';
-    final terms = await widget.glossaryRepository.termsForBook(widget.book.id);
-    String currentNote = '';
-    var matchedTerm = false;
-    for (final item in terms) {
-      if (item.active && item.source.toLowerCase() == key.toLowerCase()) {
-        currentNote = item.note;
-        matchedTerm = true;
-        break;
-      }
-    }
-    if (!matchedTerm) {
-      currentNote = await widget.favoritesRepository.getNote(key);
-    }
+    final term = await widget.glossaryRepository.findMatchingTermForBook(
+      widget.book.id,
+      key,
+      includeInactive: false,
+    );
+    final currentNote = term != null
+        ? term.note
+        : await widget.favoritesRepository.getNote(key, bookId: widget.book.id);
     if (!mounted) return currentNote;
     return _editWordNote(
       DictionaryEntry(
@@ -1553,7 +1654,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     int? cellIndex,
   }) {
     _resetToolbarTimer();
-    if (!_quickLookup && _doubleTapAction != 'translate') {
+    if (_doubleTapAction != 'translate' && (!_quickLookup || word == null)) {
       _cancelPendingParagraphTap();
       unawaited(_toggleTranslation(locator, text, cellIndex: cellIndex));
       return;
@@ -1621,17 +1722,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       sliceStart,
       leadingIndentChars: leadingIndentChars,
     );
-    if (!hit.inTextLine) {
-      _cancelPendingParagraphTap();
-      if (_activeLookupSnapshot != null) {
-        _closeLookupPopup();
-      } else {
-        _handleBlankTap(globalPosition);
-      }
-      return;
-    }
+    final hitWord = hit.inTextLine ? hit.word : null;
     ReaderTextSelection? selectionHighlight;
-    if (hit.word != null && hit.wordRange != null) {
+    if (hitWord != null && hit.wordRange != null) {
       final endpoint = ReaderSelectionEndpoint(
         blockId: 'ch${locator.chapter}_b${locator.paragraph}_c$cellIndex',
         order: _globalBlockIndex(locator.chapter, locator.paragraph) * 256 +
@@ -1645,9 +1738,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (_activeLookupSnapshot != null) {
       if (_doubleTapAction == 'translate') {
         _cancelPendingParagraphTap();
-        if (_quickLookup && hit.word != null) {
+        if (_quickLookup && hitWord != null) {
           unawaited(_lookupWord(
-            hit.word!,
+            hitWord,
             selectionHighlight: selectionHighlight,
             tapPosition: globalPosition,
           ));
@@ -1656,17 +1749,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         }
         return;
       }
-      if (!_quickLookup || hit.word == null) {
+      if (!_quickLookup || hitWord == null) {
         _cancelPendingParagraphTap();
         _closeLookupPopup();
         return;
       }
       final now = DateTime.now().millisecondsSinceEpoch;
-      final tapKey = 'popup:${locator.encode()}:${hit.word}';
+      final tapKey = 'popup:${locator.encode()}:$hitWord';
       if (_lastParagraphKey == tapKey && now - _lastParagraphTapMs < 350) {
         _cancelPendingParagraphTap();
         unawaited(_lookupWord(
-          hit.word!,
+          hitWord,
           selectionHighlight: selectionHighlight,
           tapPosition: globalPosition,
         ));
@@ -1683,9 +1776,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final mode = blockTapModeFor(blockType);
     if (mode == BlockTapMode.lookupOnlyNonParagraph) {
       _cancelPendingParagraphTap();
-      if (_quickLookup && hit.word != null) {
+      if (_quickLookup && hitWord != null) {
         unawaited(_lookupWord(
-          hit.word!,
+          hitWord,
           selectionHighlight: selectionHighlight,
           tapPosition: globalPosition,
         ));
@@ -1697,7 +1790,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _scheduleParagraphTap(
       locator,
       sourceText,
-      word: hit.word,
+      word: hitWord,
       highlight: selectionHighlight,
       tapPosition: globalPosition,
       cellIndex: blockType == EpubBlockType.tableRow ? cellIndex : null,
@@ -1802,21 +1895,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           definition: '',
           exchange: '',
         );
-    final terms = await widget.glossaryRepository.termsForBook(widget.book.id);
-    GlossaryTerm? glossaryTerm;
-    for (final term in terms) {
-      if (!term.active) continue;
-      final matched = term.caseSensitive
-          ? (term.source == word || term.variants.contains(word))
-          : (term.source.toLowerCase() == word.toLowerCase() ||
-              term.variants.any(
-                (variant) => variant.toLowerCase() == word.toLowerCase(),
-              ));
-      if (matched) {
-        glossaryTerm = term;
-        break;
-      }
-    }
+    final glossaryTerm = await widget.glossaryRepository.findMatchingTermForBook(
+      widget.book.id,
+      word,
+      includeInactive: false,
+    );
     // 顶部显示词：术语库命中时按大小写规则决定，否则用词典结果。
     var headerWord = entry.word;
     if (glossaryTerm != null) {
@@ -1829,7 +1912,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         await widget.favoritesRepository.isFavorite(headerWord);
     final note = glossaryTerm != null
         ? glossaryTerm.note
-        : await widget.favoritesRepository.getNote(headerWord);
+        : await widget.favoritesRepository.getNote(
+            headerWord,
+            bookId: widget.book.id,
+          );
     return _LookupSnapshot(
       entry: entry,
       dictionaryFound: found != null,
@@ -1919,8 +2005,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     try {
       if (result.deleted && matched != null) {
         await widget.glossaryRepository.delete(matched.id);
-        await widget.favoritesRepository.removeWord(matched.source);
-        await widget.favoritesRepository.removeNote(matched.source);
         if (mounted) {
           showAppToast(context, '已删除术语：${matched.source}');
         }
@@ -1968,15 +2052,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       ),
     );
     if (result == null) return currentNote;
-    final terms = await widget.glossaryRepository.termsForBook(widget.book.id);
-    GlossaryTerm? term;
-    for (final item in terms) {
-      if (item.active &&
-          item.source.toLowerCase() == entry.word.toLowerCase()) {
-        term = item;
-        break;
-      }
-    }
+    final term = await widget.glossaryRepository.findMatchingTermForBook(
+      widget.book.id,
+      entry.word,
+      includeInactive: false,
+    );
     if (term != null) {
       await widget.glossaryRepository.updateNoteForWord(
         widget.book.id,
@@ -1984,7 +2064,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         result,
       );
     } else {
-      await widget.favoritesRepository.setNote(entry.word, result);
+      await widget.favoritesRepository.setNote(
+        entry.word,
+        result,
+        bookId: widget.book.id,
+      );
     }
     return result;
   }
@@ -1996,6 +2080,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   ) async {
     if (currentlyFavorite) {
       await widget.favoritesRepository.removeWord(displayWord);
+      await widget.favoritesRepository.onFavoriteRemoved(displayWord);
       return false;
     }
     var translation = entry.translation;
@@ -3775,6 +3860,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     double? scrollTopPadding,
     List<({int start, int end})>? cellRanges,
     Map<int, String>? pagedCellTranslations,
+    bool trailingHyphen = false,
+    Map<int, bool>? cellTrailingHyphens,
   }) {
     final effectiveIndent = firstLineIndentEm > 0
         ? firstLineIndentEm
@@ -3818,18 +3905,47 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           headingStyle,
           paged: paged,
         );
+        final headingHasLinks = block.inlines.any((i) => i.href != null);
+        if (headingHasLinks) {
+          content = SelectableTextRegion(
+            registry: _bodyRegistry,
+            blockRef: SelectableBlockRef(
+              id: 'ch${chapter.index}_b${index}_c0',
+              order: baseOrder,
+              sourceText: block.text,
+              sliceStart: sliceStart,
+              sliceEnd: sliceEnd,
+            ),
+            child: _richText(
+              block,
+              headingStyle,
+              theme,
+              align,
+              start: sliceStart,
+              length: overrideText?.length,
+              indent: false,
+              maxWidth: headingWidth,
+              trailingHyphen: trailingHyphen,
+              sourceChapterHref: chapter.href,
+            ),
+          );
+          break;
+        }
         final headingDisplay = _displayTextForBlock(
           block,
           style: headingStyle,
           maxWidth: headingWidth,
         );
-        final renderedHeading = overrideText == null
+        var renderedHeading = overrideText == null
             ? headingDisplay
             : sliceDisplayByOriginalRange(
                 headingDisplay,
                 sliceStart.clamp(0, block.text.length),
                 sliceEnd,
               );
+        if (trailingHyphen) {
+          renderedHeading = '$renderedHeading$syntheticHyphenMarker';
+        }
         content = SelectableTextRegion(
           registry: _bodyRegistry,
           blockRef: SelectableBlockRef(
@@ -3872,6 +3988,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               length: overrideText?.length,
               indent: false,
               maxWidth: contentWidth,
+              trailingHyphen: trailingHyphen,
+              sourceChapterHref: chapter.href,
             ),
           ),
         );
@@ -3916,6 +4034,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                       length: overrideText?.length,
                       indent: false,
                       maxWidth: contentWidth,
+                      trailingHyphen: trailingHyphen,
+                      sourceChapterHref: chapter.href,
                     ),
                   ),
                 ),
@@ -3972,11 +4092,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                           : cellText.length;
                       final hasSliceText =
                           cellText.isNotEmpty && cellEnd > cellStart;
+                      final cellHasLinks =
+                          block.cells[c].any((r) => r.href != null);
                       final cellChild = hasSliceText
                           ? _tableCellText(
                               block.cells[c],
                               base,
                               cellWidth: cellWidth,
+                              sourceChapterHref: chapter.href,
+                              trailingHyphen: cellTrailingHyphens?[c] == true,
                               range: cellRanges != null &&
                                       c < cellRanges.length
                                   ? cellRanges[c]
@@ -4000,15 +4124,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                           if (hasSliceText)
                             GestureDetector(
                               behavior: HitTestBehavior.opaque,
-                              onTapUp: (details) => _handleBlockTextTap(
-                                tapContext: cellContext,
-                                globalPosition: details.globalPosition,
-                                locator: locator,
-                                blockType: block.type,
-                                sourceText: cellText,
-                                sliceStart: cellStart,
-                                cellIndex: c,
-                              ),
+                              onTapUp: cellHasLinks
+                                  ? null
+                                  : (details) => _handleBlockTextTap(
+                                        tapContext: cellContext,
+                                        globalPosition: details.globalPosition,
+                                        locator: locator,
+                                        blockType: block.type,
+                                        sourceText: cellText,
+                                        sliceStart: cellStart,
+                                        cellIndex: c,
+                                      ),
                               child: SelectableTextRegion(
                                 registry: _bodyRegistry,
                                 blockRef: SelectableBlockRef(
@@ -4069,6 +4195,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 indent: block.type == EpubBlockType.paragraph && firstFragment,
                 firstLineIndentEm: effectiveIndent,
                 maxWidth: contentWidth,
+                trailingHyphen: trailingHyphen,
+                sourceChapterHref: chapter.href,
               )
             : _richText(
                 block,
@@ -4080,6 +4208,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 indent: block.type == EpubBlockType.paragraph && firstFragment,
                 firstLineIndentEm: effectiveIndent,
                 maxWidth: contentWidth,
+                trailingHyphen: trailingHyphen,
+                sourceChapterHref: chapter.href,
               );
         content = SelectableTextRegion(
           registry: _bodyRegistry,
@@ -4188,8 +4318,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     bool indent = true,
     double firstLineIndentEm = 0,
     double? maxWidth,
+    bool trailingHyphen = false,
+    String? sourceChapterHref,
   }) {
     final hyphenate = _shouldHyphenateBlock(block);
+    final effectiveIndentEm = indent && start == 0 ? firstLineIndentEm : 0.0;
     final indentSpan = indent && start == 0
         ? buildFirstLineIndentSpan(
             firstLineIndentEm,
@@ -4202,13 +4335,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         style: base,
         maxWidth: maxWidth,
       );
-      final text = length == null
+      var text = length == null
           ? displayFull
           : sliceDisplayByOriginalRange(
               displayFull,
               start.clamp(0, block.text.length),
               (start + length).clamp(0, block.text.length),
             );
+      if (trailingHyphen) {
+        text = '$text$syntheticHyphenMarker';
+      }
       return Text.rich(
         TextSpan(
           style: base,
@@ -4223,7 +4359,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final rawJoined = block.inlines.map((i) => i.text).join();
     final autoHyphenated =
         hyphenate ? _hyphenator!.hyphenateText(rawJoined) : rawJoined;
-    final displayJoined = (base != null && maxWidth != null)
+    final candidateJoined = (base != null && maxWidth != null)
         ? insertForcedWordHyphens(
             autoHyphenated,
             style: base,
@@ -4231,10 +4367,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             hyphenator: _hyphenator ?? Hyphenator.shared,
           )
         : autoHyphenated;
+    final displayJoined = (base != null && maxWidth != null)
+        ? materializeVisibleHyphens(
+            origText: rawJoined,
+            candidateText: candidateJoined,
+            style: base,
+            maxWidth: maxWidth,
+            textAlign: align,
+            firstLineIndentEm: effectiveIndentEm,
+            inlines: block.inlines,
+            boldFontWeight: _typography.effectiveBoldFontWeight,
+            boldFontVariations: _typography.effectiveBoldFontVariations,
+          )
+        : candidateJoined;
     final hasHyphens = displayJoined != rawJoined;
-    final spans = <InlineSpan>[
-      ?indentSpan,
-    ];
+    final visibleRuns = <({EpubInline inline, String text})>[];
     final end = length == null ? null : start + length;
     var cursor = 0;
     for (final inline in block.inlines) {
@@ -4254,6 +4401,22 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               runStart + localStart,
               runStart + localEnd,
             );
+      if (runText.isEmpty) continue;
+      visibleRuns.add((inline: inline, text: runText));
+    }
+    if (trailingHyphen && visibleRuns.isNotEmpty) {
+      final last = visibleRuns.last;
+      visibleRuns[visibleRuns.length - 1] = (
+        inline: last.inline,
+        text: '${last.text}$syntheticHyphenMarker',
+      );
+    }
+    final spans = <InlineSpan>[
+      ?indentSpan,
+    ];
+    for (final entry in visibleRuns) {
+      final inline = entry.inline;
+      final runText = entry.text;
       final href = inline.href;
       if (href == null) {
         spans.add(
@@ -4273,10 +4436,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         );
         continue;
       }
-      final recognizer = _linkRecognizers.putIfAbsent(href, () {
+      final recKey = '${sourceChapterHref ?? ''}|$href';
+      final recognizer = _linkRecognizers.putIfAbsent(recKey, () {
         return TapGestureRecognizer()
           ..onTap = () {
-            unawaited(_openHref(href));
+            unawaited(
+              _openHref(
+                href,
+                sourceChapterHref: sourceChapterHref,
+                linkText: inline.text,
+              ),
+            );
           };
       });
       spans.add(
@@ -4307,6 +4477,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     TextStyle? base, {
     required double cellWidth,
     ({int start, int end})? range,
+    bool trailingHyphen = false,
+    String? sourceChapterHref,
   }) {
     final plain = cell.map((r) => r.text).join();
     if (plain.isEmpty) return const SizedBox.shrink();
@@ -4315,52 +4487,37 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       fontWeight: hasBold ? _typography.effectiveBoldFontWeight : null,
       fontVariations: hasBold ? _typography.effectiveBoldFontVariations : null,
     );
-    final displayFull = insertForcedWordHyphens(
+    final candidateFull = insertForcedWordHyphens(
       plain,
       style: measureStyle,
       maxWidth: cellWidth,
       hyphenator: _hyphenator ?? Hyphenator.shared,
     );
+    final displayFull = materializeVisibleHyphens(
+      origText: plain,
+      candidateText: candidateFull,
+      style: measureStyle,
+      maxWidth: cellWidth,
+    );
     final hasHyphens = displayFull != plain;
-    if (range == null) {
-      var cursor = 0;
-      return Text.rich(
-        TextSpan(
-          style: base,
-          children: [
-            for (final run in cell)
-              () {
-                final runStart = cursor;
-                cursor += run.text.length;
-                final runText = !hasHyphens
-                    ? run.text
-                    : sliceDisplayByOriginalRange(displayFull, runStart, cursor);
-                return TextSpan(
-                  text: runText,
-                  style: TextStyle(
-                    fontWeight:
-                        run.bold ? _typography.effectiveBoldFontWeight : null,
-                    fontVariations: run.bold
-                        ? _typography.effectiveBoldFontVariations
-                        : null,
-                    fontStyle: run.italic ? FontStyle.italic : null,
-                    decoration:
-                        run.underline ? TextDecoration.underline : null,
-                  ),
-                );
-              }(),
-          ],
-        ),
-      );
-    }
-    if (range.end <= range.start) {
+    if (range != null && range.end <= range.start) {
       return const SizedBox.shrink();
     }
-    final children = <InlineSpan>[];
+
+    final visibleRuns = <({EpubInline inline, String text})>[];
     var cursor = 0;
     for (final run in cell) {
       final runStart = cursor;
       cursor += run.text.length;
+      if (range == null) {
+        final runText = !hasHyphens
+            ? run.text
+            : sliceDisplayByOriginalRange(displayFull, runStart, cursor);
+        if (runText.isNotEmpty) {
+          visibleRuns.add((inline: run, text: runText));
+        }
+        continue;
+      }
       if (runStart >= range.end) break;
       if (cursor <= range.start) continue;
       final localStart = range.start <= runStart ? 0 : range.start - runStart;
@@ -4373,21 +4530,58 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               runStart + localStart,
               runStart + localEnd,
             );
+      if (runText.isNotEmpty) {
+        visibleRuns.add((inline: run, text: runText));
+      }
+    }
+    if (visibleRuns.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    if (trailingHyphen) {
+      final last = visibleRuns.last;
+      visibleRuns[visibleRuns.length - 1] = (
+        inline: last.inline,
+        text: '${last.text}$syntheticHyphenMarker',
+      );
+    }
+
+    final children = <InlineSpan>[];
+    for (final entry in visibleRuns) {
+      final run = entry.inline;
+      final href = run.href;
+      TapGestureRecognizer? recognizer;
+      if (href != null) {
+        final recKey = '${sourceChapterHref ?? ''}|$href';
+        recognizer = _linkRecognizers.putIfAbsent(recKey, () {
+          return TapGestureRecognizer()
+            ..onTap = () {
+              unawaited(
+                _openHref(
+                  href,
+                  sourceChapterHref: sourceChapterHref,
+                  linkText: run.text,
+                ),
+              );
+            };
+        });
+      }
       children.add(
         TextSpan(
-          text: runText,
+          text: entry.text,
+          recognizer: recognizer,
           style: TextStyle(
-            fontWeight: run.bold ? _typography.effectiveBoldFontWeight : null,
+            color: href != null ? AnchorColors.of(context).brand : null,
+            fontWeight:
+                run.bold ? _typography.effectiveBoldFontWeight : null,
             fontVariations:
                 run.bold ? _typography.effectiveBoldFontVariations : null,
             fontStyle: run.italic ? FontStyle.italic : null,
-            decoration: run.underline ? TextDecoration.underline : null,
+            decoration: href != null || run.underline
+                ? TextDecoration.underline
+                : null,
           ),
         ),
       );
-    }
-    if (children.isEmpty) {
-      return const SizedBox.shrink();
     }
     return Text.rich(TextSpan(style: base, children: children));
   }
@@ -4725,11 +4919,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (style == null || maxWidth == null || block.type == EpubBlockType.pre) {
       return auto;
     }
-    return insertForcedWordHyphens(
+    final candidate = insertForcedWordHyphens(
       auto,
       style: style,
       maxWidth: maxWidth,
       hyphenator: _hyphenator ?? Hyphenator.shared,
+    );
+    return materializeVisibleHyphens(
+      origText: block.text,
+      candidateText: candidate,
+      style: style,
+      maxWidth: maxWidth,
+      textAlign: _alignForBlock(block),
+      firstLineIndentEm: _indentEmForBlock(block),
+      boldFontWeight: _typography.effectiveBoldFontWeight,
+      boldFontVariations: _typography.effectiveBoldFontVariations,
     );
   }
 
@@ -5042,6 +5246,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         firstLineIndentEm: _indentEmForBlock(entry.block),
         cellRanges: entry.cellRanges,
         pagedCellTranslations: entry.cellTranslations,
+        trailingHyphen: entry.trailingHyphen,
+        cellTrailingHyphens: entry.cellTrailingHyphens,
       ),
     );
   }

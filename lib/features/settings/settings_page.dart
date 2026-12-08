@@ -6,6 +6,7 @@ import '../../app/providers.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../data/services/lookup_token_rules_store.dart';
 import '../../data/services/model_manager.dart';
+import '../../domain/notes/unified_note.dart';
 import '../../domain/reader/reader_preferences.dart';
 import 'lookup_token_rules_editor_page.dart';
 import 'reader_settings_widgets.dart';
@@ -182,6 +183,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           onToolbarHideSecondsChanged: repo.setToolbarHideSeconds,
           quickLookup: prefs.quickLookup,
           onQuickLookupChanged: repo.setQuickLookup,
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: SwitchListTile(
+            title: const Text('删除术语或取消收藏时保留笔记'),
+            subtitle: const Text('关闭后，删除术语或取消收藏会同步删除对应笔记'),
+            value:
+                (ref.watch(noteDeletePolicyProvider).asData?.value ??
+                    NoteDeletePolicy.keep) ==
+                NoteDeletePolicy.keep,
+            onChanged: (keep) => ref.read(noteRepositoryProvider).setDeletePolicy(
+              keep ? NoteDeletePolicy.keep : NoteDeletePolicy.cascade,
+            ),
+          ),
         ),
       ],
     );

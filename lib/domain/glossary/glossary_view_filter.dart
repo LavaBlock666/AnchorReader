@@ -1,19 +1,21 @@
 import 'glossary_term.dart';
 
 enum GlossarySortOrder {
-  updatedDesc('最近更新'),
-  sourceAsc('原文 A–Z'),
-  typeAsc('按类型');
+  updatedDesc('更新时间'),
+  sourceAsc('原文'),
+  typeAsc('类型');
 
   const GlossarySortOrder(this.label);
 
   final String label;
+
+  bool get defaultAscending => this != GlossarySortOrder.updatedDesc;
 }
 
 enum GlossaryActiveFilter {
   all('全部状态'),
   activeOnly('仅已启用'),
-  inactiveOnly('仅已停用');
+  inactiveOnly('仅已禁用');
 
   const GlossaryActiveFilter(this.label);
 
@@ -27,6 +29,7 @@ class GlossaryViewFilter {
     this.scope,
     this.activeFilter = GlossaryActiveFilter.all,
     this.sortOrder = GlossarySortOrder.updatedDesc,
+    this.ascending = false,
   });
 
   final String query;
@@ -34,6 +37,7 @@ class GlossaryViewFilter {
   final GlossaryScope? scope;
   final GlossaryActiveFilter activeFilter;
   final GlossarySortOrder sortOrder;
+  final bool ascending;
 
   bool get isActive =>
       query.trim().isNotEmpty ||
@@ -49,6 +53,7 @@ class GlossaryViewFilter {
     bool clearScope = false,
     GlossaryActiveFilter? activeFilter,
     GlossarySortOrder? sortOrder,
+    bool? ascending,
   }) {
     return GlossaryViewFilter(
       query: query ?? this.query,
@@ -56,11 +61,13 @@ class GlossaryViewFilter {
       scope: clearScope ? null : (scope ?? this.scope),
       activeFilter: activeFilter ?? this.activeFilter,
       sortOrder: sortOrder ?? this.sortOrder,
+      ascending: ascending ?? this.ascending,
     );
   }
 }
 
 /// Pure UI-layer filtering and sorting for [GlossaryTerm] lists.
+/// Disabled terms always sort after active terms.
 List<GlossaryTerm> filterAndSortGlossaryTerms(
   List<GlossaryTerm> terms,
   GlossaryViewFilter filter,
@@ -83,19 +90,24 @@ List<GlossaryTerm> filterAndSortGlossaryTerms(
   }
 
   filtered.sort((a, b) {
+    if (a.active != b.active) {
+      return a.active ? -1 : 1;
+    }
+    final dir = filter.ascending ? 1 : -1;
+    int cmp;
     switch (filter.sortOrder) {
       case GlossarySortOrder.updatedDesc:
-        final cmp = b.updatedAt.compareTo(a.updatedAt);
+        cmp = a.updatedAt.compareTo(b.updatedAt) * dir;
         if (cmp != 0) return cmp;
         return a.source.toLowerCase().compareTo(b.source.toLowerCase());
       case GlossarySortOrder.sourceAsc:
-        final cmp = a.source.toLowerCase().compareTo(b.source.toLowerCase());
+        cmp = a.source.toLowerCase().compareTo(b.source.toLowerCase()) * dir;
         if (cmp != 0) return cmp;
         return b.updatedAt.compareTo(a.updatedAt);
       case GlossarySortOrder.typeAsc:
-        final cmp = a.typeLabel.compareTo(b.typeLabel);
+        cmp = a.typeLabel.compareTo(b.typeLabel) * dir;
         if (cmp != 0) return cmp;
-        return a.source.toLowerCase().compareTo(b.source.toLowerCase());
+        return a.source.toLowerCase().compareTo(b.source.toLowerCase()) * dir;
     }
   });
 
@@ -107,6 +119,9 @@ bool _matchesQuery(GlossaryTerm term, String lowerQuery) {
   if (term.target.toLowerCase().contains(lowerQuery)) return true;
   if (term.note.toLowerCase().contains(lowerQuery)) return true;
   if (term.typeLabel.toLowerCase().contains(lowerQuery)) return true;
+  for (final alias in term.sourceAliases) {
+    if (alias.toLowerCase().contains(lowerQuery)) return true;
+  }
   for (final variant in term.variants) {
     if (variant.toLowerCase().contains(lowerQuery)) return true;
   }

@@ -71,6 +71,8 @@ class GlossaryTerms extends Table {
   BoolColumn get caseSensitive =>
       boolean().withDefault(const Constant(false))();
   TextColumn get attributes => text().withDefault(const Constant('{}'))();
+  TextColumn get sourceAliases =>
+      text().withDefault(const Constant('[]'))();
 
   // Legacy fixed columns kept for v2 data compatibility. New entries use
   // attributes; hydration falls back to these fields when attributes is '{}'.
@@ -127,6 +129,8 @@ class Translations extends Table {
 @DataClassName('CustomTermTypeRow')
 class CustomTermTypes extends Table {
   TextColumn get key => text()();
+  TextColumn get bookId =>
+      text().nullable().references(Books, #id, onDelete: KeyAction.cascade)();
   TextColumn get label => text()();
   DateTimeColumn get createdAt => dateTime()();
 
@@ -145,6 +149,7 @@ class TermAttributeDefs extends Table {
   TextColumn get typeKey => text()();
   TextColumn get optionKey => text()();
   TextColumn get label => text()();
+  TextColumn get defaultValue => text().withDefault(const Constant(''))();
   IntColumn get sortOrder => integer().withDefault(const Constant(0))();
   DateTimeColumn get createdAt => dateTime()();
 
@@ -179,4 +184,19 @@ class WordFavorites extends Table {
   TextColumn get translation => text()();
   TextColumn get bookId => text().nullable()();
   DateTimeColumn get createdAt => dateTime()();
+}
+
+@DataClassName('UnifiedNoteRow')
+class UnifiedNotes extends Table {
+  TextColumn get id => text()();
+  TextColumn get kind => text()();
+  TextColumn get targetKey => text()();
+  TextColumn get targetText => text()();
+  TextColumn get bookId => text().nullable()();
+  TextColumn get content => text()();
+  DateTimeColumn get createdAt => dateTime()();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
 }

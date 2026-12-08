@@ -4,6 +4,7 @@ import '../core/db/app_database.dart';
 import '../data/models/shelf_book.dart';
 import '../data/repositories/book_repository.dart';
 import '../data/repositories/glossary_repository.dart';
+import '../data/repositories/note_repository.dart';
 import '../data/repositories/translation_repository.dart';
 import '../data/repositories/word_favorites_repository.dart';
 import '../data/services/llama_translation_engine.dart';
@@ -12,6 +13,7 @@ import '../data/services/model_manager.dart';
 import '../data/services/dictionary_service.dart';
 import '../data/services/translation_service.dart';
 import '../domain/glossary/glossary_term.dart';
+import '../domain/notes/unified_note.dart';
 import '../domain/reader/reader_preferences.dart';
 
 final databaseProvider = Provider<AppDatabase>((ref) {
@@ -24,8 +26,15 @@ final bookRepositoryProvider = Provider<BookRepository>((ref) {
   return BookRepository(ref.watch(databaseProvider));
 });
 
+final noteRepositoryProvider = Provider<NoteRepository>((ref) {
+  return NoteRepository(ref.watch(databaseProvider));
+});
+
 final glossaryRepositoryProvider = Provider<GlossaryRepository>((ref) {
-  return GlossaryRepository(ref.watch(databaseProvider));
+  return GlossaryRepository(
+    ref.watch(databaseProvider),
+    ref.watch(noteRepositoryProvider),
+  );
 });
 
 final translationRepositoryProvider = Provider<TranslationRepository>((ref) {
@@ -33,7 +42,10 @@ final translationRepositoryProvider = Provider<TranslationRepository>((ref) {
 });
 
 final wordFavoritesRepositoryProvider = Provider<WordFavoritesRepository>((ref) {
-  return WordFavoritesRepository(ref.watch(databaseProvider));
+  return WordFavoritesRepository(
+    ref.watch(databaseProvider),
+    ref.watch(noteRepositoryProvider),
+  );
 });
 
 final dictionaryServiceProvider = Provider<DictionaryService>((ref) {
@@ -84,4 +96,12 @@ final glossaryTermsProvider =
 
 final readerPreferencesProvider = StreamProvider<ReaderPreferences>((ref) {
   return ref.watch(bookRepositoryProvider).watchReaderPreferences();
+});
+
+final unifiedNotesProvider = StreamProvider<List<UnifiedNote>>((ref) {
+  return ref.watch(noteRepositoryProvider).watchAll();
+});
+
+final noteDeletePolicyProvider = StreamProvider<NoteDeletePolicy>((ref) {
+  return ref.watch(noteRepositoryProvider).watchDeletePolicy();
 });

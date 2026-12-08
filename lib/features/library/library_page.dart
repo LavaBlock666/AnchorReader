@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -28,6 +29,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   final _importService = BookImportService();
   bool _importing = false;
   int _tab = 0;
+  DateTime? _lastBackPressAt;
 
   @override
   void initState() {
@@ -295,7 +297,27 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     final collections =
         ref.watch(collectionsProvider).asData?.value ?? const <CollectionRow>[];
     final colors = AnchorColors.of(context);
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        final now = DateTime.now();
+        if (_tab != 0) {
+          setState(() => _tab = 0);
+          _lastBackPressAt = now;
+          showAppToast(context, '再按一次退出');
+          return;
+        }
+        final last = _lastBackPressAt;
+        if (last != null &&
+            now.difference(last) <= const Duration(seconds: 2)) {
+          SystemNavigator.pop();
+          return;
+        }
+        _lastBackPressAt = now;
+        showAppToast(context, '再按一次退出');
+      },
+      child: Scaffold(
       appBar: PreferredSize(
         preferredSize: Size.fromHeight(
           62 + MediaQuery.paddingOf(context).top,
@@ -326,7 +348,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                         Icons.bookmark_outline,
                         Icons.settings_outlined,
                       ][i],
-                      title: ['书架', '已收藏单词', '设置'][i],
+                      title: ['书架', '词本与笔记', '设置'][i],
                       selected: _tab == i,
                       color: Theme.of(context).scaffoldBackgroundColor,
                       onTap: () => setState(() => _tab = i),
@@ -460,11 +482,13 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       repository: ref.read(wordFavoritesRepositoryProvider),
                       dictionaryService: ref.read(dictionaryServiceProvider),
                       glossaryRepository: ref.read(glossaryRepositoryProvider),
+                      noteRepository: ref.read(noteRepositoryProvider),
                       embedded: true,
                     )
                   : const SettingsPage(embedded: true),
         ),
         ),
+      ),
       ),
     );
   }
