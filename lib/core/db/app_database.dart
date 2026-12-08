@@ -106,6 +106,12 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  Future<void> updateBookCover(String bookId, String? coverPath) async {
+    await (update(books)..where((b) => b.id.equals(bookId))).write(
+      BooksCompanion(coverPath: Value(coverPath)),
+    );
+  }
+
   Future<void> touchBook(String bookId, DateTime openedAt) async {
     await (update(books)..where((b) => b.id.equals(bookId))).write(
       BooksCompanion(lastOpenedAt: Value(openedAt)),

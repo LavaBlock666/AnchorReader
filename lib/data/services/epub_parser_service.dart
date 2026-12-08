@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -12,6 +13,53 @@ class EpubMetadata {
 
   final String title;
   final String author;
+}
+
+class EpubExtractedImage {
+  const EpubExtractedImage({
+    required this.path,
+    required this.bytes,
+    required this.width,
+    required this.height,
+    this.isCoverHint = false,
+  });
+
+  final String path;
+  final Uint8List bytes;
+  final int width;
+  final int height;
+  final bool isCoverHint;
+
+  String get extension {
+    final dot = path.lastIndexOf('.');
+    if (dot >= 0 && dot < path.length - 1) {
+      final ext = path.substring(dot + 1).toLowerCase();
+      if (const {'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp'}.contains(ext)) {
+        return ext == 'jpeg' ? 'jpg' : ext;
+      }
+    }
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return 'png';
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46) {
+      return 'gif';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46) {
+      return 'webp';
+    }
+    return 'jpg';
+  }
 }
 
 /// Parses an EPUB into rich blocks (text, headings, quotes, lists, images)
@@ -144,6 +192,300 @@ class EpubParserService {
     } catch (_) {
       return const EpubMetadata(title: '', author: '');
     }
+  }
+
+  /// Extracts default cover bytes (OPF cover hint -> first valid spine image -> manifest raster image).
+  static EpubExtractedImage? extractDefaultCoverBytes(List<int> epubBytes) {
+    final images = _collectEpubRasterImages(epubBytes);
+    if (images.isEmpty) return null;
+    for (final img in images) {
+      if (img.isCoverHint) return img;
+    }
+    for (final img in images) {
+      if (math.max(img.width, img.height) >= 32 ||
+          (img.width == 0 && img.height == 0)) {
+        return img;
+      }
+    }
+    return images.first;
+  }
+
+  /// Lists all deduplicated raster images in an EPUB in reading order.
+  static List<EpubExtractedImage> listImagesFromBytes(List<int> epubBytes) {
+    return _collectEpubRasterImages(epubBytes);
+  }
+
+  static List<EpubExtractedImage> _collectEpubRasterImages(
+    List<int> epubBytes,
+  ) {
+    try {
+      final archive = ZipDecoder().decodeBytes(epubBytes);
+      final files = _indexArchive(archive);
+      final lowerFiles = <String, ArchiveFile>{
+        for (final entry in files.entries) entry.key.toLowerCase(): entry.value,
+      };
+
+      ArchiveFile? findEntry(String path) =>
+          files[path] ??
+          files[_decodePath(path)] ??
+          lowerFiles[path.toLowerCase()] ??
+          lowerFiles[_decodePath(path).toLowerCase()];
+
+      String readText(String path) {
+        final entry = findEntry(path);
+        if (entry == null) return '';
+        try {
+          return utf8.decode(entry.content, allowMalformed: true);
+        } catch (_) {
+          return '';
+        }
+      }
+
+      Uint8List? readBytes(String path) {
+        final entry = findEntry(path);
+        if (entry == null) return null;
+        try {
+          return Uint8List.fromList(entry.content);
+        } catch (_) {
+          return null;
+        }
+      }
+
+      final containerRaw = readText('META-INF/container.xml');
+      if (containerRaw.isEmpty) return const <EpubExtractedImage>[];
+      final container = XmlDocument.parse(containerRaw);
+      final opfPath = container
+          .findAllElements('rootfile')
+          .firstOrNull
+          ?.getAttribute('full-path');
+      if (opfPath == null || opfPath.isEmpty) {
+        return const <EpubExtractedImage>[];
+      }
+      final opfRaw = readText(opfPath);
+      if (opfRaw.isEmpty) return const <EpubExtractedImage>[];
+      final opf = XmlDocument.parse(opfRaw);
+      final baseDir = _dirNameStatic(opfPath);
+
+      final manifest = <String, _ManifestItem>{};
+      final manifestByLowerPath = <String, _ManifestItem>{};
+      String? coverImageHintPath;
+      final coverMetaIds = <String>{};
+      for (final meta in opf.findAllElements('meta')) {
+        if ((meta.getAttribute('name') ?? '').trim().toLowerCase() == 'cover') {
+          final contentId = (meta.getAttribute('content') ?? '').trim();
+          if (contentId.isNotEmpty) coverMetaIds.add(contentId);
+        }
+      }
+
+      for (final item in opf.findAllElements('item')) {
+        final id = item.getAttribute('id') ?? '';
+        final href = item.getAttribute('href');
+        if (href == null || href.isEmpty) continue;
+        final resolved = _resolveStatic(baseDir, _decodePath(href));
+        final props = (item.getAttribute('properties') ?? '').toLowerCase();
+        final media = (item.getAttribute('media-type') ?? '').toLowerCase();
+        final entry = _ManifestItem(resolved, media);
+        if (id.isNotEmpty) manifest[id] = entry;
+        manifestByLowerPath[resolved.toLowerCase()] = entry;
+        if (coverImageHintPath == null &&
+            (props.split(RegExp(r'\s+')).contains('cover-image') ||
+                (id.isNotEmpty && coverMetaIds.contains(id)))) {
+          coverImageHintPath = resolved;
+        }
+      }
+
+      List<String> extractImageRefsFromHtml(String htmlPath, String htmlRaw) {
+        final refs = <String>[];
+        final dir = _dirNameStatic(htmlPath);
+        try {
+          final doc = XmlDocument.parse(htmlRaw);
+          for (final img in doc.findAllElements('img')) {
+            final src = img.getAttribute('src');
+            if (src != null && src.isNotEmpty) {
+              refs.add(_resolveStatic(dir, _decodePath(src)));
+            }
+          }
+          for (final img in doc.findAllElements('image')) {
+            final src = img.getAttribute('xlink:href') ?? img.getAttribute('href');
+            if (src != null && src.isNotEmpty) {
+              refs.add(_resolveStatic(dir, _decodePath(src)));
+            }
+          }
+        } catch (_) {
+          final regex = RegExp(
+            r'''(?:src|xlink:href|href)\s*=\s*["']([^"']+\.(?:jpe?g|png|gif|webp|bmp))["']''',
+            caseSensitive: false,
+          );
+          for (final m in regex.allMatches(htmlRaw)) {
+            final src = m.group(1);
+            if (src != null && src.isNotEmpty) {
+              refs.add(_resolveStatic(dir, _decodePath(src)));
+            }
+          }
+        }
+        return refs;
+      }
+
+      if (coverImageHintPath == null) {
+        for (final reference in opf.findAllElements('reference')) {
+          final type = (reference.getAttribute('type') ?? '').trim().toLowerCase();
+          final href = reference.getAttribute('href');
+          if (type != 'cover' || href == null || href.isEmpty) continue;
+          final rawHref = href.split('#').first;
+          final resolved = _resolveStatic(baseDir, _decodePath(rawHref));
+          final media = manifestByLowerPath[resolved.toLowerCase()]?.mediaType ?? '';
+          final bytes = readBytes(resolved);
+          if (bytes != null && _isSupportedRasterImage(resolved, media, bytes)) {
+            coverImageHintPath = resolved;
+            break;
+          }
+          final html = readText(resolved);
+          if (html.isNotEmpty) {
+            final refs = extractImageRefsFromHtml(resolved, html);
+            for (final ref in refs) {
+              final refBytes = readBytes(ref);
+              final refMedia = manifestByLowerPath[ref.toLowerCase()]?.mediaType ?? '';
+              if (refBytes != null &&
+                  _isSupportedRasterImage(ref, refMedia, refBytes)) {
+                coverImageHintPath = ref;
+                break;
+              }
+            }
+          }
+          if (coverImageHintPath != null) break;
+        }
+      }
+
+      final out = <EpubExtractedImage>[];
+      final seenPaths = <String>{};
+
+      void tryAddImage(String resolvedPath, {bool isCoverHint = false}) {
+        final key = resolvedPath.toLowerCase();
+        if (!seenPaths.add(key)) return;
+        final bytes = readBytes(resolvedPath);
+        if (bytes == null || bytes.isEmpty) return;
+        final media = manifestByLowerPath[key]?.mediaType ?? '';
+        if (!_isSupportedRasterImage(resolvedPath, media, bytes)) return;
+        final size = parseImageSize(bytes);
+        out.add(
+          EpubExtractedImage(
+            path: resolvedPath,
+            bytes: bytes,
+            width: size.width,
+            height: size.height,
+            isCoverHint: isCoverHint,
+          ),
+        );
+      }
+
+      if (coverImageHintPath != null) {
+        tryAddImage(coverImageHintPath, isCoverHint: true);
+      }
+
+      for (final itemref in opf.findAllElements('itemref')) {
+        final idref = itemref.getAttribute('idref');
+        if (idref == null) continue;
+        final item = manifest[idref];
+        if (item == null) continue;
+        if (item.mediaType.startsWith('image/')) {
+          tryAddImage(item.path);
+          continue;
+        }
+        final html = readText(item.path);
+        if (html.isEmpty) continue;
+        for (final ref in extractImageRefsFromHtml(item.path, html)) {
+          tryAddImage(ref);
+        }
+      }
+
+      for (final item in manifest.values) {
+        if (item.mediaType.startsWith('image/') ||
+            _hasRasterExtension(item.path)) {
+          tryAddImage(item.path);
+        }
+      }
+
+      return out;
+    } catch (_) {
+      return const <EpubExtractedImage>[];
+    }
+  }
+
+  static bool _hasRasterExtension(String path) {
+    final lower = path.toLowerCase();
+    return lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.png') ||
+        lower.endsWith('.gif') ||
+        lower.endsWith('.webp') ||
+        lower.endsWith('.bmp');
+  }
+
+  static bool _isSupportedRasterImage(
+    String path,
+    String mediaType,
+    Uint8List bytes,
+  ) {
+    final lowerPath = path.toLowerCase();
+    final lowerMedia = mediaType.toLowerCase();
+    if (lowerMedia.contains('svg') ||
+        lowerPath.endsWith('.svg') ||
+        lowerPath.endsWith('.svgz')) {
+      return false;
+    }
+    if (bytes.length >= 4 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return true;
+    }
+    if (bytes.length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
+      return true;
+    }
+    if (bytes.length >= 6 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x38 &&
+        (bytes[4] == 0x37 || bytes[4] == 0x39) &&
+        bytes[5] == 0x61) {
+      return true;
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return true;
+    }
+    if (bytes.length >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4D) {
+      return true;
+    }
+    return lowerMedia.startsWith('image/') || _hasRasterExtension(lowerPath);
+  }
+
+  static String _dirNameStatic(String path) {
+    final index = path.lastIndexOf('/');
+    return index <= 0 ? '' : path.substring(0, index);
+  }
+
+  static String _resolveStatic(String base, String href) {
+    final parts = <String>[
+      if (base.isNotEmpty) ...base.split('/'),
+    ];
+    for (final part in href.split('/')) {
+      if (part == '..') {
+        if (parts.isNotEmpty) parts.removeLast();
+      } else if (part != '.' && part.isNotEmpty) {
+        parts.add(part);
+      }
+    }
+    return parts.join('/');
   }
 
   Future<EpubDocument> parseFile(File file) async {
@@ -535,7 +877,7 @@ class EpubParserService {
         final resolved = _resolve(_dirName(chapterPath), _decodePath(src));
         final data = readBytes(resolved);
         if (data != null && data.isNotEmpty) {
-          final size = _imageSize(data);
+          final size = parseImageSize(data);
           out.add(
             _attachPendingAnchors(
               EpubBlock(
@@ -692,7 +1034,7 @@ class EpubParserService {
       final resolvedSrc = _resolve(_dirName(chapterPath), src);
       final data = readBytes(resolvedSrc);
       if (data != null && data.isNotEmpty) {
-        final size = _imageSize(data);
+        final size = parseImageSize(data);
         out.add(
           _attachPendingAnchors(
             EpubBlock(
@@ -714,7 +1056,7 @@ class EpubParserService {
       final resolvedSrc = _resolve(_dirName(chapterPath), src);
       final data = readBytes(resolvedSrc);
       if (data != null && data.isNotEmpty) {
-        final size = _imageSize(data);
+        final size = parseImageSize(data);
         out.add(
           _attachPendingAnchors(
             EpubBlock(
@@ -1285,29 +1627,101 @@ class EpubParserService {
     }
   }
 
-  ({int width, int height}) _imageSize(Uint8List bytes) {
+  /// Parses intrinsic pixel dimensions of PNG, JPEG, GIF, and WebP bytes.
+  static ({int width, int height}) parseImageSize(Uint8List bytes) {
     try {
+      // PNG
       if (bytes.length > 24 &&
           bytes[0] == 0x89 &&
           bytes[1] == 0x50 &&
           bytes[2] == 0x4E &&
           bytes[3] == 0x47) {
-        final w = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
-        final h = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
+        final w =
+            (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
+        final h =
+            (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
         return (width: w, height: h);
       }
+      // GIF87a / GIF89a
+      if (bytes.length >= 10 &&
+          bytes[0] == 0x47 &&
+          bytes[1] == 0x49 &&
+          bytes[2] == 0x46 &&
+          bytes[3] == 0x38 &&
+          (bytes[4] == 0x37 || bytes[4] == 0x39) &&
+          bytes[5] == 0x61) {
+        final w = bytes[6] | (bytes[7] << 8);
+        final h = bytes[8] | (bytes[9] << 8);
+        return (width: w, height: h);
+      }
+      // WebP (RIFF....WEBP)
+      if (bytes.length >= 30 &&
+          bytes[0] == 0x52 &&
+          bytes[1] == 0x49 &&
+          bytes[2] == 0x46 &&
+          bytes[3] == 0x46 &&
+          bytes[8] == 0x57 &&
+          bytes[9] == 0x45 &&
+          bytes[10] == 0x42 &&
+          bytes[11] == 0x50) {
+        final chunk = String.fromCharCodes(bytes.sublist(12, 16));
+        if (chunk == 'VP8 ' &&
+            bytes[23] == 0x9D &&
+            bytes[24] == 0x01 &&
+            bytes[25] == 0x2A) {
+          final w = (bytes[26] | (bytes[27] << 8)) & 0x3FFF;
+          final h = (bytes[28] | (bytes[29] << 8)) & 0x3FFF;
+          return (width: w, height: h);
+        }
+        if (chunk == 'VP8L' && bytes[20] == 0x2F) {
+          final packed = bytes[21] |
+              (bytes[22] << 8) |
+              (bytes[23] << 16) |
+              (bytes[24] << 24);
+          final w = (packed & 0x3FFF) + 1;
+          final h = ((packed >> 14) & 0x3FFF) + 1;
+          return (width: w, height: h);
+        }
+        if (chunk == 'VP8X') {
+          final w = (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16)) + 1;
+          final h = (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16)) + 1;
+          return (width: w, height: h);
+        }
+      }
+      // JPEG
       if (bytes.length > 10 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
         var i = 2;
-        while (i + 9 < bytes.length) {
-          if (bytes[i] != 0xFF) { i++; continue; }
-          final marker = bytes[i + 1];
-          final len = (bytes[i + 2] << 8) | bytes[i + 3];
-          if (marker >= 0xC0 && marker <= 0xC3) {
-            final h = (bytes[i + 5] << 8) | bytes[i + 6];
-            final w = (bytes[i + 7] << 8) | bytes[i + 8];
+        while (i < bytes.length) {
+          if (bytes[i] != 0xFF) {
+            i++;
+            continue;
+          }
+          while (i < bytes.length && bytes[i] == 0xFF) {
+            i++;
+          }
+          if (i >= bytes.length) break;
+          final marker = bytes[i];
+          i++;
+          if (marker == 0x00 ||
+              marker == 0x01 ||
+              (marker >= 0xD0 && marker <= 0xD8)) {
+            continue;
+          }
+          if (marker == 0xD9 || marker == 0xDA || i + 1 >= bytes.length) {
+            break;
+          }
+          final len = (bytes[i] << 8) | bytes[i + 1];
+          if (len < 2 || i + len > bytes.length) break;
+          final isSof = (marker >= 0xC0 && marker <= 0xC3) ||
+              (marker >= 0xC5 && marker <= 0xC7) ||
+              (marker >= 0xC9 && marker <= 0xCB) ||
+              (marker >= 0xCD && marker <= 0xCF);
+          if (isSof && i + 7 <= bytes.length) {
+            final h = (bytes[i + 3] << 8) | bytes[i + 4];
+            final w = (bytes[i + 5] << 8) | bytes[i + 6];
             return (width: w, height: h);
           }
-          i += 2 + len;
+          i += len;
         }
       }
     } catch (_) {}

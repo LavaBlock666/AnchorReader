@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +12,7 @@ import '../../core/widgets/fixed_viewport.dart';
 import '../../core/db/app_database.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/services/book_import_service.dart';
+import 'book_cover_picker_sheet.dart';
 import '../reader/canvas_reader_page.dart';
 import '../favorites/word_favorites_page.dart';
 import '../settings/settings_page.dart';
@@ -154,6 +156,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     );
     Future<void>.delayed(const Duration(milliseconds: 400), controller.dispose);
     return result;
+  }
+
+  Future<void> _changeBookCover(ShelfBook book) async {
+    await showBookCoverPickerSheet(
+      context,
+      book: book,
+      repository: ref.read(bookRepositoryProvider),
+    );
   }
 
   Future<void> _renameBook(ShelfBook book) async {
@@ -449,6 +459,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       books: grouped[collection.id] ?? const <ShelfBook>[],
                       onOpenBook: _openBook,
                       onRenameBook: _renameBook,
+                      onChangeCoverBook: _changeBookCover,
                       onMoveBook: _moveBook,
                       onDeleteBook: _deleteBook,
                       onRename: () => _renameCollection(collection),
@@ -466,6 +477,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           book: book,
                           onTap: () => _openBook(book),
                           onRename: () => _renameBook(book),
+                          onChangeCover: () => _changeBookCover(book),
                           onMove: () => _moveBook(book),
                           onDelete: () => _deleteBook(book),
                         ),
@@ -569,6 +581,7 @@ class _BookTile extends StatelessWidget {
     required this.book,
     required this.onTap,
     this.onRename,
+    this.onChangeCover,
     this.onMove,
     this.onDelete,
   });
@@ -576,6 +589,7 @@ class _BookTile extends StatelessWidget {
   final ShelfBook book;
   final VoidCallback onTap;
   final VoidCallback? onRename;
+  final VoidCallback? onChangeCover;
   final VoidCallback? onMove;
   final VoidCallback? onDelete;
 
@@ -585,6 +599,39 @@ class _BookTile extends StatelessWidget {
     final initial = book.title.trim().isEmpty
         ? '?'
         : book.title.substring(0, 1).toUpperCase();
+    final textCover = Container(
+      width: 72,
+      height: 100,
+      decoration: BoxDecoration(
+        color: _coverColor(book),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        initial,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 30,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+    final coverPath = book.coverPath;
+    final hasCoverFile =
+        coverPath != null && coverPath.isNotEmpty && File(coverPath).existsSync();
+    final coverWidget = hasCoverFile
+        ? ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Image.file(
+              File(coverPath),
+              width: 72,
+              height: 100,
+              fit: BoxFit.cover,
+              cacheWidth: 260,
+              errorBuilder: (context, error, stack) => textCover,
+            ),
+          )
+        : textCover;
     return Card(
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
@@ -594,23 +641,7 @@ class _BookTile extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 48,
-                height: 64,
-                decoration: BoxDecoration(
-                  color: _coverColor(book),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  initial,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
+              coverWidget,
               const SizedBox(width: 14),
               Expanded(
                 child: Column(
@@ -657,11 +688,13 @@ class _BookTile extends StatelessWidget {
                 tooltip: '书籍操作',
                 onSelected: (value) {
                   if (value == 'rename') onRename?.call();
+                  if (value == 'cover') onChangeCover?.call();
                   if (value == 'move') onMove?.call();
                   if (value == 'delete') onDelete?.call();
                 },
                 itemBuilder: (_) => const [
                   PopupMenuItem(value: 'rename', child: Text('重命名书籍')),
+                  PopupMenuItem(value: 'cover', child: Text('设置封面')),
                   PopupMenuItem(value: 'move', child: Text('移动到合集')),
                   PopupMenuItem(value: 'delete', child: Text('从书架删除')),
                 ],
@@ -680,6 +713,7 @@ class _CollectionSection extends StatelessWidget {
     required this.books,
     required this.onOpenBook,
     required this.onRenameBook,
+    required this.onChangeCoverBook,
     required this.onMoveBook,
     required this.onDeleteBook,
     required this.onRename,
@@ -690,6 +724,7 @@ class _CollectionSection extends StatelessWidget {
   final List<ShelfBook> books;
   final void Function(ShelfBook) onOpenBook;
   final void Function(ShelfBook) onRenameBook;
+  final void Function(ShelfBook) onChangeCoverBook;
   final void Function(ShelfBook) onMoveBook;
   final void Function(ShelfBook) onDeleteBook;
   final VoidCallback onRename;
@@ -716,6 +751,7 @@ class _CollectionSection extends StatelessWidget {
                 book: book,
                 onTap: () => onOpenBook(book),
                 onRename: () => onRenameBook(book),
+                onChangeCover: () => onChangeCoverBook(book),
                 onMove: () => onMoveBook(book),
                 onDelete: () => onDeleteBook(book),
               ),

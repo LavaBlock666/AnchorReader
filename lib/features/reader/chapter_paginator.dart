@@ -6,6 +6,7 @@ import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/first_line_indent.dart';
 import '../../domain/reader/forced_hyphenation.dart';
 import '../../domain/reader/hyphenator.dart';
+import '../../domain/reader/image_layout.dart';
 import '../../domain/reader/non_paragraph_lookup.dart';
 import '../../domain/reader/visible_hyphenation.dart';
 
@@ -87,7 +88,14 @@ class ChapterPaginator {
       final paragraphSpacing = paragraphSpacingFor(block);
 
       if (block.type == EpubBlockType.image) {
-        final imageHeight = ChapterPaginator.imageDisplayHeight(block, width) + 16;
+        final maxImageHeight = (height - 16.0).clamp(80.0, double.infinity);
+        final imageHeight =
+            ChapterPaginator.imageDisplayHeight(
+              block,
+              width,
+              maxHeight: maxImageHeight,
+            ) +
+            16;
         final translated = translations[index];
         final tHeight = translated == null
             ? 0.0
@@ -730,16 +738,17 @@ class ChapterPaginator {
     );
   }
 
-  static double imageDisplayHeight(EpubBlock block, double width) {
-    final w = block.imageWidth;
-    final h = block.imageHeight;
-    if (w > 0 && h > 0) {
-      // Tiny decorative images render at their intrinsic size.
-      if (w < 40 || h < 40) return h.toDouble().clamp(1.0, 220.0);
-      final natural = width * h / w;
-      return natural.clamp(40.0, 420.0);
-    }
-    return 220;
+  static double imageDisplayHeight(
+    EpubBlock block,
+    double width, {
+    double maxHeight = 420.0,
+  }) {
+    return computeReaderImageSize(
+      intrinsicWidth: block.imageWidth,
+      intrinsicHeight: block.imageHeight,
+      maxWidth: width,
+      maxHeight: maxHeight,
+    ).height;
   }
 
   static double measureTextHeight(String text, TextStyle style, double width) {

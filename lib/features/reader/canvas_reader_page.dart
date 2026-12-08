@@ -29,7 +29,9 @@ import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/first_line_indent.dart';
 import '../../domain/reader/forced_hyphenation.dart';
 import '../../domain/reader/hyphenator.dart';
+import '../../domain/reader/image_layout.dart';
 import '../../domain/reader/reader_interaction.dart';
+import 'image_preview_page.dart';
 import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/reader_tap_hit.dart';
 import '../../domain/reader/lookup_menu.dart';
@@ -3691,7 +3693,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           precedingHeight += _scrollBlockTopPadding(0, i, prev);
           if (prev.type == EpubBlockType.image) {
             precedingHeight +=
-                ChapterPaginator.imageDisplayHeight(prev, viewportWidth) + 16;
+                ChapterPaginator.imageDisplayHeight(
+                  prev,
+                  viewportWidth,
+                  maxHeight: _scrollImageMaxHeight(context),
+                ) +
+                16;
           } else if (prev.text.trim().isNotEmpty) {
             precedingHeight += ChapterPaginator.measureTextHeight(
               prev.text,
@@ -4180,9 +4187,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         );
         break;
       case EpubBlockType.image:
+        final imageMaxHeight = paged
+            ? (_lastPagingHeight > 32 ? _lastPagingHeight - 16.0 : 420.0)
+            : _scrollImageMaxHeight(context);
         content = Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
-          child: _imageView(block, 420),
+          child: _imageView(
+            block,
+            maxWidth: rowWidth,
+            maxHeight: imageMaxHeight,
+          ),
         );
         break;
       case EpubBlockType.paragraph:
@@ -5078,48 +5092,72 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     }
   }
 
-  Widget _imageView(EpubBlock block, double maxHeight) {
+  double _scrollImageMaxHeight(BuildContext context) {
+    final screenH = MediaQuery.sizeOf(context).height;
+    return (screenH * 0.85).clamp(320.0, 960.0);
+  }
+
+  void _handleImageTap(EpubBlock block, Uint8List bytes) {
+    if (_dragSelection != null || _lookupHighlightSelection != null) {
+      _clearHighlights();
+      return;
+    }
+    if (_activeLookupSnapshot != null) {
+      _closeLookupPopup();
+      return;
+    }
+    _cancelPendingParagraphTap();
+    Navigator.of(context).push(
+      PageRouteBuilder<void>(
+        transitionDuration: const Duration(milliseconds: 180),
+        reverseTransitionDuration: const Duration(milliseconds: 150),
+        pageBuilder: (context, animation, secondaryAnimation) =>
+            ImagePreviewPage(
+          bytes: bytes,
+          imageWidth: block.imageWidth,
+          imageHeight: block.imageHeight,
+        ),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+            FadeTransition(opacity: animation, child: child),
+      ),
+    );
+  }
+
+  Widget _imageView(
+    EpubBlock block, {
+    required double maxWidth,
+    required double maxHeight,
+  }) {
     final alignment = block.centered ? Alignment.center : Alignment.centerLeft;
-    final width = block.imageWidth;
-    final height = block.imageHeight;
     final bytes = block.image ?? _imageSource?.read(block.imageHref);
     if (bytes == null) return const SizedBox.shrink();
+    final size = computeReaderImageSize(
+      intrinsicWidth: block.imageWidth,
+      intrinsicHeight: block.imageHeight,
+      maxWidth: maxWidth,
+      maxHeight: maxHeight,
+    );
+    if (size.width <= 0 || size.height <= 0) {
+      return const SizedBox.shrink();
+    }
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final cacheWidth =
-        (MediaQuery.sizeOf(context).width * dpr).round().clamp(160, 2400);
-    final child = Image.memory(
+    final cacheWidth = (size.width * dpr).round().clamp(64, 2400);
+    final imageWidget = Image.memory(
       bytes,
       fit: BoxFit.contain,
       cacheWidth: cacheWidth,
       errorBuilder: (context, error, stack) => const SizedBox.shrink(),
     );
-    if (width > 0 && height > 0 && (width < 40 || height < 40)) {
-      return Align(
-        alignment: alignment,
-        child: SizedBox(
-          width: width.toDouble(),
-          height: height.toDouble(),
-          child: child,
-        ),
-      );
-    }
-    if (width > 0 && height > 0) {
-      return Align(
-        alignment: alignment,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: maxHeight),
-          child: AspectRatio(
-            aspectRatio: width / height,
-            child: child,
-          ),
-        ),
-      );
-    }
     return Align(
       alignment: alignment,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: maxHeight),
-        child: child,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _handleImageTap(block, bytes),
+        child: SizedBox(
+          width: size.width,
+          height: size.height,
+          child: imageWidget,
+        ),
       ),
     );
   }

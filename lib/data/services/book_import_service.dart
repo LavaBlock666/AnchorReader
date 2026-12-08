@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
@@ -16,6 +17,8 @@ class PickedEpub {
     required this.filePath,
     required this.sha256,
     required this.sizeBytes,
+    this.coverBytes,
+    this.coverExtension,
   });
 
   final String title;
@@ -23,6 +26,8 @@ class PickedEpub {
   final String filePath;
   final String sha256;
   final int sizeBytes;
+  final Uint8List? coverBytes;
+  final String? coverExtension;
 }
 
 class BookImportService {
@@ -59,28 +64,34 @@ class BookImportService {
     }
 
     final path = picked.path;
-    late final Map<String, Object> result;
+    late final Map<String, Object?> result;
     if (path != null) {
-      result = await Isolate.run<Map<String, Object>>(() async {
+      result = await Isolate.run<Map<String, Object?>>(() async {
         final bytes = await File(path).readAsBytes();
         final meta = EpubParserService.parseMetadataBytes(bytes);
-        return <String, Object>{
+        final cover = EpubParserService.extractDefaultCoverBytes(bytes);
+        return <String, Object?>{
           'valid': isLikelyEpubBytes(bytes),
           'sha256': sha256.convert(bytes).toString(),
           'size': bytes.length,
           'title': meta.title,
           'author': meta.author,
+          'coverBytes': cover?.bytes,
+          'coverExt': cover?.extension,
         };
       });
     } else {
       final bytes = await picked.readAsBytes();
       final meta = EpubParserService.parseMetadataBytes(bytes);
-      result = <String, Object>{
+      final cover = EpubParserService.extractDefaultCoverBytes(bytes);
+      result = <String, Object?>{
         'valid': isLikelyEpubBytes(bytes),
         'sha256': sha256.convert(bytes).toString(),
         'size': bytes.length,
         'title': meta.title,
         'author': meta.author,
+        'coverBytes': cover?.bytes,
+        'coverExt': cover?.extension,
       };
     }
     if (result['valid'] != true) {
@@ -111,6 +122,8 @@ class BookImportService {
       filePath: target.path,
       sha256: digest,
       sizeBytes: result['size']! as int,
+      coverBytes: result['coverBytes'] as Uint8List?,
+      coverExtension: result['coverExt'] as String?,
     );
   }
 

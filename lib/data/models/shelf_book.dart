@@ -10,6 +10,7 @@ class ShelfBook {
     required this.addedAt,
     this.collectionId,
     this.collectionName,
+    this.coverPath,
     this.lastOpenedAt,
     this.cfi,
     this.cfiEnd,
@@ -26,6 +27,7 @@ class ShelfBook {
   final DateTime addedAt;
   final String? collectionId;
   final String? collectionName;
+  final String? coverPath;
   final DateTime? lastOpenedAt;
   final String? cfi;
   final String? cfiEnd;

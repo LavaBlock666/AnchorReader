@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
@@ -15,9 +16,13 @@ import '../services/book_import_service.dart';
 import '../services/epub_parser_service.dart';
 
 class BookRepository {
-  BookRepository(this._db);
+  BookRepository(
+    this._db, {
+    this._coversDirectoryBuilder,
+  });
 
   final AppDatabase _db;
+  final Directory Function()? _coversDirectoryBuilder;
   static const _uuid = Uuid();
 
   static const sampleAsset = 'assets/fixtures/anchor_sample.epub';
@@ -189,9 +194,13 @@ class BookRepository {
           ..where(
             (s) =>
                 s.key.equals(_customTitleKey(bookId)) |
-                s.key.equals(_metadataSyncedKey(bookId)),
+                s.key.equals(_metadataSyncedKey(bookId)) |
+                s.key.equals(_coverCustomKey(bookId)) |
+                s.key.equals(_coverSyncedKey(bookId)),
           ))
         .go();
+
+    await _deletePrivateCoverFile(book.coverPath);
 
     // Only delete the app's private copy. Never touch an imported original.
     try {
@@ -285,6 +294,17 @@ class BookRepository {
     if (picked.author.isNotEmpty) {
       await _db.setSetting(_metadataSyncedKey(id), '1');
     }
+    final coverBytes = picked.coverBytes;
+    if (coverBytes != null && coverBytes.isNotEmpty) {
+      await setBookCoverBytes(
+        bookId: id,
+        bytes: coverBytes,
+        extension: picked.coverExtension ?? 'jpg',
+        markCustom: false,
+      );
+    } else {
+      await _db.setSetting(_coverSyncedKey(id), '1');
+    }
     final book = await _db.bookById(id);
     if (book == null) {
       throw StateError('导入后无法读取书籍记录。');
@@ -295,6 +315,112 @@ class BookRepository {
   static String _customTitleKey(String bookId) => 'book.custom_title.$bookId';
   static String _metadataSyncedKey(String bookId) =>
       'book.metadata_synced.$bookId';
+  static String _coverCustomKey(String bookId) => 'book.cover_custom.$bookId';
+  static String _coverSyncedKey(String bookId) => 'book.cover_synced.$bookId';
+
+  static String _normalizeCoverExtension(String extension) {
+    final clean = extension.trim().toLowerCase().replaceFirst('.', '');
+    if (clean == 'jpeg') return 'jpg';
+    if (const {'jpg', 'png', 'gif', 'webp', 'bmp'}.contains(clean)) {
+      return clean;
+    }
+    return 'jpg';
+  }
+
+  Future<Directory> _coversDirectory() async {
+    final override = _coversDirectoryBuilder?.call();
+    if (override != null) {
+      await override.create(recursive: true);
+      return override;
+    }
+    final docs = await getApplicationDocumentsDirectory();
+    final directory = Directory('${docs.path}/covers');
+    await directory.create(recursive: true);
+    return directory;
+  }
+
+  Future<void> _deletePrivateCoverFile(
+    String? path, {
+    String? keepPath,
+  }) async {
+    if (path == null || path.isEmpty || path == keepPath) return;
+    try {
+      final coversDir = (await _coversDirectory()).absolute;
+      final file = File(path).absolute;
+      if (p.isWithin(p.normalize(coversDir.path), p.normalize(file.path)) &&
+          await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
+  }
+
+  Future<String> setBookCoverBytes({
+    required String bookId,
+    required Uint8List bytes,
+    required String extension,
+    bool markCustom = true,
+  }) async {
+    final existing = await _db.bookById(bookId);
+    final dir = await _coversDirectory();
+    final ext = _normalizeCoverExtension(extension);
+    final stamp = DateTime.now().microsecondsSinceEpoch;
+    final target = File(p.join(dir.path, '${bookId}_$stamp.$ext'));
+    await target.writeAsBytes(bytes, flush: true);
+    await _db.updateBookCover(bookId, target.path);
+    await _deletePrivateCoverFile(existing?.coverPath, keepPath: target.path);
+    await _db.setSetting(_coverSyncedKey(bookId), '1');
+    if (markCustom) {
+      await _db.setSetting(_coverCustomKey(bookId), '1');
+    } else {
+      await (_db.delete(_db.appSettings)
+            ..where((s) => s.key.equals(_coverCustomKey(bookId))))
+          .go();
+    }
+    return target.path;
+  }
+
+  Future<void> clearBookCover(String bookId, {bool markCustom = true}) async {
+    final existing = await _db.bookById(bookId);
+    await _db.updateBookCover(bookId, null);
+    await _deletePrivateCoverFile(existing?.coverPath);
+    await _db.setSetting(_coverSyncedKey(bookId), '1');
+    if (markCustom) {
+      await _db.setSetting(_coverCustomKey(bookId), '1');
+    } else {
+      await (_db.delete(_db.appSettings)
+            ..where((s) => s.key.equals(_coverCustomKey(bookId))))
+          .go();
+    }
+  }
+
+  Future<bool> resetBookCoverToDefault(String bookId) async {
+    final book = await _db.bookById(bookId);
+    if (book == null) return false;
+    await (_db.delete(_db.appSettings)
+          ..where((s) => s.key.equals(_coverCustomKey(bookId))))
+        .go();
+    final file = File(book.filePath);
+    if (!file.existsSync()) {
+      await clearBookCover(bookId, markCustom: false);
+      return false;
+    }
+    final path = file.path;
+    final extracted = await Isolate.run<EpubExtractedImage?>(() async {
+      final bytes = await File(path).readAsBytes();
+      return EpubParserService.extractDefaultCoverBytes(bytes);
+    });
+    if (extracted == null) {
+      await clearBookCover(bookId, markCustom: false);
+      return false;
+    }
+    await setBookCoverBytes(
+      bookId: bookId,
+      bytes: extracted.bytes,
+      extension: extracted.extension,
+      markCustom: false,
+    );
+    return true;
+  }
 
   Future<bool> hasCustomTitle(String bookId) async {
     return (await _db.setting(_customTitleKey(bookId))) == '1';
@@ -310,22 +436,49 @@ class BookRepository {
   Future<void> backfillMissingMetadata() async {
     final books = await _db.select(_db.books).get();
     for (final book in books) {
-      if (await _db.setting(_metadataSyncedKey(book.id)) == '1') continue;
+      final metaDone = await _db.setting(_metadataSyncedKey(book.id)) == '1';
+      final customCover = await _db.setting(_coverCustomKey(book.id)) == '1';
+      final coverSynced = await _db.setting(_coverSyncedKey(book.id)) == '1';
+      final brokenCover = !customCover &&
+          book.coverPath != null &&
+          book.coverPath!.isNotEmpty &&
+          !File(book.coverPath!).existsSync();
+      final needCover = !customCover && (!coverSynced || brokenCover);
+      if (metaDone && !needCover) continue;
+
       final file = File(book.filePath);
       if (!file.existsSync()) continue;
       try {
         final path = file.path;
-        final meta = await Isolate.run<EpubMetadata>(() async {
-          final bytes = await File(path).readAsBytes();
-          return EpubParserService.parseMetadataBytes(bytes);
-        });
-        final custom = await hasCustomTitle(book.id);
-        final nextTitle = !custom && meta.title.isNotEmpty ? meta.title : null;
-        final nextAuthor = meta.author.isNotEmpty ? meta.author : null;
-        if (nextTitle != null || nextAuthor != null) {
-          await updateMetadata(book.id, title: nextTitle, author: nextAuthor);
+        if (!metaDone) {
+          final meta = await Isolate.run<EpubMetadata>(() async {
+            final bytes = await File(path).readAsBytes();
+            return EpubParserService.parseMetadataBytes(bytes);
+          });
+          final custom = await hasCustomTitle(book.id);
+          final nextTitle = !custom && meta.title.isNotEmpty ? meta.title : null;
+          final nextAuthor = meta.author.isNotEmpty ? meta.author : null;
+          if (nextTitle != null || nextAuthor != null) {
+            await updateMetadata(book.id, title: nextTitle, author: nextAuthor);
+          }
+          await _db.setSetting(_metadataSyncedKey(book.id), '1');
         }
-        await _db.setSetting(_metadataSyncedKey(book.id), '1');
+        if (needCover) {
+          final cover = await Isolate.run<EpubExtractedImage?>(() async {
+            final bytes = await File(path).readAsBytes();
+            return EpubParserService.extractDefaultCoverBytes(bytes);
+          });
+          if (cover != null) {
+            await setBookCoverBytes(
+              bookId: book.id,
+              bytes: cover.bytes,
+              extension: cover.extension,
+              markCustom: false,
+            );
+          } else {
+            await _db.setSetting(_coverSyncedKey(book.id), '1');
+          }
+        }
       } catch (_) {}
     }
   }
@@ -604,6 +757,7 @@ class BookRepository {
       addedAt: book.addedAt,
       collectionId: book.collectionId,
       collectionName: collection?.name,
+      coverPath: book.coverPath,
       lastOpenedAt: book.lastOpenedAt,
       cfi: progress?.cfi,
       cfiEnd: progress?.cfiEnd,
