@@ -5,6 +5,7 @@ import '../data/models/shelf_book.dart';
 import '../data/repositories/book_repository.dart';
 import '../data/repositories/glossary_repository.dart';
 import '../data/repositories/note_repository.dart';
+import '../data/repositories/reader_annotation_repository.dart';
 import '../data/repositories/translation_repository.dart';
 import '../data/repositories/word_favorites_repository.dart';
 import '../data/services/llama_translation_engine.dart';
@@ -15,6 +16,7 @@ import '../data/services/translation_service.dart';
 import '../domain/glossary/glossary_term.dart';
 import '../domain/notes/unified_note.dart';
 import '../domain/reader/reader_preferences.dart';
+import '../domain/theme/app_theme_config.dart';
 
 final databaseProvider = Provider<AppDatabase>((ref) {
   final database = AppDatabase();
@@ -28,6 +30,11 @@ final bookRepositoryProvider = Provider<BookRepository>((ref) {
 
 final noteRepositoryProvider = Provider<NoteRepository>((ref) {
   return NoteRepository(ref.watch(databaseProvider));
+});
+
+final readerAnnotationRepositoryProvider =
+    Provider<ReaderAnnotationRepository>((ref) {
+  return ReaderAnnotationRepository(ref.watch(databaseProvider));
 });
 
 final glossaryRepositoryProvider = Provider<GlossaryRepository>((ref) {
@@ -94,8 +101,18 @@ final glossaryTermsProvider =
   return ref.watch(glossaryRepositoryProvider).watchForBook(bookId);
 });
 
+final initialReaderPreferencesProvider = Provider<ReaderPreferences>((ref) {
+  return ReaderPreferences.defaults;
+});
+
 final readerPreferencesProvider = StreamProvider<ReaderPreferences>((ref) {
   return ref.watch(bookRepositoryProvider).watchReaderPreferences();
+});
+
+final activeThemePresetProvider = Provider<AppThemePreset>((ref) {
+  final fallback = ref.watch(initialReaderPreferencesProvider);
+  final prefs = ref.watch(readerPreferencesProvider).asData?.value ?? fallback;
+  return resolveActiveThemePreset(prefs.themeId, prefs.customTheme);
 });
 
 final unifiedNotesProvider = StreamProvider<List<UnifiedNote>>((ref) {

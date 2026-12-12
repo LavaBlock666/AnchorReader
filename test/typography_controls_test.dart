@@ -1,3 +1,4 @@
+import 'package:anchor_reader/core/widgets/compact_option_row.dart';
 import 'package:anchor_reader/domain/reader/typography_settings.dart';
 import 'package:anchor_reader/features/settings/typography_controls.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -69,10 +70,10 @@ void main() {
         ),
       );
 
-      ChoiceChip chip(String label) => tester.widget<ChoiceChip>(
+      CompactOptionTile chip(String label) => tester.widget<CompactOptionTile>(
             find.ancestor(
               of: find.text(label),
-              matching: find.byType(ChoiceChip),
+              matching: find.byType(CompactOptionTile),
             ),
           );
 

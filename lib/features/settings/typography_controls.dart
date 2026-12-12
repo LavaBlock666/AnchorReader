@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/widgets/compact_option_row.dart';
 import '../../domain/reader/typography_settings.dart';
 import 'reader_settings_widgets.dart';
 
@@ -80,26 +81,36 @@ class _TypographyControlsState extends State<TypographyControls> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final isFollowBookIndent =
         _draft.firstLineIndentMode == FirstLineIndentMode.followBook;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('预设', style: theme.textTheme.titleSmall),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
-          children: [
-            _presetChip(context, '紧凑', TypographySettings.compact),
-            _presetChip(context, '标准', TypographySettings.defaults),
-            _presetChip(context, '宽松', TypographySettings.loose),
+        const SettingsSectionHeader('预设'),
+        CompactOptionRow<String>(
+          items: const [
+            CompactOptionItem(value: 'compact', label: '紧凑'),
+            CompactOptionItem(value: 'standard', label: '标准'),
+            CompactOptionItem(value: 'loose', label: '宽松'),
           ],
+          selectedValue: _draft.matchesDensityPreset(TypographySettings.compact)
+              ? 'compact'
+              : _draft.matchesDensityPreset(TypographySettings.defaults)
+                  ? 'standard'
+                  : _draft.matchesDensityPreset(TypographySettings.loose)
+                      ? 'loose'
+                      : '',
+          onSelected: (id) {
+            final preset = switch (id) {
+              'compact' => TypographySettings.compact,
+              'loose' => TypographySettings.loose,
+              _ => TypographySettings.defaults,
+            };
+            _commit(_draft.applyDensityPreset(preset));
+          },
         ),
-        const Divider(),
-        Text('段落', style: theme.textTheme.titleSmall),
-        const SizedBox(height: 6),
+        const SettingsSectionHeader('段落'),
         SettingDropdownRow<TypographyAlignMode>(
           label: '对齐方式',
           value: _draft.alignMode,
@@ -232,9 +243,7 @@ class _TypographyControlsState extends State<TypographyControls> {
           onChanged: (value) =>
               _commit(_draft.copyWith(hyphenation: value)),
         ),
-        const Divider(),
-        Text('页面', style: theme.textTheme.titleSmall),
-        const SizedBox(height: 4),
+        const SettingsSectionHeader('页面'),
         if (!widget.verticalScroll) ...[
           _slider(
             context,
@@ -322,18 +331,6 @@ class _TypographyControlsState extends State<TypographyControls> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _presetChip(
-    BuildContext context,
-    String label,
-    TypographySettings preset,
-  ) {
-    return ChoiceChip(
-      label: Text(label),
-      selected: _draft.matchesDensityPreset(preset),
-      onSelected: (_) => _commit(_draft.applyDensityPreset(preset)),
     );
   }
 

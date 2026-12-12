@@ -1,10 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/palette.dart';
 import '../../core/widgets/app_segmented_button.dart';
+import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/compact_option_row.dart';
 import '../../data/repositories/book_repository.dart';
-import '../../domain/reader/reader_interaction.dart';
+import '../../domain/reader/reader_display_config.dart';
 import '../../domain/reader/reader_preferences.dart';
+import '../../domain/reader/translation_block_style.dart';
 import '../../domain/reader/typography_settings.dart';
+import '../../domain/theme/app_theme_config.dart';
 
 /// 阅读器设置与主页设置共用的三分段切换栏：「阅读」「布局」「翻译」。
 class ReaderSettingsSegmentedBar extends StatelessWidget {
@@ -101,12 +106,45 @@ class SettingDropdownRow<T> extends StatelessWidget {
   }
 }
 
+/// 设置界面小分类标题：带可配置顶部分割线与浅色字体。
+class SettingsSectionHeader extends StatelessWidget {
+  const SettingsSectionHeader(
+    this.title, {
+    super.key,
+    this.showTopDivider = true,
+  });
+
+  final String title;
+  final bool showTopDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (showTopDivider) const Divider(),
+        Text(
+          title,
+          style: theme.textTheme.titleSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 6),
+      ],
+    );
+  }
+}
+
 /// 共用的「阅读」分页内容：分为「显示」与「操作」两段。
 class ReaderReadingSettingsSection extends StatefulWidget {
   const ReaderReadingSettingsSection({
     super.key,
     required this.themeId,
     required this.onThemeChanged,
+    this.customTheme = CustomThemeConfig.defaults,
+    this.onEditCustomTheme,
     required this.typography,
     required this.onTypographyChanged,
     required this.fontSize,
@@ -114,10 +152,14 @@ class ReaderReadingSettingsSection extends StatefulWidget {
     required this.brightness,
     this.onBrightnessPreview,
     required this.onBrightnessChanged,
-    required this.showTopInfo,
-    required this.onShowTopInfoChanged,
-    required this.showBottomInfo,
-    required this.onShowBottomInfoChanged,
+    this.statusBarMode = StatusBarMode.native,
+    this.onStatusBarModeChanged,
+    this.topInfoPlacement = TopInfoPlacement.pageTop,
+    this.onTopInfoPlacementChanged,
+    this.bottomInfoLayout = BottomInfoLayout.centered,
+    this.onBottomInfoLayoutChanged,
+    this.scrollInfoMode = ScrollInfoMode.hidden,
+    this.onScrollInfoModeChanged,
     required this.verticalScroll,
     required this.onVerticalScrollChanged,
     required this.volumePaging,
@@ -134,6 +176,8 @@ class ReaderReadingSettingsSection extends StatefulWidget {
 
   final String themeId;
   final ValueChanged<String> onThemeChanged;
+  final CustomThemeConfig customTheme;
+  final VoidCallback? onEditCustomTheme;
   final TypographySettings typography;
   final ValueChanged<TypographySettings> onTypographyChanged;
   final double fontSize;
@@ -141,10 +185,14 @@ class ReaderReadingSettingsSection extends StatefulWidget {
   final double brightness;
   final ValueChanged<double>? onBrightnessPreview;
   final ValueChanged<double> onBrightnessChanged;
-  final bool showTopInfo;
-  final ValueChanged<bool> onShowTopInfoChanged;
-  final bool showBottomInfo;
-  final ValueChanged<bool> onShowBottomInfoChanged;
+  final StatusBarMode statusBarMode;
+  final ValueChanged<StatusBarMode>? onStatusBarModeChanged;
+  final TopInfoPlacement topInfoPlacement;
+  final ValueChanged<TopInfoPlacement>? onTopInfoPlacementChanged;
+  final BottomInfoLayout bottomInfoLayout;
+  final ValueChanged<BottomInfoLayout>? onBottomInfoLayoutChanged;
+  final ScrollInfoMode scrollInfoMode;
+  final ValueChanged<ScrollInfoMode>? onScrollInfoModeChanged;
   final bool verticalScroll;
   final ValueChanged<bool> onVerticalScrollChanged;
   final bool volumePaging;
@@ -209,28 +257,66 @@ class _ReaderReadingSettingsSectionState
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final fontMeta = widget.typography.fontFamily;
     final activeWeight = (_draftFontWeight ?? widget.typography.fontWeight)
         .clamp(fontMeta.minWeight, fontMeta.maxWeight);
+    final normalizedThemeId = normalizeThemeId(widget.themeId);
+    final themeOptions = <AppThemePreset>[
+      ...appThemePresets,
+      widget.customTheme.toPreset(),
+    ];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('显示', style: theme.textTheme.titleSmall),
-        const SizedBox(height: 8),
-        const Text('主题'),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: 8,
+        const SettingsSectionHeader('显示'),
+        Row(
           children: [
-            for (final preset in readerThemePresets)
-              ChoiceChip(
-                label: Text(preset.name),
-                selected: widget.themeId == preset.id,
-                onSelected: (_) => widget.onThemeChanged(preset.id),
+            const Text('主题'),
+            const Spacer(),
+            if (widget.onEditCustomTheme != null)
+              TextButton.icon(
+                onPressed: widget.onEditCustomTheme,
+                icon: const Icon(Icons.palette_outlined, size: 16),
+                label: const Text('自定义…'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
               ),
           ],
+        ),
+        const SizedBox(height: 6),
+        CompactOptionRow<String>(
+          items: [
+            for (final preset in themeOptions)
+              CompactOptionItem<String>(
+                value: preset.id,
+                label: preset.name,
+                leading: Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    color: preset.backgroundColor,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: preset.brandColor,
+                      width: 1.8,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+          selectedValue: normalizedThemeId,
+          onSelected: (id) {
+            if (id == customThemeId &&
+                normalizedThemeId == customThemeId &&
+                widget.onEditCustomTheme != null) {
+              widget.onEditCustomTheme!.call();
+            } else {
+              widget.onThemeChanged(id);
+            }
+          },
         ),
         const SizedBox(height: 10),
         SettingDropdownRow<ReaderFontFamily>(
@@ -320,21 +406,20 @@ class _ReaderReadingSettingsSectionState
             }
           },
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('显示顶部信息（书名·章节）'),
-          value: widget.showTopInfo,
-          onChanged: widget.onShowTopInfoChanged,
+        const SizedBox(height: 6),
+        ReaderInfoBarControls(
+          verticalScroll: widget.verticalScroll,
+          statusBarMode: widget.statusBarMode,
+          onStatusBarModeChanged: widget.onStatusBarModeChanged ?? (_) {},
+          topInfoPlacement: widget.topInfoPlacement,
+          onTopInfoPlacementChanged: widget.onTopInfoPlacementChanged ?? (_) {},
+          bottomInfoLayout: widget.bottomInfoLayout,
+          onBottomInfoLayoutChanged: widget.onBottomInfoLayoutChanged ?? (_) {},
+          scrollInfoMode: widget.scrollInfoMode,
+          onScrollInfoModeChanged: widget.onScrollInfoModeChanged ?? (_) {},
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('显示底部信息（进度）'),
-          value: widget.showBottomInfo,
-          onChanged: widget.onShowBottomInfoChanged,
-        ),
-        const Divider(),
-        Text('操作', style: theme.textTheme.titleSmall),
-        const SizedBox(height: 4),
+        const SizedBox(height: 6),
+        const SettingsSectionHeader('操作'),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('快捷查词'),
@@ -343,9 +428,9 @@ class _ReaderReadingSettingsSectionState
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('上下滚动'),
-          value: widget.verticalScroll,
-          onChanged: widget.onVerticalScrollChanged,
+          title: const Text('左右翻页'),
+          value: !widget.verticalScroll,
+          onChanged: (paging) => widget.onVerticalScrollChanged(!paging),
         ),
         if (!widget.verticalScroll)
           Padding(
@@ -404,6 +489,8 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
     required this.onHideTranslationsChanged,
     required this.doubleTapAction,
     required this.onDoubleTapActionChanged,
+    this.translationBlockStyle = TranslationBlockStyle.quote,
+    this.onTranslationBlockStyleChanged,
     this.onClearBookCache,
   });
 
@@ -415,6 +502,8 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
   final ValueChanged<bool> onHideTranslationsChanged;
   final String doubleTapAction;
   final ValueChanged<String> onDoubleTapActionChanged;
+  final TranslationBlockStyle translationBlockStyle;
+  final ValueChanged<TranslationBlockStyle>? onTranslationBlockStyleChanged;
   final VoidCallback? onClearBookCache;
 
   @override
@@ -451,6 +540,7 @@ class _ReaderTranslationSettingsSectionState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        const SettingsSectionHeader('翻译'),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('翻译模式'),
@@ -488,6 +578,46 @@ class _ReaderTranslationSettingsSectionState
           onChanged: (value) =>
               widget.onDoubleTapActionChanged(value ? 'translate' : 'lookup'),
         ),
+        const SizedBox(height: 8),
+        const Text('译文样式'),
+        const SizedBox(height: 6),
+        CompactOptionRow<TranslationBlockStyle>(
+          items: [
+            for (final style in TranslationBlockStyle.values)
+              CompactOptionItem<TranslationBlockStyle>(
+                value: style,
+                label: style.label,
+              ),
+          ],
+          selectedValue: widget.translationBlockStyle,
+          onSelected: (style) =>
+              widget.onTranslationBlockStyleChanged?.call(style),
+        ),
+        const SizedBox(height: 10),
+        Builder(
+          builder: (context) {
+            final theme = Theme.of(context);
+            final colors = AnchorColors.of(context);
+            return Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              decoration: buildTranslationBlockDecoration(
+                style: widget.translationBlockStyle,
+                theme: theme,
+                colors: colors,
+              ),
+              child: Text(
+                '译文样式预览：叫我以实玛利。',
+                style: buildTranslationTextStyle(
+                  style: widget.translationBlockStyle,
+                  baseStyle: (theme.textTheme.bodyMedium ?? const TextStyle())
+                      .copyWith(height: 1.5),
+                  colors: colors,
+                ),
+              ),
+            );
+          },
+        ),
         if (widget.onClearBookCache != null) ...[
           const Divider(),
           ListTile(
@@ -497,6 +627,110 @@ class _ReaderTranslationSettingsSectionState
             onTap: widget.onClearBookCache,
           ),
         ],
+      ],
+    );
+  }
+}
+
+/// 共用的「状态栏与信息」配置区：系统通知栏模式、书名与章节、翻页/滚动阅读进度信息。
+class ReaderInfoBarControls extends StatelessWidget {
+  const ReaderInfoBarControls({
+    super.key,
+    required this.verticalScroll,
+    required this.statusBarMode,
+    required this.onStatusBarModeChanged,
+    required this.topInfoPlacement,
+    required this.onTopInfoPlacementChanged,
+    required this.bottomInfoLayout,
+    required this.onBottomInfoLayoutChanged,
+    required this.scrollInfoMode,
+    required this.onScrollInfoModeChanged,
+  });
+
+  final bool verticalScroll;
+  final StatusBarMode statusBarMode;
+  final ValueChanged<StatusBarMode> onStatusBarModeChanged;
+  final TopInfoPlacement topInfoPlacement;
+  final ValueChanged<TopInfoPlacement> onTopInfoPlacementChanged;
+  final BottomInfoLayout bottomInfoLayout;
+  final ValueChanged<BottomInfoLayout> onBottomInfoLayoutChanged;
+  final ScrollInfoMode scrollInfoMode;
+  final ValueChanged<ScrollInfoMode> onScrollInfoModeChanged;
+
+  void _ensureBuiltInBar(BuildContext context) {
+    if (statusBarMode != StatusBarMode.builtIn) {
+      onStatusBarModeChanged(StatusBarMode.builtIn);
+      showAppToast(context, '已自动开启内置通知栏');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('系统通知栏'),
+        const SizedBox(height: 6),
+        CompactOptionRow<StatusBarMode>(
+          items: [
+            for (final mode in StatusBarMode.values)
+              CompactOptionItem(value: mode, label: mode.label),
+          ],
+          selectedValue: statusBarMode,
+          onSelected: (mode) {
+            onStatusBarModeChanged(mode);
+            if (mode != StatusBarMode.builtIn) {
+              if (bottomInfoLayout == BottomInfoLayout.builtInBar) {
+                onBottomInfoLayoutChanged(BottomInfoLayout.centered);
+              }
+              if (scrollInfoMode == ScrollInfoMode.builtInBar) {
+                onScrollInfoModeChanged(ScrollInfoMode.floatingRight);
+              }
+            }
+          },
+        ),
+        if (!verticalScroll) ...[
+          const SizedBox(height: 8),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('书名与章节'),
+            value: topInfoPlacement != TopInfoPlacement.hidden,
+            onChanged: (show) => onTopInfoPlacementChanged(
+              show ? TopInfoPlacement.pageTop : TopInfoPlacement.hidden,
+            ),
+          ),
+        ],
+        const SizedBox(height: 10),
+        const Text('阅读进度信息'),
+        const SizedBox(height: 6),
+        if (!verticalScroll)
+          CompactOptionRow<BottomInfoLayout>(
+            items: [
+              for (final layout in BottomInfoLayout.values)
+                CompactOptionItem(value: layout, label: layout.label),
+            ],
+            selectedValue: bottomInfoLayout,
+            onSelected: (layout) {
+              if (layout == BottomInfoLayout.builtInBar) {
+                _ensureBuiltInBar(context);
+              }
+              onBottomInfoLayoutChanged(layout);
+            },
+          )
+        else
+          CompactOptionRow<ScrollInfoMode>(
+            items: [
+              for (final mode in ScrollInfoMode.values)
+                CompactOptionItem(value: mode, label: mode.label),
+            ],
+            selectedValue: scrollInfoMode,
+            onSelected: (mode) {
+              if (mode == ScrollInfoMode.builtInBar) {
+                _ensureBuiltInBar(context);
+              }
+              onScrollInfoModeChanged(mode);
+            },
+          ),
       ],
     );
   }

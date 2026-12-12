@@ -1,30 +1,37 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
-import 'package:flutter/services.dart';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../../app/palette.dart';
+import '../../app/theme.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/compact_option_row.dart';
 import '../../core/widgets/fixed_viewport.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_repository.dart';
+import '../../data/repositories/reader_annotation_repository.dart';
 import '../../data/services/epub_parser_service.dart';
 import '../../data/services/dictionary_service.dart';
 import '../../data/services/lookup_token_rules_store.dart';
+import '../../data/services/system_status_service.dart';
 import '../../data/services/translation_service.dart';
 import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
 import '../favorites/word_note_page.dart';
+import '../settings/custom_theme_editor_page.dart';
 import '../settings/reader_settings_widgets.dart';
 import '../settings/typography_controls.dart';
 import '../../data/services/translation_queue.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/reader/block_typography.dart';
+import '../../domain/reader/bookmark_target.dart';
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/first_line_indent.dart';
 import '../../domain/reader/forced_hyphenation.dart';
@@ -37,12 +44,17 @@ import '../../domain/reader/reader_tap_hit.dart';
 import '../../domain/reader/lookup_menu.dart';
 import '../../domain/reader/lookup_token_rules.dart';
 import '../../domain/reader/non_paragraph_lookup.dart';
+import '../../domain/reader/reader_annotations.dart';
+import '../../domain/reader/reader_display_config.dart';
 import '../../domain/reader/reading_locator.dart';
+import '../../domain/reader/scroll_jitter_filter.dart';
 import '../../domain/reader/scroll_stability.dart';
 import '../../domain/reader/text_selection_range.dart';
 import '../../domain/reader/toc_helper.dart';
+import '../../domain/reader/translation_block_style.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../../domain/reader/visible_hyphenation.dart';
+import '../../domain/theme/app_theme_config.dart';
 import '../glossary/glossary_page.dart';
 import '../glossary/glossary_term_editor_dialog.dart';
 import 'chapter_paginator.dart';
@@ -59,6 +71,7 @@ class CanvasReaderPage extends StatefulWidget {
     required this.dictionaryService,
     required this.favoritesRepository,
     required this.glossaryRepository,
+    this.annotationRepository,
     this.tokenRulesStore,
     required this.initialFontSize,
     required this.initialVerticalScroll,
@@ -70,6 +83,7 @@ class CanvasReaderPage extends StatefulWidget {
   final DictionaryService dictionaryService;
   final WordFavoritesRepository favoritesRepository;
   final GlossaryRepository glossaryRepository;
+  final ReaderAnnotationRepository? annotationRepository;
   final LookupTokenRulesStore? tokenRulesStore;
   final double initialFontSize;
   final bool initialVerticalScroll;
@@ -119,10 +133,43 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   double _jumpAlignment = 0.0;
   double _lastScrollViewportWidth = 0;
   double _lastScrollViewportHeight = 0;
-  String _themeId = 'paper';
+  String _themeId = defaultThemeId;
+  CustomThemeConfig _customTheme = CustomThemeConfig.defaults;
+  TranslationBlockStyle _translationBlockStyle = TranslationBlockStyle.quote;
+  StreamSubscription<ReaderPreferences>? _prefsSub;
   String _doubleTapAction = 'translate';
-  bool _showTopInfo = true;
-  bool _showBottomInfo = true;
+  StatusBarMode _statusBarMode = StatusBarMode.native;
+  TopInfoPlacement _topInfoPlacement = TopInfoPlacement.pageTop;
+  BottomInfoLayout _bottomInfoLayout = BottomInfoLayout.centered;
+  ScrollInfoMode _scrollInfoMode = ScrollInfoMode.hidden;
+  final _systemStatusService = const SystemStatusService();
+  final ValueNotifier<SystemStatusSnapshot> _systemStatus =
+      ValueNotifier<SystemStatusSnapshot>(
+    SystemStatusSnapshot(
+      timeText: SystemStatusService.formatTime(DateTime.now()),
+      batteryLevel: -1,
+      charging: false,
+    ),
+  );
+  Timer? _systemStatusTimer;
+  final ScrollJitterFilter _scrollJitterFilter = ScrollJitterFilter();
+  int _lastScrollMetricsMs = 0;
+  bool _scrollDragging = false;
+  final ValueNotifier<({double chapterRemainPct, double totalPct})>
+      _scrollProgress =
+      ValueNotifier<({double chapterRemainPct, double totalPct})>(
+    (chapterRemainPct: 100.0, totalPct: 0.0),
+  );
+  final ValueNotifier<({int chapter, int block})?> _activeScrollBookmarkTarget =
+      ValueNotifier<({int chapter, int block})?>(null);
+  TextHighlight? _activeHighlightMenu;
+  List<Rect> _highlightMenuAnchorRects = const <Rect>[];
+  bool _highlightColorDropdownOpen = false;
+  List<TextHighlight> _highlights = const <TextHighlight>[];
+  List<ReaderBookmark> _bookmarks = const <ReaderBookmark>[];
+  StreamSubscription<List<TextHighlight>>? _highlightsSub;
+  StreamSubscription<List<ReaderBookmark>>? _bookmarksSub;
+  int _drawerTab = 0;
   bool _hideTranslations = false;
   bool _translationMode = false;
   int _translationQueueSize = ReaderPreferences.defaultTranslationQueueSize;
@@ -237,9 +284,59 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     unawaited(_loadKeepTogether());
     unawaited(widget.tokenRulesStore?.load());
     _ensureHyphenatorLoaded();
+    _prefsSub = widget.repository.watchReaderPreferences().listen((prefs) {
+      if (!mounted) return;
+      final statusChanged = prefs.statusBarMode != _statusBarMode;
+      final themeChanged =
+          prefs.themeId != _themeId || prefs.customTheme != _customTheme;
+      if (!themeChanged &&
+          prefs.translationBlockStyle == _translationBlockStyle &&
+          !statusChanged &&
+          prefs.topInfoPlacement == _topInfoPlacement &&
+          prefs.bottomInfoLayout == _bottomInfoLayout &&
+          prefs.scrollInfoMode == _scrollInfoMode) {
+        return;
+      }
+      setState(() {
+        _themeId = prefs.themeId;
+        _customTheme = prefs.customTheme;
+        _translationBlockStyle = prefs.translationBlockStyle;
+        _statusBarMode = prefs.statusBarMode;
+        _topInfoPlacement = prefs.topInfoPlacement;
+        _bottomInfoLayout = prefs.bottomInfoLayout;
+        _scrollInfoMode = prefs.scrollInfoMode;
+      });
+      if (themeChanged) {
+        _syncPersistentHighlights();
+      }
+      if (statusChanged) {
+        _applySystemUiMode();
+      }
+    });
+    _highlightsSub = widget.annotationRepository
+        ?.watchHighlightsForBook(widget.book.id)
+        .listen((items) {
+      if (!mounted) return;
+      setState(() => _highlights = items);
+      _syncPersistentHighlights();
+    });
+    _bookmarksSub = widget.annotationRepository
+        ?.watchBookmarksForBook(widget.book.id)
+        .listen((items) {
+      if (!mounted) return;
+      setState(() => _bookmarks = items);
+    });
   }
 
   void _onScrollPositionsChanged() {
+    if (_verticalScroll && _doc != null) {
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if (!_scrollDragging || nowMs - _lastScrollMetricsMs >= 80) {
+        _lastScrollMetricsMs = nowMs;
+        _updateScrollProgress();
+        _updateScrollBookmarkTarget();
+      }
+    }
     if (!_verticalScroll || _dragSelection == null || _isActivelySelecting) {
       return;
     }
@@ -275,6 +372,18 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   @override
   void dispose() {
+    _prefsSub?.cancel();
+    _highlightsSub?.cancel();
+    _bookmarksSub?.cancel();
+    _systemStatusTimer?.cancel();
+    _systemStatus.dispose();
+    _scrollProgress.dispose();
+    _activeScrollBookmarkTarget.dispose();
+    unawaited(
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge).catchError(
+        (_) {},
+      ),
+    );
     WidgetsBinding.instance.removeObserver(this);
     HardwareKeyboard.instance.removeHandler(_onKeyEvent);
     _toolbarTimer?.cancel();
@@ -381,6 +490,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       }
       _chapterStart = starts;
       _totalBlocks = acc;
+      _syncPersistentHighlights();
       final progress = await widget.repository.getProgressCfi(widget.book.id);
       final locator = ReadingLocator.parse(progress);
       if (locator != null) {
@@ -408,6 +518,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           _pageController = null;
         });
       }
+      if (_verticalScroll) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _updateScrollProgress();
+        });
+      }
       if (_translationMode) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _translationMode) unawaited(_autoTranslateAhead());
@@ -433,33 +548,41 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (mounted) setState(() {});
   }
 
-  void _jumpToBlock(
-    int chapter,
-    int index, {
+  void _jumpToLocator(
+    ReadingLocator locator, {
     int? tocIndex,
     String? tocTitleOverride,
   }) {
     _settingsAnchorLocator = null;
-    final target = chapter.clamp(0, (_doc?.chapters.length ?? 1) - 1);
     final doc = _doc;
+    if (doc == null || doc.chapters.isEmpty) return;
+    final target = locator.chapter.clamp(0, doc.chapters.length - 1);
+    final maxBlock =
+        (doc.chapters[target].blocks.length - 1).clamp(0, 1 << 30);
+    final block = locator.block.clamp(0, maxBlock);
     _pinnedTocIndex = tocIndex;
     if (tocTitleOverride != null && tocTitleOverride.isNotEmpty) {
       _chapterTitle = tocTitleOverride;
-    } else if (doc != null && target < doc.chapters.length) {
-      _chapterTitle = _resolveChapterTitle(doc, target, index);
+    } else {
+      _chapterTitle = _resolveChapterTitle(doc, target, block);
     }
     if (!_verticalScroll) {
       _deferredPrefetch.clear();
-      if (doc != null) {
-        final theme = Theme.of(context);
-        if (target > 0) {
-          _ensureChapter(doc, theme, target - 1);
-        }
-        _ensureChapter(doc, theme, target);
+      final theme = Theme.of(context);
+      if (target > 0) {
+        _ensureChapter(doc, theme, target - 1);
       }
-      final localPage = _localPageForBlock(target, index);
+      _ensureChapter(doc, theme, target);
+      final pages = _pageCache[target] ?? const <ChapterPage>[];
+      final localPage = pages.isEmpty
+          ? 0
+          : pageIndexForLocator(
+              pages,
+              locator.copyWith(chapter: target, block: block),
+            ).clamp(0, pages.length - 1);
       final page = _globalIndex(target, localPage).clamp(0, _totalPages - 1);
       setState(() {
+        _closeHighlightMenu(notify: false);
         _clearHighlights(notify: false);
         _chapterIndex = target;
         _pageIndex = localPage;
@@ -474,13 +597,28 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       return;
     }
     setState(() {
+      _closeHighlightMenu(notify: false);
       _clearHighlights(notify: false);
       _chapterIndex = target;
       _pageIndex = 0;
     });
-    _scrollToLocator(ReadingLocator(chapter: target, block: index));
+    _activeScrollBookmarkTarget.value = null;
+    _scrollToLocator(locator.copyWith(chapter: target, block: block));
     _pruneDistantTranslationTasks();
     if (_translationMode) _scheduleQueueRefill();
+  }
+
+  void _jumpToBlock(
+    int chapter,
+    int index, {
+    int? tocIndex,
+    String? tocTitleOverride,
+  }) {
+    _jumpToLocator(
+      ReadingLocator(chapter: chapter, block: index),
+      tocIndex: tocIndex,
+      tocTitleOverride: tocTitleOverride,
+    );
   }
 
   Future<void> _openHref(
@@ -644,7 +782,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   void _onScroll() {
-    _resetToolbarTimer();
+    if (_toolbarVisible) {
+      _resetToolbarTimer();
+    }
     if (!_verticalScroll) return;
     _settingsAnchorLocator = null;
     _readyToSave = true;
@@ -652,20 +792,22 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _flushVisibleDeferredTranslations();
     }
     if (_saveThrottle != null) return;
-    _saveThrottle = Timer(const Duration(milliseconds: 250), () {
+    _saveThrottle = Timer(const Duration(milliseconds: 350), () {
       _saveThrottle = null;
       if (!mounted) return;
-      final locator = _captureLocator();
-      if (locator.chapter != _chapterIndex) {
-        final doc = _doc;
-        _pinnedTocIndex = null;
-        setState(() {
-          _chapterIndex = locator.chapter;
-          if (doc != null) {
-            _chapterTitle =
-                _resolveChapterTitle(doc, locator.chapter, locator.block);
-          }
-        });
+      if (!_scrollDragging) {
+        final locator = _captureLocator();
+        if (locator.chapter != _chapterIndex) {
+          final doc = _doc;
+          _pinnedTocIndex = null;
+          setState(() {
+            _chapterIndex = locator.chapter;
+            if (doc != null) {
+              _chapterTitle =
+                  _resolveChapterTitle(doc, locator.chapter, locator.block);
+            }
+          });
+        }
       }
       _flushVisibleDeferredTranslations();
       _evictTranslations();
@@ -821,9 +963,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     double visibleBottomInPage = _lastPagingHeight;
     if (forSettingsSheet) {
       final media = MediaQuery.of(context);
-      final topInset =
-          media.padding.top + _typography.marginTop + _extraTopPadding;
-      final visibleTopScreen = media.padding.top + _topToolbarHeight;
+      final topInset = _pagedTopInset(context);
+      final visibleTopScreen =
+          _effectiveTopSystemInset(context) + _topToolbarHeight;
       final visibleBottomScreen =
           media.size.height * (1.0 - _settingsSheetHeightRatio);
       visibleTopInPage =
@@ -917,14 +1059,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       return null;
     }
     final size = stackBox.size;
-    final padding = MediaQuery.paddingOf(context);
-    final top = padding.top +
-        (_verticalScroll ? 0.0 : _typography.marginTop) +
-        _extraTopPadding;
-    final bottom = size.height -
-        padding.bottom -
-        (_verticalScroll ? 0.0 : _typography.marginBottom) -
-        _extraBottomPadding;
+    final top = _pagedTopInset(context);
+    final bottom = size.height - _pagedBottomInset(context);
     final left = _typography.marginLeft;
     final right = size.width - _typography.marginRight;
     if (right <= left || bottom <= top) return null;
@@ -1128,6 +1264,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   void _onGlobalPointerUpOrCancel(PointerEvent _) {
     if (_activePointerCount > 0) _activePointerCount--;
+    if (_activePointerCount == 0) {
+      _scrollJitterFilter.reset();
+    }
     if (_activePointerCount == 0 && _isActivelySelecting) {
       _stopDragEdgeTimers();
       if (_draggingHandle) {
@@ -1400,11 +1539,33 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _closeLookupPopup();
       return;
     }
+    if (_activeHighlightMenu != null) {
+      _closeHighlightMenu();
+    }
+    final clipRect = _readerGlobalClipRect();
+    final hitHighlightId = _bodyRegistry.hitPersistentHighlightAt(
+      details.globalPosition,
+      globalClipRect: clipRect,
+    );
+    if (hitHighlightId != null) {
+      TextHighlight? target;
+      for (final item in _highlights) {
+        if (item.id == hitHighlightId) {
+          target = item;
+          break;
+        }
+      }
+      if (target != null) {
+        HapticFeedback.selectionClick();
+        _openHighlightMenu(target, details.globalPosition);
+        return;
+      }
+    }
     final endpoint = _bodyRegistry.hitEndpointAt(
       details.globalPosition,
       _tokenRules,
       allowNearest: false,
-      globalClipRect: _readerGlobalClipRect(),
+      globalClipRect: clipRect,
     );
     if (endpoint == null) {
       _activeDragAnchor = null;
@@ -1585,7 +1746,216 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         .extractSelectedText(_documentBlocksForSelection(selection))
         .trim();
     if (text.isEmpty) return;
-    await _openNoteForText(text);
+    final annotationRepo = widget.annotationRepository;
+    final doc = _doc;
+    final startLoc = _parseBlockIdLocation(selection.first.blockId);
+    final endLoc = _parseBlockIdLocation(selection.last.blockId);
+    if (annotationRepo == null ||
+        doc == null ||
+        startLoc == null ||
+        endLoc == null) {
+      return;
+    }
+    if (startLoc.chapter != endLoc.chapter) {
+      showAppToast(context, '暂不支持跨章添加阅读笔记');
+      return;
+    }
+    final result = await Navigator.of(context).push<WordNoteEditResult>(
+      MaterialPageRoute<WordNoteEditResult>(
+        builder: (_) => WordNotePage(
+          word: text,
+          initialNote: '',
+          initialTimestamp: DateTime.now(),
+          returnDetailedResult: true,
+        ),
+      ),
+    );
+    if (!mounted || result == null) return;
+    if (result.text.trim().isEmpty) {
+      showAppToast(context, '笔记内容为空，未添加阅读笔记');
+      return;
+    }
+    await annotationRepo.createHighlight(
+      bookId: widget.book.id,
+      chapter: startLoc.chapter,
+      startBlock: startLoc.block,
+      startOffset: selection.first.start,
+      endBlock: endLoc.block,
+      endOffset: selection.last.end,
+      selectedText: text,
+      note: result.text,
+      chapterTitle: _resolveChapterTitle(doc, startLoc.chapter, startLoc.block),
+      timestamp: result.timestamp,
+    );
+    if (!mounted) return;
+    _clearHighlights();
+    showAppToast(context, '已添加阅读笔记');
+  }
+
+  ({int chapter, int block})? _parseBlockIdLocation(String blockId) {
+    final match = RegExp(r'^ch(\d+)_b(\d+)_c\d+$').firstMatch(blockId);
+    if (match == null) return null;
+    final ch = int.tryParse(match.group(1)!);
+    final blk = int.tryParse(match.group(2)!);
+    if (ch == null || blk == null) return null;
+    return (chapter: ch, block: blk);
+  }
+
+  ReaderTextSelection _selectionForHighlight(TextHighlight h) {
+    final sameBlock = h.startBlock == h.endBlock;
+    final startOrder = _globalBlockIndex(h.chapter, h.startBlock) * 256;
+    final endOrder = _globalBlockIndex(h.chapter, h.endBlock) * 256;
+    return ReaderTextSelection(
+      anchor: ReaderSelectionEndpoint(
+        blockId: 'ch${h.chapter}_b${h.startBlock}_c0',
+        order: startOrder,
+        start: h.startOffset,
+        end: sameBlock ? h.endOffset : h.startOffset + 1,
+      ),
+      focus: ReaderSelectionEndpoint(
+        blockId: 'ch${h.chapter}_b${h.endBlock}_c0',
+        order: endOrder,
+        start: sameBlock ? h.startOffset : math.max(0, h.endOffset - 1),
+        end: h.endOffset,
+      ),
+    );
+  }
+
+  void _syncPersistentHighlights() {
+    final doc = _doc;
+    if (doc == null || _highlights.isEmpty) {
+      _bodyRegistry.setPersistentHighlights(const <PersistentHighlightSpan>[]);
+      return;
+    }
+    final isDark = _effectiveAnchorColors().isDark;
+    final spans = <PersistentHighlightSpan>[];
+    for (final h in _highlights) {
+      if (h.chapter < 0 || h.chapter >= doc.chapters.length) continue;
+      spans.add(
+        PersistentHighlightSpan(
+          id: h.id,
+          color: h.color.fillColor(isDark),
+          selection: _selectionForHighlight(h),
+        ),
+      );
+    }
+    _bodyRegistry.setPersistentHighlights(spans);
+  }
+
+  void _closeHighlightMenu({bool notify = true}) {
+    if (_activeHighlightMenu == null &&
+        _highlightMenuAnchorRects.isEmpty &&
+        !_highlightColorDropdownOpen) {
+      return;
+    }
+    void reset() {
+      _activeHighlightMenu = null;
+      _highlightMenuAnchorRects = const <Rect>[];
+      _highlightColorDropdownOpen = false;
+    }
+
+    if (notify && mounted) {
+      setState(reset);
+    } else {
+      reset();
+    }
+  }
+
+  void _openHighlightMenu(TextHighlight target, Offset globalPosition) {
+    _clearHighlights(notify: false);
+    final stackContext = _stackKey.currentContext;
+    final clipRect = _readerLocalClipRect();
+    var rects = _bodyRegistry.computeSelectionOverlayRects(
+      _selectionForHighlight(target),
+      stackContext,
+      clipRect: clipRect,
+    );
+    if (rects.isEmpty && stackContext != null) {
+      final stackBox = stackContext.findRenderObject() as RenderBox?;
+      if (stackBox != null && stackBox.attached) {
+        final local = stackBox.globalToLocal(globalPosition);
+        rects = <Rect>[Rect.fromCenter(center: local, width: 24, height: 24)];
+      }
+    }
+    if (rects.isEmpty) return;
+    _resetToolbarTimer();
+    setState(() {
+      _activeHighlightMenu = target;
+      _highlightMenuAnchorRects = rects;
+      _highlightColorDropdownOpen = false;
+    });
+  }
+
+  Future<void> _editHighlightMenuNote(TextHighlight highlight) async {
+    final repo = widget.annotationRepository;
+    _closeHighlightMenu();
+    if (repo == null) return;
+    final result = await Navigator.of(context).push<WordNoteEditResult>(
+      MaterialPageRoute<WordNoteEditResult>(
+        builder: (_) => WordNotePage(
+          word: highlight.selectedText,
+          initialNote: highlight.note,
+          initialTimestamp: highlight.updatedAt,
+          returnDetailedResult: true,
+        ),
+      ),
+    );
+    if (!mounted || result == null) return;
+    await repo.updateHighlightNote(
+      highlight.id,
+      result.text,
+      timestamp: result.timestamp,
+    );
+    if (!mounted) return;
+    showAppToast(context, '阅读笔记已更新');
+  }
+
+  Future<void> _changeHighlightMenuColor(
+    TextHighlight highlight,
+    HighlightColor color,
+  ) async {
+    final repo = widget.annotationRepository;
+    _closeHighlightMenu();
+    if (repo == null) return;
+    await repo.updateHighlightColor(highlight.id, color);
+  }
+
+  Future<bool> _confirmDelete({
+    required String title,
+    required String content,
+  }) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: Text(content),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    return confirmed ?? false;
+  }
+
+  Future<void> _deleteHighlightFromMenu(TextHighlight highlight) async {
+    final repo = widget.annotationRepository;
+    _closeHighlightMenu();
+    if (repo == null) return;
+    final confirmed = await _confirmDelete(
+      title: '删除阅读笔记',
+      content: '确认删除该高亮与阅读笔记吗？此操作无法撤销。',
+    );
+    if (!confirmed || !mounted) return;
+    await repo.deleteHighlight(highlight.id);
+    if (!mounted) return;
+    showAppToast(context, '已删除高亮笔记');
   }
 
   Future<String> _openNoteForText(String rawText) async {
@@ -1615,6 +1985,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   void _handleBlankTap(Offset globalPosition) {
     if (_activeLookupSnapshot != null) {
       _closeLookupPopup();
+      return;
+    }
+    if (_activeHighlightMenu != null) {
+      _closeHighlightMenu();
       return;
     }
     if (_hasVisibleBodySelection) {
@@ -2521,7 +2895,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _pendingScrollOriginFraction =
         _settingsAnchorLocator != null ? _settingsScrollOriginFraction() : 0.0;
     _chapterIndex = locator.chapter;
+    _activeScrollBookmarkTarget.value = null;
     setState(() {
+      _closeHighlightMenu(notify: false);
       _clearHighlights(notify: false);
       _verticalScroll = !_verticalScroll;
       _pageIndex = 0;
@@ -2539,10 +2915,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   @override
   Widget build(BuildContext context) {
     final doc = _doc;
-    final theme = Theme.of(context);
-    final systemPad = MediaQuery.paddingOf(context);
+    final colors = _effectiveAnchorColors(context);
+    final theme = buildAnchorTheme(colors: colors);
     final screenSize = MediaQuery.sizeOf(context);
-    return PopScope(
+    return Theme(
+      data: theme,
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: systemOverlayStyleForSurface(colors.paper, colors.paper),
+        child: PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
@@ -2603,10 +2983,22 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   : null,
             ),
           ),
-          IconButton(
-            tooltip: '阅读设置',
-            onPressed: () => unawaited(_showReaderSettings()),
-            icon: const Icon(Icons.tune),
+          ValueListenableBuilder<({int chapter, int block})?>(
+            valueListenable: _activeScrollBookmarkTarget,
+            builder: (context, _, _) {
+              final activeBookmark = _currentMatchingBookmark();
+              final bookmarked = activeBookmark != null;
+              return IconButton(
+                tooltip: bookmarked ? '移除书签' : '添加书签',
+                onPressed: doc == null
+                    ? null
+                    : () => unawaited(_toggleCurrentBookmark()),
+                icon: Icon(
+                  bookmarked ? Icons.bookmark : Icons.bookmark_border,
+                  color: bookmarked ? theme.colorScheme.primary : null,
+                ),
+              );
+            },
           ),
         ],
             ),
@@ -2647,9 +3039,23 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                           ? _buildScroll(doc, theme)
                           : _buildPaged(doc, theme),
             ),
-            if (_showTopInfo && !_verticalScroll)
+            if (_statusBarMode == StatusBarMode.builtIn)
               Positioned(
-                top: MediaQuery.paddingOf(context).top + 12,
+                top: 0,
+                left: 0,
+                right: 0,
+                child: _BuiltInStatusBar(
+                  backgroundColor: _themeBackground,
+                  height: _effectiveTopSystemInset(context),
+                  leftBuilder: _buildBuiltInStatusLeftWidget,
+                  scrollProgress: _scrollProgress,
+                  status: _systemStatus,
+                ),
+              ),
+            if (!_verticalScroll &&
+                _topInfoPlacement == TopInfoPlacement.pageTop)
+              Positioned(
+                top: _effectiveTopSystemInset(context) + 12,
                 left: 32,
                 right: 32,
                 child: IgnorePointer(
@@ -2666,20 +3072,60 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   ),
                 ),
               ),
-            if (_showBottomInfo && !_verticalScroll)
+            if (!_verticalScroll &&
+                _bottomInfoLayout != BottomInfoLayout.hidden &&
+                _bottomInfoLayout != BottomInfoLayout.builtInBar)
               Positioned(
                 bottom: MediaQuery.paddingOf(context).bottom + 8,
-                left: 32,
-                right: 32,
+                left: 24,
+                right: 24,
                 child: IgnorePointer(
-                  child: Text(
-                    _backgroundProgress(),
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontSize: 13,
-                      color: theme.colorScheme.onSurfaceVariant
-                          .withValues(alpha: 0.55),
-                    ),
+                  child: _buildPagedBottomInfo(theme),
+                ),
+              ),
+            if (_verticalScroll &&
+                (_scrollInfoMode == ScrollInfoMode.floatingRight ||
+                    _scrollInfoMode == ScrollInfoMode.floatingLeft))
+              Positioned(
+                bottom: MediaQuery.paddingOf(context).bottom + 10,
+                right: _scrollInfoMode == ScrollInfoMode.floatingRight
+                    ? 12
+                    : null,
+                left: _scrollInfoMode == ScrollInfoMode.floatingLeft
+                    ? 12
+                    : null,
+                child: IgnorePointer(
+                  child: ValueListenableBuilder<
+                      ({double chapterRemainPct, double totalPct})>(
+                    valueListenable: _scrollProgress,
+                    builder: (context, prog, _) {
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.surfaceElevated.withValues(alpha: 0.86),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: theme.colorScheme.outlineVariant,
+                            width: 0.8,
+                          ),
+                        ),
+                        child: _FixedSeparatorProgressRow(
+                          leftText:
+                              '本章剩余 ${prog.chapterRemainPct.toStringAsFixed(1)}%',
+                          leftTemplate: '本章剩余 100.0%',
+                          rightText: '总 ${prog.totalPct.toStringAsFixed(1)}%',
+                          rightTemplate: '总 100.0%',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontSize: 11,
+                            color: theme.colorScheme.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
@@ -2687,12 +3133,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               Positioned.fill(
                 child: Builder(
                   builder: (context) {
-                    final clipTop = systemPad.top +
-                        (_verticalScroll ? 0.0 : _typography.marginTop) +
-                        _extraTopPadding;
-                    final clipBottom = systemPad.bottom +
-                        (_verticalScroll ? 0.0 : _typography.marginBottom) +
-                        _extraBottomPadding;
+                    final clipTop = _pagedTopInset(context);
+                    final clipBottom = _pagedBottomInset(context);
                     return ClipRect(
                       clipper: _MarginClipper(
                         top: clipTop,
@@ -2791,6 +3233,93 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   },
                 ),
               ),
+            if (_activeHighlightMenu != null &&
+                _highlightMenuAnchorRects.isNotEmpty)
+              Positioned.fill(
+                child: Builder(
+                  builder: (context) {
+                    final activeHighlight = _activeHighlightMenu!;
+                    final clipTop = _pagedTopInset(context);
+                    final clipBottom = _pagedBottomInset(context);
+                    final barSize = HighlightActionBar.estimateSize();
+                    final barPos = computeFloatingBarPosition(
+                      highlightRects: _highlightMenuAnchorRects,
+                      containerSize: screenSize,
+                      barSize: barSize,
+                      safePadding: EdgeInsets.fromLTRB(
+                        0,
+                        clipTop,
+                        0,
+                        clipBottom,
+                      ),
+                    );
+                    final dropdownW = HighlightColorDropdown.width;
+                    final dropdownH = HighlightColorDropdown.estimatedHeight();
+                    final dropdownLeft = (barPos.dx +
+                            (barSize.width - dropdownW) / 2)
+                        .clamp(
+                          8.0,
+                          math.max(8.0, screenSize.width - dropdownW - 8.0),
+                        )
+                        .toDouble();
+                    final maxDropdownBottom =
+                        screenSize.height - clipBottom - 8.0;
+                    final belowTop = barPos.dy + barSize.height + 6.0;
+                    final aboveTop = math.max(
+                      clipTop + 8.0,
+                      barPos.dy - dropdownH - 6.0,
+                    );
+                    final dropdownTop = belowTop + dropdownH <= maxDropdownBottom
+                        ? belowTop
+                        : aboveTop;
+                    return Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Positioned(
+                          left: barPos.dx,
+                          top: barPos.dy,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {},
+                            child: HighlightActionBar(
+                              activeColor: activeHighlight.color,
+                              colorDropdownOpen: _highlightColorDropdownOpen,
+                              onEdit: () => unawaited(
+                                _editHighlightMenuNote(activeHighlight),
+                              ),
+                              onToggleColors: () => setState(() {
+                                _highlightColorDropdownOpen =
+                                    !_highlightColorDropdownOpen;
+                              }),
+                              onDelete: () => unawaited(
+                                _deleteHighlightFromMenu(activeHighlight),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (_highlightColorDropdownOpen)
+                          Positioned(
+                            left: dropdownLeft,
+                            top: dropdownTop,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () {},
+                              child: HighlightColorDropdown(
+                                activeColor: activeHighlight.color,
+                                onSelect: (color) => unawaited(
+                                  _changeHighlightMenuColor(
+                                    activeHighlight,
+                                    color,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ),
           ],
         ),
       ),
@@ -2821,7 +3350,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           if (!_showEntryOverlay && _effectiveEdgePaging) ...[
             Positioned(
               left: 0,
-              top: MediaQuery.paddingOf(context).top + kToolbarHeight,
+              top: _effectiveTopSystemInset(context) + kToolbarHeight,
               bottom: _bottomBarHeight + MediaQuery.paddingOf(context).bottom,
               width: _typography.marginLeft,
               child: GestureDetector(
@@ -2829,6 +3358,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 onTap: () {
                   if (_activeLookupSnapshot != null) {
                     _closeLookupPopup();
+                    return;
+                  }
+                  if (_activeHighlightMenu != null) {
+                    _closeHighlightMenu();
                     return;
                   }
                   if (_hasVisibleBodySelection) {
@@ -2848,7 +3381,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             ),
             Positioned(
               right: 0,
-              top: MediaQuery.paddingOf(context).top + kToolbarHeight,
+              top: _effectiveTopSystemInset(context) + kToolbarHeight,
               bottom: _bottomBarHeight + MediaQuery.paddingOf(context).bottom,
               width: _typography.marginRight,
               child: GestureDetector(
@@ -2856,6 +3389,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 onTap: () {
                   if (_activeLookupSnapshot != null) {
                     _closeLookupPopup();
+                    return;
+                  }
+                  if (_activeHighlightMenu != null) {
+                    _closeHighlightMenu();
                     return;
                   }
                   if (_hasVisibleBodySelection) {
@@ -2923,6 +3460,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         ],
       ),
       ),
+    ),
+    ),
     );
   }
 
@@ -3020,17 +3559,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getHideTranslations(),
         widget.repository.getTranslationQueueSize(),
         widget.repository.getQuickLookup(),
+        widget.repository.getCustomTheme(),
+        widget.repository.getTranslationBlockStyle(),
+        widget.repository.getStatusBarMode(),
+        widget.repository.getTopInfoPlacement(),
+        widget.repository.getBottomInfoLayout(),
+        widget.repository.getScrollInfoMode(),
       ]);
       if (!mounted) return;
       setState(() {
         _toolbarHideSeconds = values[0] as double;
         _volumePaging = values[1] as bool;
         _gestures = ReaderGestures.parse(values[2] as String?);
-        _themeId = values[3] as String;
+        _themeId = normalizeThemeId(values[3] as String);
         _brightness = values[4] as double;
         _doubleTapAction = values[5] as String;
-        _showTopInfo = values[6] as bool;
-        _showBottomInfo = values[7] as bool;
         _edgePaging = values[8] as bool;
         _edgeLeftNext = values[9] as bool;
         _translationMode = values[10] as bool;
@@ -3040,8 +3583,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _hideTranslations = values[14] as bool;
         _translationQueueSize = values[15] as int;
         _quickLookup = values[16] as bool;
+        _customTheme = values[17] as CustomThemeConfig;
+        _translationBlockStyle = values[18] as TranslationBlockStyle;
+        _statusBarMode = values[19] as StatusBarMode;
+        _topInfoPlacement = values[20] as TopInfoPlacement;
+        _bottomInfoLayout = values[21] as BottomInfoLayout;
+        _scrollInfoMode = values[22] as ScrollInfoMode;
         _interactionLoaded = true;
       });
+      _applySystemUiMode();
+      _syncPersistentHighlights();
       if (_typography.hyphenation) {
         _ensureHyphenatorLoaded();
       }
@@ -3159,28 +3710,309 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     }
   }
 
-  Color get _themeBackground {
-    final preset = readerThemePresets.firstWhere(
-      (item) => item.id == _themeId,
-      orElse: () => readerThemePresets.first,
+  void _applySystemUiMode() {
+    _systemStatusTimer?.cancel();
+    _systemStatusTimer = null;
+    if (_statusBarMode == StatusBarMode.native) {
+      unawaited(
+        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge).catchError(
+          (_) {},
+        ),
+      );
+      return;
+    }
+    unawaited(
+      SystemChrome.setEnabledSystemUIMode(
+        SystemUiMode.immersiveSticky,
+      ).catchError((_) {}),
     );
-    return Color(preset.background);
+    if (_statusBarMode == StatusBarMode.builtIn) {
+      unawaited(_refreshSystemStatus());
+      _systemStatusTimer = Timer.periodic(
+        const Duration(seconds: 30),
+        (_) => unawaited(_refreshSystemStatus()),
+      );
+    }
   }
 
-  Color get _originalColor {
-    final preset = readerThemePresets.firstWhere(
-      (item) => item.id == _themeId,
-      orElse: () => readerThemePresets.first,
-    );
-    return Color(preset.original);
+  Future<void> _refreshSystemStatus() async {
+    final snapshot = await _systemStatusService.read();
+    if (!mounted) return;
+    _systemStatus.value = snapshot;
   }
 
-  Color get _translationColor {
-    final preset = readerThemePresets.firstWhere(
-      (item) => item.id == _themeId,
-      orElse: () => readerThemePresets.first,
+  double _effectiveTopSystemInset(BuildContext context) {
+    if (_statusBarMode == StatusBarMode.builtIn) {
+      return math.max(26.0, MediaQuery.viewPaddingOf(context).top);
+    }
+    return MediaQuery.paddingOf(context).top;
+  }
+
+  double _pagedTopInset(BuildContext context) {
+    final topInfoReserve = !_verticalScroll &&
+            _topInfoPlacement == TopInfoPlacement.pageTop
+        ? 30.0
+        : 0.0;
+    return _effectiveTopSystemInset(context) +
+        topInfoReserve +
+        (_verticalScroll ? 0.0 : _typography.marginTop) +
+        _extraTopPadding;
+  }
+
+  double _pagedBottomInset(BuildContext context) {
+    final bottomInfoReserve = !_verticalScroll &&
+            _bottomInfoLayout != BottomInfoLayout.hidden &&
+            _bottomInfoLayout != BottomInfoLayout.builtInBar
+        ? 26.0
+        : 0.0;
+    return MediaQuery.paddingOf(context).bottom +
+        bottomInfoReserve +
+        (_verticalScroll ? 0.0 : _typography.marginBottom) +
+        _extraBottomPadding;
+  }
+
+  void _updateScrollProgress() {
+    final doc = _doc;
+    if (doc == null || _totalBlocks <= 0) return;
+    final positions = _itemPositionsListener.itemPositions.value;
+    if (positions.isEmpty) return;
+    ItemPosition? topPos;
+    for (final p in positions) {
+      if (p.itemTrailingEdge > 0) {
+        if (topPos == null || p.index < topPos.index) {
+          topPos = p;
+        }
+      }
+    }
+    topPos ??= positions.first;
+    final g = topPos.index.clamp(0, _totalBlocks - 1);
+    final (chIdx, blkIdx) = _factorizeIndex(g);
+    final chLen = doc.chapters[chIdx].blocks.length.clamp(1, 1 << 30);
+    final chapterRemainPct =
+        (((chLen - blkIdx) / chLen) * 100.0).clamp(0.0, 100.0).toDouble();
+    final totalPct =
+        (((g + 1) / _totalBlocks) * 100.0).clamp(0.0, 100.0).toDouble();
+    final next = (chapterRemainPct: chapterRemainPct, totalPct: totalPct);
+    if ((_scrollProgress.value.chapterRemainPct - next.chapterRemainPct).abs() >
+            0.05 ||
+        (_scrollProgress.value.totalPct - next.totalPct).abs() > 0.05) {
+      _scrollProgress.value = next;
+    }
+  }
+
+  void _updateScrollBookmarkTarget() {
+    final doc = _doc;
+    if (doc == null || _totalBlocks <= 0) return;
+    final positions = _itemPositionsListener.itemPositions.value;
+    if (positions.isEmpty) return;
+    final pickedGlobal = pickScrollBookmarkItemIndex(
+      positions.map(
+        (p) => ScrollVisibleItem(
+          index: p.index,
+          leadingEdge: p.itemLeadingEdge,
+          trailingEdge: p.itemTrailingEdge,
+        ),
+      ),
+      totalBlocks: _totalBlocks,
     );
-    return Color(preset.translation);
+    if (pickedGlobal == null) return;
+    final (chIdx, blkIdx) = _factorizeIndex(pickedGlobal);
+    final next = (chapter: chIdx, block: blkIdx);
+    if (_activeScrollBookmarkTarget.value != next) {
+      _activeScrollBookmarkTarget.value = next;
+    }
+  }
+
+  Widget _buildBuiltInStatusLeftWidget(
+    BuildContext context,
+    TextStyle? style,
+    ({double chapterRemainPct, double totalPct}) scrollProg,
+  ) {
+    if (!_verticalScroll && _bottomInfoLayout == BottomInfoLayout.builtInBar) {
+      final parts = _pagedProgressParts();
+      return _FixedSeparatorProgressRow(
+        leftText: parts.percentText,
+        leftTemplate: '100.0%',
+        rightText: parts.remainingText,
+        rightTemplate: '本章剩余 999 页',
+        style: style,
+      );
+    }
+    if (_verticalScroll && _scrollInfoMode == ScrollInfoMode.builtInBar) {
+      return _FixedSeparatorProgressRow(
+        leftText: '本章剩余 ${scrollProg.chapterRemainPct.toStringAsFixed(1)}%',
+        leftTemplate: '本章剩余 100.0%',
+        rightText: '总 ${scrollProg.totalPct.toStringAsFixed(1)}%',
+        rightTemplate: '总 100.0%',
+        style: style,
+      );
+    }
+    return const SizedBox.shrink();
+  }
+
+  ({int chapter, int block, int offset, String excerpt})?
+      _resolveCurrentBookmarkTarget() {
+    final doc = _doc;
+    if (doc == null || doc.chapters.isEmpty) return null;
+    if (!_verticalScroll) {
+      final pages = _pageCache[_chapterIndex];
+      if (pages != null && _pageIndex >= 0 && _pageIndex < pages.length) {
+        final page = pages[_pageIndex];
+        final nextPage =
+            _pageIndex + 1 < pages.length ? pages[_pageIndex + 1] : null;
+        final picked = pickPagedBookmarkEntry(page, nextPage: nextPage);
+        if (picked != null) {
+          final chBlocks = doc.chapters[_chapterIndex].blocks;
+          final rawExcerpt = picked.block.text.trim().isNotEmpty
+              ? picked.block.text.trim()
+              : (picked.index >= 0 && picked.index < chBlocks.length
+                    ? chBlocks[picked.index].text.trim()
+                    : picked.text.trim());
+          return (
+            chapter: _chapterIndex,
+            block: picked.index,
+            offset: picked.startOffset,
+            excerpt: rawExcerpt,
+          );
+        }
+      }
+      final loc = _captureLocator();
+      final chapter = loc.chapter.clamp(0, doc.chapters.length - 1);
+      final blocks = doc.chapters[chapter].blocks;
+      final blk = blocks.isEmpty ? 0 : loc.block.clamp(0, blocks.length - 1);
+      return (
+        chapter: chapter,
+        block: blk,
+        offset: loc.offset,
+        excerpt: blocks.isEmpty ? '' : blocks[blk].text.trim(),
+      );
+    }
+
+    if (_totalBlocks > 0) {
+      final positions = _itemPositionsListener.itemPositions.value;
+      final pickedGlobal = pickScrollBookmarkItemIndex(
+        positions.map(
+          (p) => ScrollVisibleItem(
+            index: p.index,
+            leadingEdge: p.itemLeadingEdge,
+            trailingEdge: p.itemTrailingEdge,
+          ),
+        ),
+        totalBlocks: _totalBlocks,
+      );
+      if (pickedGlobal != null) {
+        final (chIdx, blkIdx) = _factorizeIndex(pickedGlobal);
+        final blocks = doc.chapters[chIdx].blocks;
+        final safeBlk =
+            blocks.isEmpty ? 0 : blkIdx.clamp(0, blocks.length - 1);
+        return (
+          chapter: chIdx,
+          block: safeBlk,
+          offset: 0,
+          excerpt: blocks.isEmpty ? '' : blocks[safeBlk].text.trim(),
+        );
+      }
+    }
+
+    final cached = _activeScrollBookmarkTarget.value;
+    if (cached != null) {
+      final ch = cached.chapter.clamp(0, doc.chapters.length - 1);
+      final blocks = doc.chapters[ch].blocks;
+      final blk = blocks.isEmpty ? 0 : cached.block.clamp(0, blocks.length - 1);
+      return (
+        chapter: ch,
+        block: blk,
+        offset: 0,
+        excerpt: blocks.isEmpty ? '' : blocks[blk].text.trim(),
+      );
+    }
+
+    final loc = _captureLocator();
+    final chapter = loc.chapter.clamp(0, doc.chapters.length - 1);
+    final blocks = doc.chapters[chapter].blocks;
+    final blk = blocks.isEmpty ? 0 : loc.block.clamp(0, blocks.length - 1);
+    return (
+      chapter: chapter,
+      block: blk,
+      offset: loc.offset,
+      excerpt: blocks.isEmpty ? '' : blocks[blk].text.trim(),
+    );
+  }
+
+  ReaderBookmark? _currentMatchingBookmark() {
+    final target = _resolveCurrentBookmarkTarget();
+    if (target == null) return null;
+    return ReaderAnnotationRepository.findMatchingBookmark(
+      _bookmarks,
+      chapter: target.chapter,
+      minBlock: target.block,
+      maxBlock: target.block,
+    );
+  }
+
+  Future<void> _toggleCurrentBookmark() async {
+    final repo = widget.annotationRepository;
+    final doc = _doc;
+    if (repo == null || doc == null) return;
+    final existing = _currentMatchingBookmark();
+    if (existing != null) {
+      await repo.deleteBookmark(existing.id);
+      if (!mounted) return;
+      showAppToast(context, '已移除书签');
+      return;
+    }
+    final target = _resolveCurrentBookmarkTarget();
+    if (target == null) return;
+    final progress = _progress(
+      EpubLocator(chapter: target.chapter, paragraph: target.block),
+    );
+    await repo.addBookmark(
+      bookId: widget.book.id,
+      chapter: target.chapter,
+      block: target.block,
+      offset: target.offset,
+      chapterTitle: _resolveChapterTitle(doc, target.chapter, target.block),
+      excerpt: target.excerpt,
+      progress: progress,
+    );
+    if (!mounted) return;
+    showAppToast(context, '已添加书签');
+  }
+
+  AnchorColors _effectiveAnchorColors([BuildContext? context]) {
+    if (!_interactionLoaded && context != null) {
+      final inherited = Theme.of(context).extension<AnchorColors>();
+      if (inherited != null) return inherited;
+    }
+    return AnchorColors.fromPreset(
+      resolveActiveThemePreset(_themeId, _customTheme),
+    );
+  }
+
+  Color get _themeBackground => _effectiveAnchorColors().paper;
+
+  Color get _originalColor => _effectiveAnchorColors().ink;
+
+  Future<void> _openCustomThemeEditor([StateSetter? setSheetState]) async {
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => CustomThemeEditorPage(
+          initialConfig: _customTheme,
+          translationBlockStyle: _translationBlockStyle,
+          onSave: (config) async {
+            await widget.repository.setCustomTheme(config);
+            await widget.repository.setThemeId(customThemeId);
+            if (!mounted) return;
+            setState(() {
+              _customTheme = config;
+              _themeId = customThemeId;
+            });
+            setSheetState?.call(() {});
+          },
+          onReset: widget.repository.resetCustomTheme,
+        ),
+      ),
+    );
   }
 
   void _ensureHyphenatorLoaded() {
@@ -3275,14 +4107,19 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                             ReaderReadingSettingsSection(
                               themeId: _themeId,
                               onThemeChanged: (id) async {
-                                setState(() => _themeId = id);
+                                final normalized = normalizeThemeId(id);
+                                setState(() => _themeId = normalized);
                                 setSheetState(() {});
-                                await widget.repository.setThemeId(id);
+                                await widget.repository.setThemeId(normalized);
                               },
+                              customTheme: _customTheme,
+                              onEditCustomTheme: () =>
+                                  _openCustomThemeEditor(setSheetState),
                               typography: _typography,
                               onTypographyChanged: (next) async {
+                                final future = _updateTypography(next);
                                 setSheetState(() {});
-                                await _updateTypography(next);
+                                await future;
                               },
                               fontSize: _fontSize,
                               onFontSizeChanged: (next) async {
@@ -3323,21 +4160,44 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                 }
                                 await widget.repository.setBrightness(value);
                               },
-                              showTopInfo: _showTopInfo,
-                              onShowTopInfoChanged: (value) async {
-                                setState(() => _showTopInfo = value);
+                              statusBarMode: _statusBarMode,
+                              onStatusBarModeChanged: (mode) async {
+                                setState(() => _statusBarMode = mode);
                                 setSheetState(() {});
-                                await widget.repository.setShowTopInfo(value);
+                                _applySystemUiMode();
+                                await widget.repository.setStatusBarMode(mode);
                               },
-                              showBottomInfo: _showBottomInfo,
-                              onShowBottomInfoChanged: (value) async {
-                                setState(() => _showBottomInfo = value);
+                              topInfoPlacement: _topInfoPlacement,
+                              onTopInfoPlacementChanged: (placement) async {
+                                setState(() {
+                                  _topInfoPlacement = placement;
+                                });
                                 setSheetState(() {});
-                                await widget.repository.setShowBottomInfo(value);
+                                await widget.repository.setTopInfoPlacement(
+                                  placement,
+                                );
+                              },
+                              bottomInfoLayout: _bottomInfoLayout,
+                              onBottomInfoLayoutChanged: (layout) async {
+                                setState(() {
+                                  _bottomInfoLayout = layout;
+                                });
+                                setSheetState(() {});
+                                await widget.repository.setBottomInfoLayout(
+                                  layout,
+                                );
+                              },
+                              scrollInfoMode: _scrollInfoMode,
+                              onScrollInfoModeChanged: (mode) async {
+                                setState(() => _scrollInfoMode = mode);
+                                setSheetState(() {});
+                                await widget.repository.setScrollInfoMode(mode);
                               },
                               verticalScroll: _verticalScroll,
-                              onVerticalScrollChanged: (_) async {
-                                await _toggleFlow();
+                              onVerticalScrollChanged: (nextScroll) async {
+                                if (nextScroll != _verticalScroll) {
+                                  await _toggleFlow();
+                                }
                                 setSheetState(() {});
                               },
                               volumePaging: _volumePaging,
@@ -3380,8 +4240,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                               verticalScroll: _verticalScroll,
                               keepTranslationTogether: _keepTogether,
                               onChanged: (settings) {
+                                unawaited(_updateTypography(settings));
                                 setSheetState(() {});
-                                _updateTypography(settings);
                               },
                               onKeepTranslationTogetherChanged: (value) async {
                                 setState(() => _keepTogether = value);
@@ -3428,6 +4288,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                 setSheetState(() {});
                                 await widget.repository
                                     .setDoubleTapAction(action);
+                              },
+                              translationBlockStyle: _translationBlockStyle,
+                              onTranslationBlockStyleChanged: (style) async {
+                                setState(() => _translationBlockStyle = style);
+                                setSheetState(() {});
+                                await widget.repository
+                                    .setTranslationBlockStyle(style);
                               },
                               onClearBookCache: () async {
                                 await widget.translationService
@@ -3499,6 +4366,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       bookAuthor: _bookAuthor,
       activeIndex: activeIndex,
       isOpen: _tocOpen,
+      selectedTab: _drawerTab,
+      onTabChanged: (tab) => setState(() => _drawerTab = tab),
+      bookmarks: _bookmarks,
+      highlights: _highlights,
       onSelect: (tocIndex, entry) {
         Navigator.of(context).maybePop();
         setState(() => _tocOpen = false);
@@ -3512,10 +4383,70 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           tocTitleOverride: entry.title,
         );
       },
+      onSelectBookmark: (bookmark) {
+        Navigator.of(context).maybePop();
+        setState(() => _tocOpen = false);
+        _jumpToLocator(
+          ReadingLocator(
+            chapter: bookmark.chapter,
+            block: bookmark.block,
+            offset: bookmark.offset,
+          ),
+        );
+      },
+      onDeleteBookmark: (bookmark) async {
+        final confirmed = await _confirmDelete(
+          title: '删除书签',
+          content: '确认删除这条书签吗？',
+        );
+        if (!confirmed || !mounted) return;
+        await widget.annotationRepository?.deleteBookmark(bookmark.id);
+        if (!mounted) return;
+        showAppToast(context, '已删除书签');
+      },
+      onSelectHighlight: (highlight) {
+        Navigator.of(context).maybePop();
+        setState(() => _tocOpen = false);
+        _jumpToLocator(
+          ReadingLocator(
+            chapter: highlight.chapter,
+            block: highlight.startBlock,
+            offset: highlight.startOffset,
+          ),
+        );
+      },
+      onEditHighlightNote: (highlight) async {
+        final result = await Navigator.of(context).push<WordNoteEditResult>(
+          MaterialPageRoute<WordNoteEditResult>(
+            builder: (_) => WordNotePage(
+              word: highlight.selectedText,
+              initialNote: highlight.note,
+              initialTimestamp: highlight.updatedAt,
+              returnDetailedResult: true,
+            ),
+          ),
+        );
+        if (!mounted || result == null) return;
+        await widget.annotationRepository?.updateHighlightNote(
+          highlight.id,
+          result.text,
+          timestamp: result.timestamp,
+        );
+        if (!mounted) return;
+        showAppToast(context, '阅读笔记已更新');
+      },
+      onDeleteHighlight: (highlight) async {
+        final confirmed = await _confirmDelete(
+          title: '删除阅读笔记',
+          content: '确认删除该高亮与阅读笔记吗？此操作无法撤销。',
+        );
+        if (!confirmed || !mounted) return;
+        await widget.annotationRepository?.deleteHighlight(highlight.id);
+        if (!mounted) return;
+        showAppToast(context, '已删除高亮与笔记');
+      },
     );
   }
-
-
 
   Widget _buildBottomBar(ThemeData theme, EpubDocument? doc) {
     void placeholder(String name) {
@@ -3530,7 +4461,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [
           IconButton(
-            tooltip: '目录',
+            tooltip: '目录 / 书签 / 阅读笔记',
             onPressed: doc == null
                 ? null
                 : () {
@@ -3542,9 +4473,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             icon: const Icon(Icons.list),
           ),
           IconButton(
-            tooltip: '书签/笔记',
-            onPressed: () => placeholder('书签/笔记'),
-            icon: const Icon(Icons.bookmark_border),
+            tooltip: '阅读设置',
+            onPressed: () => unawaited(_showReaderSettings()),
+            icon: const Icon(Icons.settings_outlined),
           ),
           IconButton(
             tooltip: '快速翻页',
@@ -3561,14 +4492,61 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
   }
 
-  String _backgroundProgress() {
+  ({String percentText, String remainingText}) _pagedProgressParts() {
     final total = _totalPages <= 0 ? 1 : _totalPages;
     final percent = (_bookIndex + 1) / total * 100;
     final chapterPages = _currentChapterCount;
     final remaining = chapterPages == 0
         ? 0
         : (chapterPages - _pageIndex - 1).clamp(0, chapterPages);
-    return '${percent.toStringAsFixed(1)}% · 本章剩余 $remaining 页';
+    return (
+      percentText: '${percent.toStringAsFixed(1)}%',
+      remainingText: '本章剩余 $remaining 页',
+    );
+  }
+
+  Widget _buildPagedBottomInfo(ThemeData theme) {
+    final parts = _pagedProgressParts();
+    final style = theme.textTheme.bodySmall?.copyWith(
+      fontSize: 13,
+      color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    switch (_bottomInfoLayout) {
+      case BottomInfoLayout.splitEdges:
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(parts.percentText, style: style),
+            Text(parts.remainingText, style: style),
+          ],
+        );
+      case BottomInfoLayout.centered:
+      case BottomInfoLayout.hidden:
+      case BottomInfoLayout.builtInBar:
+        return Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 56,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(parts.percentText, style: style),
+                ),
+              ),
+              Text(' · ', style: style),
+              SizedBox(
+                width: 112,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(parts.remainingText, style: style),
+                ),
+              ),
+            ],
+          ),
+        );
+    }
   }
 
 
@@ -3718,7 +4696,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Widget _buildScroll(EpubDocument doc, ThemeData theme) {
     return Padding(
       padding: EdgeInsets.only(
-        top: MediaQuery.paddingOf(context).top + _extraTopPadding,
+        top: _effectiveTopSystemInset(context) + _extraTopPadding,
         bottom: MediaQuery.paddingOf(context).bottom + _extraBottomPadding,
       ),
       child: LayoutBuilder(
@@ -3762,9 +4740,20 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           });
           return NotificationListener<ScrollNotification>(
             onNotification: (notification) {
+              if (notification is ScrollStartNotification) {
+                _scrollDragging = true;
+                _scrollJitterFilter.reset();
+              }
               _onScroll();
               if (notification is UserScrollNotification) {
                 _pinnedTocIndex = null;
+              }
+              if (notification is ScrollUpdateNotification &&
+                  _activeHighlightMenu != null) {
+                final delta = notification.scrollDelta;
+                if (delta != null && delta.abs() > 2.0) {
+                  _closeHighlightMenu();
+                }
               }
               if (notification is ScrollUpdateNotification &&
                   _verticalScroll &&
@@ -3775,6 +4764,26 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   _scrollVisualShiftY.value -= delta;
                 }
               } else if (notification is ScrollEndNotification) {
+                _scrollDragging = false;
+                _scrollJitterFilter.reset();
+                _lastScrollMetricsMs = 0;
+                _updateScrollProgress();
+                _updateScrollBookmarkTarget();
+                final locator = _captureLocator();
+                if (locator.chapter != _chapterIndex) {
+                  final currentDoc = _doc;
+                  _pinnedTocIndex = null;
+                  setState(() {
+                    _chapterIndex = locator.chapter;
+                    if (currentDoc != null) {
+                      _chapterTitle = _resolveChapterTitle(
+                        currentDoc,
+                        locator.chapter,
+                        locator.block,
+                      );
+                    }
+                  });
+                }
                 if (_dragSelection != null && !_isActivelySelecting) {
                   _scheduleSelectionBarRefresh();
                 }
@@ -3800,7 +4809,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   left: _typography.marginLeft,
                   right: _typography.marginRight,
                 ),
-                physics: const _ReaderScrollPhysics(),
+                physics: _ReaderScrollPhysics(
+                  jitterFilter: _scrollJitterFilter,
+                  devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+                ),
               itemBuilder: (context, globalIndex) {
                 if (globalIndex >= _totalBlocks) {
                   return Padding(
@@ -3886,7 +4898,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       wordSpacing: _typography.wordSpacingEm * _fontSize,
       color: block.colorValue == null
           ? _originalColor
-          : Color(block.colorValue!),
+          : adaptTextColorForBackground(
+              Color(block.colorValue!),
+              _themeBackground,
+              _originalColor,
+            ),
     );
     final align = _alignForBlock(block);
     final baseOrder = _globalBlockIndex(chapter.index, index) * 256;
@@ -4269,48 +5285,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             ),
           ),
           if (translation != null && showTranslation && !_hideTranslations)
-            Container(
-              width: double.infinity,
+            _buildTranslationContainer(
+              theme: theme,
+              text: translation,
+              translationKey: locator.encode(),
               margin: const EdgeInsets.only(top: 6),
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest,
-                border: Border(
-                  left: BorderSide(width: 3, color: theme.colorScheme.primary),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _TranslationText(
-                    text: translation,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      height: 1.6,
-                      fontFamily: _readerFontFamily,
-                      color: _translationColor,
-                    ),
-                    onTap: () {
-                      if (_activeLookupSnapshot != null) {
-                        _closeLookupPopup();
-                        return;
-                      }
-                      if (_hasVisibleBodySelection) {
-                        _clearHighlights();
-                        return;
-                      }
-                      if (_dragSelection != null) {
-                        _clearHighlights();
-                      }
-                      unawaited(_retranslate(locator, block.text));
-                    },
-                  ),
-                  if (_retranslateBusy.contains(locator.encode()))
-                    const Padding(
-                      padding: EdgeInsets.only(top: 6),
-                      child: LinearProgressIndicator(minHeight: 2),
-                    ),
-                ],
-              ),
+              onRetranslate: () => unawaited(_retranslate(locator, block.text)),
             ),
           if (busy && showBusy && translation == null)
             const Padding(
@@ -4468,7 +5449,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           text: runText,
           recognizer: recognizer,
           style: TextStyle(
-            color: AnchorColors.of(context).brand,
+            color: theme.colorScheme.primary,
             decoration: TextDecoration.underline,
             fontWeight:
                 inline.bold ? _typography.effectiveBoldFontWeight : null,
@@ -4584,7 +5565,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           text: entry.text,
           recognizer: recognizer,
           style: TextStyle(
-            color: href != null ? AnchorColors.of(context).brand : null,
+            color: href != null ? _effectiveAnchorColors(context).brand : null,
             fontWeight:
                 run.bold ? _typography.effectiveBoldFontWeight : null,
             fontVariations:
@@ -4617,12 +5598,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         final leftMargin = _typography.marginLeft;
         final rightMargin = _typography.marginRight;
         final width = constraints.maxWidth - leftMargin - rightMargin;
-        final topInset = MediaQuery.paddingOf(context).top +
-            _typography.marginTop +
-            _extraTopPadding;
-        final bottomInset = MediaQuery.paddingOf(context).bottom +
-            _typography.marginBottom +
-            _extraBottomPadding;
+        final topInset = _pagedTopInset(context);
+        final bottomInset = _pagedBottomInset(context);
         final height = constraints.maxHeight - topInset - bottomInset;
         _lastPagingWidth = width;
         _lastPagingHeight = height;
@@ -4651,9 +5628,22 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           }
           _bookIndex = _globalIndex(_chapterIndex, _pageIndex);
           _createPageController(_bookIndex.clamp(0, _totalPages - 1));
-          for (final neighbour in [_chapterIndex - 1, _chapterIndex + 1]) {
-            _prefetch(doc, theme, neighbour);
-          }
+          unawaited(
+            _prefetch(
+              doc,
+              theme,
+              _chapterIndex + 1,
+              delay: const Duration(milliseconds: 350),
+            ),
+          );
+          unawaited(
+            _prefetch(
+              doc,
+              theme,
+              _chapterIndex - 1,
+              delay: const Duration(milliseconds: 700),
+            ),
+          );
         } else {
           _ensureChapter(doc, theme, _chapterIndex);
         }
@@ -4697,6 +5687,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             final location = _locate(index);
             if (location == null) return;
             setState(() {
+              _closeHighlightMenu(notify: false);
               _bookIndex = index;
               _chapterIndex = location.chapter;
               _pageIndex = location.page;
@@ -4729,7 +5720,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             if (location == null) return const SizedBox.shrink();
             final pages = _pageCache[location.chapter];
             if (pages == null || location.page >= pages.length) {
-              _prefetch(doc, theme, location.chapter);
+              unawaited(
+                _prefetch(
+                  doc,
+                  theme,
+                  location.chapter,
+                  delay: Duration.zero,
+                ),
+              );
               return const _LoadingIndicator();
             }
             final page = pages[location.page];
@@ -4855,7 +5853,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return pages;
   }
 
-  Future<void> _prefetch(EpubDocument doc, ThemeData theme, int chapter) async {
+  Future<void> _prefetch(
+    EpubDocument doc,
+    ThemeData theme,
+    int chapter, {
+    Duration delay = const Duration(milliseconds: 220),
+  }) async {
     if (chapter < 0 || chapter >= doc.chapters.length) return;
     if (_gestureActive || _modalOpen) {
       _deferredPrefetch.add(chapter);
@@ -4865,8 +5868,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       return;
     }
     _prefetching.add(chapter);
-    await Future<void>.delayed(Duration.zero);
-    if (!mounted) return;
+    final revisionAtStart = _pagingRevision;
+    await Future<void>.delayed(delay);
+    if (!mounted || revisionAtStart != _pagingRevision) {
+      _prefetching.remove(chapter);
+      return;
+    }
+    if (_gestureActive || _modalOpen) {
+      _prefetching.remove(chapter);
+      _deferredPrefetch.add(chapter);
+      return;
+    }
     final oldGlobal = _bookIndex;
     _ensureChapter(doc, theme, chapter);
     _prefetching.remove(chapter);
@@ -4896,19 +5908,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         });
       }
     }
-  }
-
-  int _localPageForBlock(int chapter, int block) {
-    final pages = _pageCache[chapter];
-    if (pages == null || pages.isEmpty) return 0;
-    for (var i = 0; i < pages.length; i++) {
-      for (final entry in pages[i].entries) {
-        if (!entry.translation && entry.index == block) {
-          return i;
-        }
-      }
-    }
-    return 0;
   }
 
   TextAlign _alignForBlock(EpubBlock block) =>
@@ -4979,7 +5978,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       fontFamily: _readerFontFamily ?? block.fontFamily,
       letterSpacing: _typography.letterSpacingEm * _fontSize,
       wordSpacing: _typography.wordSpacingEm * _fontSize,
-      color: block.colorValue == null ? null : Color(block.colorValue!),
+      color: block.colorValue == null
+          ? null
+          : adaptTextColorForBackground(
+              Color(block.colorValue!),
+              _themeBackground,
+              _originalColor,
+            ),
     );
     if (block.type == EpubBlockType.heading) {
       return scaled.copyWith(
@@ -5162,32 +6167,40 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
   }
 
-  Widget _cellTranslationBox({
+  Widget _buildTranslationContainer({
     required ThemeData theme,
-    required String translation,
+    required String text,
     required String translationKey,
+    required EdgeInsetsGeometry margin,
+    required EdgeInsetsGeometry padding,
     required VoidCallback onRetranslate,
-    double topMargin = 6.0,
+    bool compact = false,
   }) {
+    final colors =
+        theme.extension<AnchorColors>() ?? _effectiveAnchorColors(context);
+    final baseStyle = (theme.textTheme.bodyMedium ?? const TextStyle()).copyWith(
+      height: 1.6,
+      fontFamily: _readerFontFamily,
+    );
     return Container(
       width: double.infinity,
-      margin: EdgeInsets.only(top: topMargin),
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
-        border: Border(
-          left: BorderSide(width: 3, color: theme.colorScheme.primary),
-        ),
+      margin: margin,
+      padding: padding,
+      decoration: buildTranslationBlockDecoration(
+        style: _translationBlockStyle,
+        theme: theme,
+        colors: colors,
+        compact: compact,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _TranslationText(
-            text: translation,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              height: 1.6,
-              fontFamily: _readerFontFamily,
-              color: _translationColor,
+            text: text,
+            style: buildTranslationTextStyle(
+              style: _translationBlockStyle,
+              baseStyle: baseStyle,
+              colors: colors,
             ),
             onTap: () {
               if (_activeLookupSnapshot != null) {
@@ -5214,55 +6227,38 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
   }
 
+  Widget _cellTranslationBox({
+    required ThemeData theme,
+    required String translation,
+    required String translationKey,
+    required VoidCallback onRetranslate,
+    double topMargin = 6.0,
+  }) {
+    return _buildTranslationContainer(
+      theme: theme,
+      text: translation,
+      translationKey: translationKey,
+      margin: EdgeInsets.only(top: topMargin),
+      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+      onRetranslate: onRetranslate,
+      compact: true,
+    );
+  }
+
   Widget _pagedEntry(EpubChapter chapter, PagedEntry entry, ThemeData theme) {
     if (entry.translation) {
       if (_hideTranslations) return const SizedBox.shrink();
-      return Container(
-        width: double.infinity,
+      return _buildTranslationContainer(
+        theme: theme,
+        text: entry.text,
+        translationKey: 'canvas:${chapter.index}:${entry.index}',
         margin: const EdgeInsets.only(top: 4, bottom: 10),
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-        decoration: BoxDecoration(
-          color: theme.colorScheme.surfaceContainerHighest,
-          border: Border(
-            left: BorderSide(width: 3, color: theme.colorScheme.primary),
+        onRetranslate: () => unawaited(
+          _retranslate(
+            EpubLocator(chapter: chapter.index, paragraph: entry.index),
+            entry.block.text,
           ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _TranslationText(
-              text: entry.text,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                height: 1.6,
-                fontFamily: _readerFontFamily,
-                color: _translationColor,
-              ),
-              onTap: () {
-                if (_activeLookupSnapshot != null) {
-                  _closeLookupPopup();
-                  return;
-                }
-                if (_hasVisibleBodySelection) {
-                  _clearHighlights();
-                  return;
-                }
-                if (_dragSelection != null) {
-                  _clearHighlights();
-                }
-                unawaited(
-                  _retranslate(
-                    EpubLocator(chapter: chapter.index, paragraph: entry.index),
-                    entry.block.text,
-                  ),
-                );
-              },
-            ),
-            if (_retranslateBusy.contains('canvas:${chapter.index}:${entry.index}'))
-              const Padding(
-                padding: EdgeInsets.only(top: 6),
-                child: LinearProgressIndicator(minHeight: 2),
-              ),
-          ],
         ),
       );
     }
@@ -5393,11 +6389,33 @@ class _TranslationText extends StatelessWidget {
 
 
 class _ReaderScrollPhysics extends ClampingScrollPhysics {
-  const _ReaderScrollPhysics({super.parent});
+  const _ReaderScrollPhysics({
+    super.parent,
+    this.jitterFilter,
+    this.devicePixelRatio = 1.0,
+  });
+
+  final ScrollJitterFilter? jitterFilter;
+  final double devicePixelRatio;
 
   @override
   _ReaderScrollPhysics applyTo(ScrollPhysics? ancestor) {
-    return _ReaderScrollPhysics(parent: buildParent(ancestor));
+    return _ReaderScrollPhysics(
+      parent: buildParent(ancestor),
+      jitterFilter: jitterFilter,
+      devicePixelRatio: devicePixelRatio,
+    );
+  }
+
+  @override
+  double applyPhysicsToUserOffset(ScrollMetrics position, double offset) {
+    final filtered = jitterFilter?.filter(
+          offset,
+          devicePixelRatio: devicePixelRatio,
+        ) ??
+        offset;
+    if (filtered == 0.0) return 0.0;
+    return super.applyPhysicsToUserOffset(position, filtered);
   }
 
   @override
@@ -6574,6 +7592,8 @@ class _WordPopupState extends State<_WordPopup> {
           _offset!.dy.clamp(minY, maxY),
         );
 
+        final popupRadius =
+            (AnchorColors.of(context).cardRadius * 0.7).clamp(6.0, 16.0);
         return Stack(
           children: [
             Positioned(
@@ -6584,7 +7604,7 @@ class _WordPopupState extends State<_WordPopup> {
               child: Container(
                 decoration: BoxDecoration(
                   color: theme.colorScheme.surface,
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(popupRadius),
                   border: Border.all(color: theme.colorScheme.outlineVariant),
                   boxShadow: [
                     BoxShadow(
@@ -6594,7 +7614,7 @@ class _WordPopupState extends State<_WordPopup> {
                   ],
                 ),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(popupRadius),
                   child: Column(
                     children: [
                       GestureDetector(
@@ -6927,6 +7947,214 @@ class _WordPopupState extends State<_WordPopup> {
   }
 }
 
+class _FixedSeparatorProgressRow extends StatelessWidget {
+  const _FixedSeparatorProgressRow({
+    required this.leftText,
+    required this.leftTemplate,
+    required this.rightText,
+    required this.rightTemplate,
+    required this.style,
+  });
+
+  final String leftText;
+  final String leftTemplate;
+  final String rightText;
+  final String rightTemplate;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final effectiveStyle = (style ?? const TextStyle()).copyWith(
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Stack(
+          alignment: Alignment.centerRight,
+          children: [
+            Opacity(
+              opacity: 0,
+              child: Text(leftTemplate, style: effectiveStyle),
+            ),
+            Text(leftText, style: effectiveStyle),
+          ],
+        ),
+        Text(' · ', style: effectiveStyle),
+        Stack(
+          alignment: Alignment.centerLeft,
+          children: [
+            Opacity(
+              opacity: 0,
+              child: Text(rightTemplate, style: effectiveStyle),
+            ),
+            Text(rightText, style: effectiveStyle),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _BuiltInStatusBar extends StatelessWidget {
+  const _BuiltInStatusBar({
+    required this.backgroundColor,
+    required this.height,
+    required this.leftBuilder,
+    required this.scrollProgress,
+    required this.status,
+  });
+
+  final Color backgroundColor;
+  final double height;
+  final Widget Function(
+    BuildContext context,
+    TextStyle? style,
+    ({double chapterRemainPct, double totalPct}) scrollProg,
+  ) leftBuilder;
+  final ValueListenable<({double chapterRemainPct, double totalPct})>
+      scrollProgress;
+  final ValueListenable<SystemStatusSnapshot> status;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final fg = theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.72);
+    final textStyle = theme.textTheme.labelSmall?.copyWith(
+      color: fg,
+      fontSize: 11.5,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return IgnorePointer(
+      child: Container(
+        height: height,
+        color: backgroundColor,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        alignment: Alignment.center,
+        child: Row(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: ValueListenableBuilder<
+                      ({double chapterRemainPct, double totalPct})>(
+                    valueListenable: scrollProgress,
+                    builder: (context, prog, _) =>
+                        leftBuilder(context, textStyle, prog),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            ValueListenableBuilder<SystemStatusSnapshot>(
+              valueListenable: status,
+              builder: (context, snap, _) => Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(snap.timeText, style: textStyle),
+                  if (snap.batteryLevel >= 0) ...[
+                    const SizedBox(width: 8),
+                    _ThemeBatteryIcon(
+                      level: snap.batteryLevel,
+                      charging: snap.charging,
+                      color: fg,
+                    ),
+                    const SizedBox(width: 4),
+                    Text('${snap.batteryLevel}%', style: textStyle),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ThemeBatteryIcon extends StatelessWidget {
+  const _ThemeBatteryIcon({
+    required this.level,
+    required this.charging,
+    required this.color,
+  });
+
+  final int level;
+  final bool charging;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 20,
+      height: 11,
+      child: CustomPaint(
+        painter: _BatteryPainter(
+          level: level,
+          charging: charging,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
+class _BatteryPainter extends CustomPainter {
+  const _BatteryPainter({
+    required this.level,
+    required this.charging,
+    required this.color,
+  });
+
+  final int level;
+  final bool charging;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final bodyRect = Rect.fromLTWH(0.5, 0.5, size.width - 3.5, size.height - 1);
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(bodyRect, const Radius.circular(2)),
+      stroke,
+    );
+    final tipRect = Rect.fromLTWH(
+      size.width - 2.3,
+      size.height * 0.28,
+      1.8,
+      size.height * 0.44,
+    );
+    canvas.drawRect(tipRect, Paint()..color = color);
+
+    final fraction = (level / 100).clamp(0.0, 1.0);
+    final innerWidth = (bodyRect.width - 3.0) * fraction;
+    if (innerWidth > 0.5) {
+      final fillRect = Rect.fromLTWH(
+        bodyRect.left + 1.5,
+        bodyRect.top + 1.5,
+        innerWidth,
+        bodyRect.height - 3.0,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(fillRect, const Radius.circular(1)),
+        Paint()..color = charging ? color : color.withValues(alpha: 0.85),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_BatteryPainter oldDelegate) =>
+      oldDelegate.level != level ||
+      oldDelegate.charging != charging ||
+      oldDelegate.color != color;
+}
+
 class _TocDrawer extends StatefulWidget {
   const _TocDrawer({
     required this.doc,
@@ -6934,7 +8162,16 @@ class _TocDrawer extends StatefulWidget {
     required this.bookAuthor,
     required this.activeIndex,
     required this.isOpen,
+    required this.selectedTab,
+    required this.onTabChanged,
+    required this.bookmarks,
+    required this.highlights,
     required this.onSelect,
+    required this.onSelectBookmark,
+    required this.onDeleteBookmark,
+    required this.onSelectHighlight,
+    required this.onEditHighlightNote,
+    required this.onDeleteHighlight,
   });
 
   final EpubDocument doc;
@@ -6942,15 +8179,28 @@ class _TocDrawer extends StatefulWidget {
   final String bookAuthor;
   final int activeIndex;
   final bool isOpen;
+  final int selectedTab;
+  final ValueChanged<int> onTabChanged;
+  final List<ReaderBookmark> bookmarks;
+  final List<TextHighlight> highlights;
   final void Function(int index, EpubTocEntry entry) onSelect;
+  final ValueChanged<ReaderBookmark> onSelectBookmark;
+  final ValueChanged<ReaderBookmark> onDeleteBookmark;
+  final ValueChanged<TextHighlight> onSelectHighlight;
+  final ValueChanged<TextHighlight> onEditHighlightNote;
+  final ValueChanged<TextHighlight> onDeleteHighlight;
 
   @override
   State<_TocDrawer> createState() => _TocDrawerState();
 }
 
+enum _ReadingNoteSortField { time, chapter }
+
 class _TocDrawerState extends State<_TocDrawer> {
   static const double _itemExtent = 50.0;
   final ScrollController _controller = ScrollController();
+  _ReadingNoteSortField _noteSortField = _ReadingNoteSortField.time;
+  bool _noteSortDescending = true;
 
   @override
   void initState() {
@@ -6962,7 +8212,8 @@ class _TocDrawerState extends State<_TocDrawer> {
   void didUpdateWidget(covariant _TocDrawer oldWidget) {
     super.didUpdateWidget(oldWidget);
     if ((!oldWidget.isOpen && widget.isOpen) ||
-        oldWidget.activeIndex != widget.activeIndex) {
+        oldWidget.activeIndex != widget.activeIndex ||
+        (oldWidget.selectedTab != 0 && widget.selectedTab == 0)) {
       _scheduleCenterScroll();
     }
   }
@@ -6974,7 +8225,11 @@ class _TocDrawerState extends State<_TocDrawer> {
   }
 
   void _scheduleCenterScroll() {
-    if (widget.activeIndex < 0 || widget.doc.toc.isEmpty) return;
+    if (widget.selectedTab != 0 ||
+        widget.activeIndex < 0 ||
+        widget.doc.toc.isEmpty) {
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_controller.hasClients) return;
       final pos = _controller.position;
@@ -6984,6 +8239,26 @@ class _TocDrawerState extends State<_TocDrawer> {
           (widget.activeIndex * _itemExtent - (viewport - _itemExtent) / 2)
               .clamp(pos.minScrollExtent, pos.maxScrollExtent);
       _controller.jumpTo(target);
+    });
+  }
+
+  String _formatDate(DateTime dt) {
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$y-$m-$d $hh:$mm';
+  }
+
+  void _toggleNoteSort(_ReadingNoteSortField field) {
+    setState(() {
+      if (_noteSortField == field) {
+        _noteSortDescending = !_noteSortDescending;
+      } else {
+        _noteSortField = field;
+        _noteSortDescending = field == _ReadingNoteSortField.time;
+      }
     });
   }
 
@@ -7023,69 +8298,297 @@ class _TocDrawerState extends State<_TocDrawer> {
                       ),
                     ),
                   ],
-                  const SizedBox(height: 8),
-                  Text(
-                    '目录 · ${toc.length} 节',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                    ),
+                  const SizedBox(height: 10),
+                  CompactOptionRow<int>(
+                    items: [
+                      CompactOptionItem(
+                        value: 0,
+                        label: toc.isEmpty ? '目录' : '目录 (${toc.length})',
+                      ),
+                      CompactOptionItem(
+                        value: 1,
+                        label: widget.bookmarks.isEmpty
+                            ? '书签'
+                            : '书签 (${widget.bookmarks.length})',
+                      ),
+                      CompactOptionItem(
+                        value: 2,
+                        label: widget.highlights.isEmpty
+                            ? '阅读笔记'
+                            : '阅读笔记 (${widget.highlights.length})',
+                      ),
+                    ],
+                    selectedValue: widget.selectedTab,
+                    onSelected: widget.onTabChanged,
                   ),
                 ],
               ),
             ),
             const Divider(height: 1),
             Expanded(
-              child: ListView.builder(
-                controller: _controller,
-                itemExtent: _itemExtent,
-                itemCount: toc.length,
-                itemBuilder: (context, index) {
-                  final entry = toc[index];
-                  final active = index == widget.activeIndex;
-                  final indent = 16.0 + entry.depth.clamp(0, 3) * 16.0;
-                  return InkWell(
-                    onTap: () => widget.onSelect(index, entry),
-                    child: Container(
-                      height: _itemExtent,
-                      decoration: BoxDecoration(
-                        color: active
-                            ? scheme.primaryContainer.withValues(alpha: 0.45)
-                            : null,
-                        border: active
-                            ? Border(
-                                left: BorderSide(
-                                  width: 3,
-                                  color: scheme.primary,
-                                ),
-                              )
-                            : null,
-                      ),
-                      padding: EdgeInsets.fromLTRB(
-                        active ? indent - 3 : indent,
-                        0,
-                        16,
-                        0,
-                      ),
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        entry.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          height: 1.25,
-                          color: active ? scheme.primary : scheme.onSurface,
-                          fontWeight:
-                              active ? FontWeight.w600 : FontWeight.w400,
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
+              child: switch (widget.selectedTab) {
+                1 => _buildBookmarksTab(theme, scheme),
+                2 => _buildHighlightsTab(theme, scheme),
+                _ => _buildTocTab(theme, scheme, toc),
+              },
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildTocTab(
+    ThemeData theme,
+    ColorScheme scheme,
+    List<EpubTocEntry> toc,
+  ) {
+    return ListView.builder(
+      controller: _controller,
+      itemExtent: _itemExtent,
+      itemCount: toc.length,
+      itemBuilder: (context, index) {
+        final entry = toc[index];
+        final active = index == widget.activeIndex;
+        final indent = 16.0 + entry.depth.clamp(0, 3) * 16.0;
+        return InkWell(
+          onTap: () => widget.onSelect(index, entry),
+          child: Container(
+            height: _itemExtent,
+            decoration: BoxDecoration(
+              color: active
+                  ? scheme.primaryContainer.withValues(alpha: 0.45)
+                  : null,
+              border: active
+                  ? Border(
+                      left: BorderSide(
+                        width: 3,
+                        color: scheme.primary,
+                      ),
+                    )
+                  : null,
+            ),
+            padding: EdgeInsets.fromLTRB(
+              active ? indent - 3 : indent,
+              0,
+              16,
+              0,
+            ),
+            alignment: Alignment.centerLeft,
+            child: Text(
+              entry.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                height: 1.25,
+                color: active ? scheme.primary : scheme.onSurface,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBookmarksTab(ThemeData theme, ColorScheme scheme) {
+    if (widget.bookmarks.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            '暂无书签，点击右上角书签图标即可添加',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall,
+          ),
+        ),
+      );
+    }
+    return ListView.separated(
+      itemCount: widget.bookmarks.length,
+      separatorBuilder: (_, _) => const Divider(height: 1),
+      itemBuilder: (context, index) {
+        final bookmark = widget.bookmarks[index];
+        final pct = '${(bookmark.progress * 100).clamp(0, 100).toStringAsFixed(1)}%';
+        return ListTile(
+          onTap: () => widget.onSelectBookmark(bookmark),
+          title: Text(
+            bookmark.chapterTitle.isEmpty
+                ? '第 ${bookmark.chapter + 1} 章'
+                : bookmark.chapterTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (bookmark.excerpt.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    bookmark.excerpt,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              const SizedBox(height: 2),
+              Text(
+                '$pct · ${_formatDate(bookmark.createdAt)}',
+                style: theme.textTheme.labelSmall,
+              ),
+            ],
+          ),
+          trailing: IconButton(
+            tooltip: '删除书签',
+            onPressed: () => widget.onDeleteBookmark(bookmark),
+            icon: const Icon(Icons.delete_outline, size: 20),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildHighlightsTab(ThemeData theme, ColorScheme scheme) {
+    if (widget.highlights.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            '暂无阅读笔记，长按选择正文并添加笔记即可记录',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall,
+          ),
+        ),
+      );
+    }
+    final sorted = List<TextHighlight>.from(widget.highlights);
+    sorted.sort((a, b) {
+      int cmp;
+      switch (_noteSortField) {
+        case _ReadingNoteSortField.time:
+          cmp = a.updatedAt.compareTo(b.updatedAt);
+          if (cmp == 0) {
+            cmp = a.chapter.compareTo(b.chapter);
+          }
+          if (cmp == 0) {
+            cmp = a.startBlock.compareTo(b.startBlock);
+          }
+        case _ReadingNoteSortField.chapter:
+          cmp = a.chapter.compareTo(b.chapter);
+          if (cmp == 0) {
+            cmp = a.startBlock.compareTo(b.startBlock);
+          }
+          if (cmp == 0) {
+            cmp = a.startOffset.compareTo(b.startOffset);
+          }
+          if (cmp == 0) {
+            cmp = a.updatedAt.compareTo(b.updatedAt);
+          }
+      }
+      return _noteSortDescending ? -cmp : cmp;
+    });
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: Row(
+            children: [
+              ChoiceChip(
+                label: Text(
+                  _noteSortField == _ReadingNoteSortField.time
+                      ? '按时间 ${_noteSortDescending ? '↓' : '↑'}'
+                      : '按时间',
+                ),
+                selected: _noteSortField == _ReadingNoteSortField.time,
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => _toggleNoteSort(_ReadingNoteSortField.time),
+              ),
+              const SizedBox(width: 8),
+              ChoiceChip(
+                label: Text(
+                  _noteSortField == _ReadingNoteSortField.chapter
+                      ? '按章节 ${_noteSortDescending ? '↓' : '↑'}'
+                      : '按章节',
+                ),
+                selected: _noteSortField == _ReadingNoteSortField.chapter,
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) =>
+                    _toggleNoteSort(_ReadingNoteSortField.chapter),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: ListView.separated(
+            itemCount: sorted.length,
+            separatorBuilder: (_, _) => const Divider(height: 1),
+            itemBuilder: (context, index) {
+              final highlight = sorted[index];
+              return InkWell(
+                onTap: () => widget.onSelectHighlight(highlight),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 4,
+                        height: 44,
+                        margin: const EdgeInsets.only(top: 2, right: 10),
+                        decoration: BoxDecoration(
+                          color: highlight.color.swatchColor,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              highlight.selectedText,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (highlight.note.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                highlight.note,
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ],
+                            const SizedBox(height: 4),
+                            Text(
+                              '${highlight.chapterTitle.isEmpty ? '第 ${highlight.chapter + 1} 章' : highlight.chapterTitle} · ${_formatDate(highlight.updatedAt)}',
+                              style: theme.textTheme.labelSmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '编辑笔记',
+                        onPressed: () => widget.onEditHighlightNote(highlight),
+                        icon: const Icon(Icons.edit_outlined, size: 19),
+                      ),
+                      IconButton(
+                        tooltip: '删除高亮',
+                        onPressed: () => widget.onDeleteHighlight(highlight),
+                        icon: const Icon(Icons.delete_outline, size: 19),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }

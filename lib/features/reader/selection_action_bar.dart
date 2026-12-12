@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../domain/reader/hyphenator.dart';
 import '../../domain/reader/lookup_token_rules.dart';
+import '../../domain/reader/reader_annotations.dart';
 import '../../domain/reader/reader_tap_hit.dart';
 import '../../domain/reader/text_selection_range.dart';
 
@@ -98,6 +99,224 @@ class SelectionActionBar extends StatelessWidget {
                 onTap: onNote,
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Floating pill bar shown when long-pressing an existing persistent highlight:
+/// 「编辑」「颜色」「删除」 matching [SelectionActionBar]'s visual style.
+class HighlightActionBar extends StatelessWidget {
+  const HighlightActionBar({
+    super.key,
+    required this.activeColor,
+    required this.colorDropdownOpen,
+    required this.onEdit,
+    required this.onToggleColors,
+    required this.onDelete,
+  });
+
+  final HighlightColor activeColor;
+  final bool colorDropdownOpen;
+  final VoidCallback onEdit;
+  final VoidCallback onToggleColors;
+  final VoidCallback onDelete;
+
+  static Size estimateSize() => const Size(220, 44);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final foreground = scheme.onSurface;
+    final dividerColor = scheme.outlineVariant.withValues(alpha: 0.4);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.10),
+            blurRadius: 6,
+          ),
+        ],
+      ),
+      child: Material(
+        elevation: 0,
+        color: scheme.surfaceContainerHigh,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+          side: BorderSide(
+            color: scheme.outlineVariant.withValues(alpha: 0.45),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          height: 44,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _ActionButton(
+                icon: Icons.edit_outlined,
+                label: '编辑',
+                color: foreground,
+                onTap: onEdit,
+              ),
+              _BarDivider(color: dividerColor),
+              InkWell(
+                onTap: onToggleColors,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 12,
+                        height: 12,
+                        decoration: BoxDecoration(
+                          color: activeColor.swatchColor,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: foreground.withValues(alpha: 0.35),
+                            width: 1,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        '颜色',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: foreground,
+                          height: 1.1,
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        colorDropdownOpen
+                            ? Icons.arrow_drop_up_rounded
+                            : Icons.arrow_drop_down_rounded,
+                        size: 16,
+                        color: foreground,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              _BarDivider(color: dividerColor),
+              _ActionButton(
+                icon: Icons.delete_outline_rounded,
+                label: '删除',
+                color: foreground,
+                onTap: onDelete,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact vertical dropdown listing the 5 persistent highlight colors.
+class HighlightColorDropdown extends StatelessWidget {
+  const HighlightColorDropdown({
+    super.key,
+    required this.activeColor,
+    required this.onSelect,
+  });
+
+  final HighlightColor activeColor;
+  final ValueChanged<HighlightColor> onSelect;
+
+  static const double width = 128.0;
+  static const double _itemHeight = 36.0;
+  static const double _verticalPadding = 6.0;
+
+  static double estimatedHeight() =>
+      HighlightColor.values.length * _itemHeight + _verticalPadding * 2;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.12),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Material(
+        elevation: 0,
+        color: scheme.surfaceContainerHigh,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: scheme.outlineVariant.withValues(alpha: 0.5),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          width: width,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: _verticalPadding),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final color in HighlightColor.values)
+                  InkWell(
+                    onTap: () => onSelect(color),
+                    child: Container(
+                      height: _itemHeight,
+                      color: color == activeColor
+                          ? scheme.primaryContainer.withValues(alpha: 0.45)
+                          : Colors.transparent,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 14,
+                            height: 14,
+                            decoration: BoxDecoration(
+                              color: color.swatchColor,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: color == activeColor
+                                    ? scheme.primary
+                                    : scheme.outlineVariant,
+                                width: color == activeColor ? 2.0 : 1.0,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Text(
+                              color.label,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: color == activeColor
+                                    ? scheme.primary
+                                    : scheme.onSurface,
+                                fontWeight: color == activeColor
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -547,13 +766,27 @@ class SelectableRegionRegistry {
   final ValueNotifier<ReaderTextSelection?> highlightNotifier =
       ValueNotifier<ReaderTextSelection?>(null);
 
+  /// Persisted note highlights painted continuously behind text.
+  final ValueNotifier<List<PersistentHighlightSpan>> persistentHighlightsNotifier =
+      ValueNotifier<List<PersistentHighlightSpan>>(
+    const <PersistentHighlightSpan>[],
+  );
+
   void setHighlight(ReaderTextSelection? selection) {
     if (highlightNotifier.value == selection) return;
     highlightNotifier.value = selection;
   }
 
+  void setPersistentHighlights(List<PersistentHighlightSpan> spans) {
+    if (listEquals(persistentHighlightsNotifier.value, spans)) return;
+    persistentHighlightsNotifier.value = List<PersistentHighlightSpan>.unmodifiable(
+      spans,
+    );
+  }
+
   void dispose() {
     highlightNotifier.dispose();
+    persistentHighlightsNotifier.dispose();
   }
 
   void register(
@@ -932,6 +1165,57 @@ class SelectableRegionRegistry {
     return out;
   }
 
+  /// Returns the ID of a persisted highlight whose rendered boxes contain
+  /// [globalPoint], or `null` if none was hit.
+  String? hitPersistentHighlightAt(
+    Offset globalPoint, {
+    Rect? globalClipRect,
+  }) {
+    final spans = persistentHighlightsNotifier.value;
+    if (spans.isEmpty || _entries.isEmpty) return null;
+
+    for (final entry in _entries.values) {
+      if (!entry.context.mounted) continue;
+      final paragraph = findRenderParagraph(entry.context.findRenderObject());
+      if (paragraph == null || !paragraph.attached || !paragraph.hasSize) {
+        continue;
+      }
+      final size = paragraph.size;
+      if (size.width <= 0 || size.height <= 0) continue;
+
+      if (globalClipRect != null) {
+        final topLeft = paragraph.localToGlobal(Offset.zero);
+        final bottomRight = paragraph.localToGlobal(
+          Offset(size.width, size.height),
+        );
+        final globalBounds = Rect.fromPoints(topLeft, bottomRight);
+        if (!globalBounds.overlaps(globalClipRect)) continue;
+      }
+
+      final local = paragraph.globalToLocal(globalPoint);
+      if (local.dx < -4.0 ||
+          local.dx > size.width + 4.0 ||
+          local.dy < -4.0 ||
+          local.dy > size.height + 4.0) {
+        continue;
+      }
+
+      for (final span in spans.reversed) {
+        final boxes = highlightBoxesForRegion(
+          ref: entry.ref,
+          selection: span.selection,
+          paragraph: paragraph,
+        );
+        for (final box in boxes) {
+          if (box.inflate(3.0).contains(local)) {
+            return span.id;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   static RenderParagraph? findRenderParagraph(RenderObject? root) {
     if (root == null) return null;
     if (root is RenderParagraph) return root;
@@ -1009,22 +1293,51 @@ class _SelectableTextRegionState extends State<SelectableTextRegion> {
     return _SelectableHighlightBox(
       blockRef: widget.blockRef,
       highlightListenable: widget.registry.highlightNotifier,
+      persistentListenable: widget.registry.persistentHighlightsNotifier,
       highlightColor: highlightColor,
       child: widget.child,
     );
   }
 }
 
+/// 持久化笔记高亮的渲染描述符。
+@immutable
+class PersistentHighlightSpan {
+  const PersistentHighlightSpan({
+    required this.id,
+    required this.selection,
+    required this.color,
+  });
+
+  final String id;
+  final ReaderTextSelection selection;
+  final Color color;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is PersistentHighlightSpan &&
+        other.id == id &&
+        other.selection == selection &&
+        other.color == color;
+  }
+
+  @override
+  int get hashCode => Object.hash(id, selection, color);
+}
+
 class _SelectableHighlightBox extends SingleChildRenderObjectWidget {
   const _SelectableHighlightBox({
     required this.blockRef,
     required this.highlightListenable,
+    required this.persistentListenable,
     required this.highlightColor,
     required super.child,
   });
 
   final SelectableBlockRef blockRef;
   final ValueListenable<ReaderTextSelection?> highlightListenable;
+  final ValueListenable<List<PersistentHighlightSpan>> persistentListenable;
   final Color highlightColor;
 
   @override
@@ -1032,6 +1345,7 @@ class _SelectableHighlightBox extends SingleChildRenderObjectWidget {
     return _RenderSelectableHighlightBox(
       blockRef,
       highlightListenable,
+      persistentListenable,
       highlightColor,
     );
   }
@@ -1044,6 +1358,7 @@ class _SelectableHighlightBox extends SingleChildRenderObjectWidget {
     renderObject
       ..blockRef = blockRef
       ..highlightListenable = highlightListenable
+      ..persistentListenable = persistentListenable
       ..highlightColor = highlightColor;
   }
 }
@@ -1052,6 +1367,7 @@ class _RenderSelectableHighlightBox extends RenderProxyBox {
   _RenderSelectableHighlightBox(
     this._blockRef,
     this._highlightListenable,
+    this._persistentListenable,
     this._highlightColor,
   );
 
@@ -1073,6 +1389,19 @@ class _RenderSelectableHighlightBox extends RenderProxyBox {
     markNeedsPaint();
   }
 
+  ValueListenable<List<PersistentHighlightSpan>> _persistentListenable;
+  set persistentListenable(
+    ValueListenable<List<PersistentHighlightSpan>> value,
+  ) {
+    if (identical(_persistentListenable, value)) return;
+    if (attached) {
+      _persistentListenable.removeListener(markNeedsPaint);
+      value.addListener(markNeedsPaint);
+    }
+    _persistentListenable = value;
+    markNeedsPaint();
+  }
+
   Color _highlightColor;
   set highlightColor(Color value) {
     if (_highlightColor == value) return;
@@ -1084,38 +1413,70 @@ class _RenderSelectableHighlightBox extends RenderProxyBox {
   void attach(PipelineOwner owner) {
     super.attach(owner);
     _highlightListenable.addListener(markNeedsPaint);
+    _persistentListenable.addListener(markNeedsPaint);
   }
 
   @override
   void detach() {
     _highlightListenable.removeListener(markNeedsPaint);
+    _persistentListenable.removeListener(markNeedsPaint);
     super.detach();
+  }
+
+  void _paintSelectionBoxes(
+    PaintingContext context,
+    Offset offset,
+    RenderParagraph paragraph,
+    Matrix4 transform,
+    ReaderTextSelection selection,
+    Color color,
+  ) {
+    final boxes = SelectableRegionRegistry.highlightBoxesForRegion(
+      ref: _blockRef,
+      selection: selection,
+      paragraph: paragraph,
+    );
+    if (boxes.isEmpty) return;
+    final paint = Paint()..color = color;
+    for (final box in boxes) {
+      final localRect = MatrixUtils.transformRect(transform, box);
+      context.canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          localRect.shift(offset),
+          const Radius.circular(3),
+        ),
+        paint,
+      );
+    }
   }
 
   @override
   void paint(PaintingContext context, Offset offset) {
+    final persisted = _persistentListenable.value;
     final selection = _highlightListenable.value;
-    if (selection != null && child != null) {
+    if ((persisted.isNotEmpty || selection != null) && child != null) {
       final paragraph = SelectableRegionRegistry.findRenderParagraph(child);
       if (paragraph != null && paragraph.hasSize) {
-        final boxes = SelectableRegionRegistry.highlightBoxesForRegion(
-          ref: _blockRef,
-          selection: selection,
-          paragraph: paragraph,
-        );
-        if (boxes.isNotEmpty) {
-          final paint = Paint()..color = _highlightColor;
-          final transform = paragraph.getTransformTo(this);
-          for (final box in boxes) {
-            final localRect = MatrixUtils.transformRect(transform, box);
-            context.canvas.drawRRect(
-              RRect.fromRectAndRadius(
-                localRect.shift(offset),
-                const Radius.circular(3),
-              ),
-              paint,
-            );
-          }
+        final transform = paragraph.getTransformTo(this);
+        for (final span in persisted) {
+          _paintSelectionBoxes(
+            context,
+            offset,
+            paragraph,
+            transform,
+            span.selection,
+            span.color,
+          );
+        }
+        if (selection != null) {
+          _paintSelectionBoxes(
+            context,
+            offset,
+            paragraph,
+            transform,
+            selection,
+            _highlightColor,
+          );
         }
       }
     }

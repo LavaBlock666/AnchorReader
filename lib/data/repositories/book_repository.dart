@@ -9,8 +9,11 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
+import '../../domain/reader/reader_display_config.dart';
 import '../../domain/reader/reader_preferences.dart';
+import '../../domain/reader/translation_block_style.dart';
 import '../../domain/reader/typography_settings.dart';
+import '../../domain/theme/app_theme_config.dart';
 import '../models/shelf_book.dart';
 import '../services/book_import_service.dart';
 import '../services/epub_parser_service.dart';
@@ -47,7 +50,14 @@ class BookRepository {
   static const _edgeLeftNextKey = ReaderPreferences.edgeLeftNextKey;
   static const _showTopKey = ReaderPreferences.showTopKey;
   static const _showBottomKey = ReaderPreferences.showBottomKey;
+  static const _statusBarModeKey = ReaderPreferences.statusBarModeKey;
+  static const _topInfoPlacementKey = ReaderPreferences.topInfoPlacementKey;
+  static const _bottomInfoLayoutKey = ReaderPreferences.bottomInfoLayoutKey;
+  static const _scrollInfoModeKey = ReaderPreferences.scrollInfoModeKey;
   static const _themeKey = ReaderPreferences.themeKey;
+  static const _customThemeKey = ReaderPreferences.customThemeKey;
+  static const _translationBlockStyleKey =
+      ReaderPreferences.translationBlockStyleKey;
   static const _lookupMenusKey = 'reader.lookup_menus';
   static const _lookupSizeKey = 'reader.lookup_size';
   static const _brightnessKey = ReaderPreferences.brightnessKey;
@@ -609,16 +619,70 @@ class BookRepository {
       ReaderPreferences.fromSettingsMap(await _db.allSettings());
 
   Future<bool> getShowTopInfo() async =>
-      await _db.setting(_showTopKey) != '0';
+      (await getTopInfoPlacement()) != TopInfoPlacement.hidden;
 
-  Future<void> setShowTopInfo(bool value) =>
-      _db.setSetting(_showTopKey, value ? '1' : '0');
+  Future<void> setShowTopInfo(bool value) async {
+    await _db.setSetting(_showTopKey, value ? '1' : '0');
+    await _db.setSetting(
+      _topInfoPlacementKey,
+      value ? TopInfoPlacement.pageTop.id : TopInfoPlacement.hidden.id,
+    );
+  }
 
   Future<bool> getShowBottomInfo() async =>
-      await _db.setting(_showBottomKey) != '0';
+      (await getBottomInfoLayout()) != BottomInfoLayout.hidden;
 
-  Future<void> setShowBottomInfo(bool value) =>
-      _db.setSetting(_showBottomKey, value ? '1' : '0');
+  Future<void> setShowBottomInfo(bool value) async {
+    await _db.setSetting(_showBottomKey, value ? '1' : '0');
+    await _db.setSetting(
+      _bottomInfoLayoutKey,
+      value ? BottomInfoLayout.centered.id : BottomInfoLayout.hidden.id,
+    );
+  }
+
+  Future<StatusBarMode> getStatusBarMode() async =>
+      StatusBarMode.fromId(await _db.setting(_statusBarModeKey));
+
+  Future<void> setStatusBarMode(StatusBarMode mode) =>
+      _db.setSetting(_statusBarModeKey, mode.id);
+
+  Future<TopInfoPlacement> getTopInfoPlacement() async {
+    final raw = await _db.setting(_topInfoPlacementKey);
+    if (raw != null) return TopInfoPlacement.fromId(raw);
+    return await _db.setting(_showTopKey) == '0'
+        ? TopInfoPlacement.hidden
+        : TopInfoPlacement.pageTop;
+  }
+
+  Future<void> setTopInfoPlacement(TopInfoPlacement placement) async {
+    await _db.setSetting(_topInfoPlacementKey, placement.id);
+    await _db.setSetting(
+      _showTopKey,
+      placement == TopInfoPlacement.hidden ? '0' : '1',
+    );
+  }
+
+  Future<BottomInfoLayout> getBottomInfoLayout() async {
+    final raw = await _db.setting(_bottomInfoLayoutKey);
+    if (raw != null) return BottomInfoLayout.fromId(raw);
+    return await _db.setting(_showBottomKey) == '0'
+        ? BottomInfoLayout.hidden
+        : BottomInfoLayout.centered;
+  }
+
+  Future<void> setBottomInfoLayout(BottomInfoLayout layout) async {
+    await _db.setSetting(_bottomInfoLayoutKey, layout.id);
+    await _db.setSetting(
+      _showBottomKey,
+      layout == BottomInfoLayout.hidden ? '0' : '1',
+    );
+  }
+
+  Future<ScrollInfoMode> getScrollInfoMode() async =>
+      ScrollInfoMode.fromId(await _db.setting(_scrollInfoModeKey));
+
+  Future<void> setScrollInfoMode(ScrollInfoMode mode) =>
+      _db.setSetting(_scrollInfoModeKey, mode.id);
 
   Future<String> getDoubleTapAction() async =>
       await _db.setting(_doubleTapKey) ?? 'translate';
@@ -629,9 +693,27 @@ class BookRepository {
   Future<String?> getGesturesRaw() => _db.setting(_gesturesKey);
 
   Future<String> getThemeId() async =>
-      await _db.setting(_themeKey) ?? 'paper';
+      normalizeThemeId(await _db.setting(_themeKey));
 
-  Future<void> setThemeId(String id) => _db.setSetting(_themeKey, id);
+  Future<void> setThemeId(String id) =>
+      _db.setSetting(_themeKey, normalizeThemeId(id));
+
+  Future<CustomThemeConfig> getCustomTheme() async =>
+      CustomThemeConfig.parse(await _db.setting(_customThemeKey));
+
+  Future<void> setCustomTheme(CustomThemeConfig config) =>
+      _db.setSetting(_customThemeKey, config.encode());
+
+  Future<void> resetCustomTheme() =>
+      _db.setSetting(_customThemeKey, CustomThemeConfig.defaults.encode());
+
+  Future<TranslationBlockStyle> getTranslationBlockStyle() async =>
+      TranslationBlockStyle.fromId(
+        await _db.setting(_translationBlockStyleKey),
+      );
+
+  Future<void> setTranslationBlockStyle(TranslationBlockStyle style) =>
+      _db.setSetting(_translationBlockStyleKey, style.id);
 
   Future<String?> getLookupMenusRaw() => _db.setting(_lookupMenusKey);
 

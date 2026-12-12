@@ -1,17 +1,26 @@
 import 'package:flutter/foundation.dart';
 
+import '../theme/app_theme_config.dart';
+import 'reader_display_config.dart';
+import 'translation_block_style.dart';
 import 'typography_settings.dart';
 
 /// 阅读器与首页「设置」共享的统一偏好快照。
 @immutable
 class ReaderPreferences {
   const ReaderPreferences({
-    this.themeId = 'paper',
+    this.themeId = defaultThemeId,
+    this.customTheme = CustomThemeConfig.defaults,
+    this.translationBlockStyle = TranslationBlockStyle.quote,
     this.fontSize = 18.0,
     this.typography = TypographySettings.defaults,
     this.brightness = -1.0,
     this.showTopInfo = true,
     this.showBottomInfo = true,
+    this.statusBarMode = StatusBarMode.native,
+    this.topInfoPlacement = TopInfoPlacement.pageTop,
+    this.bottomInfoLayout = BottomInfoLayout.centered,
+    this.scrollInfoMode = ScrollInfoMode.hidden,
     this.verticalScroll = false,
     this.volumePaging = true,
     this.edgePaging = true,
@@ -31,11 +40,17 @@ class ReaderPreferences {
   static const maxTranslationQueueSize = 12;
 
   static const themeKey = 'reader.theme';
+  static const customThemeKey = 'reader.custom_theme.v1';
+  static const translationBlockStyleKey = 'reader.translation_block_style';
   static const fontSizeKey = 'reader.font_size';
   static const typographyKey = 'reader.typography.v1';
   static const brightnessKey = 'reader.brightness';
   static const showTopKey = 'reader.show_top_info';
   static const showBottomKey = 'reader.show_bottom_info';
+  static const statusBarModeKey = 'reader.status_bar_mode';
+  static const topInfoPlacementKey = 'reader.top_info_placement';
+  static const bottomInfoLayoutKey = 'reader.bottom_info_layout';
+  static const scrollInfoModeKey = 'reader.scroll_info_mode';
   static const flowKey = 'reader.flow';
   static const volumePagingKey = 'reader.volume_paging';
   static const edgePagingKey = 'reader.edge_paging';
@@ -49,11 +64,17 @@ class ReaderPreferences {
   static const quickLookupKey = 'reader.quick_lookup';
 
   final String themeId;
+  final CustomThemeConfig customTheme;
+  final TranslationBlockStyle translationBlockStyle;
   final double fontSize;
   final TypographySettings typography;
   final double brightness;
   final bool showTopInfo;
   final bool showBottomInfo;
+  final StatusBarMode statusBarMode;
+  final TopInfoPlacement topInfoPlacement;
+  final BottomInfoLayout bottomInfoLayout;
+  final ScrollInfoMode scrollInfoMode;
   final bool verticalScroll;
   final bool volumePaging;
   final bool edgePaging;
@@ -81,13 +102,33 @@ class ReaderPreferences {
         (int.tryParse(map[translationQueueSizeKey] ?? '') ??
                 defaultTranslationQueueSize)
             .clamp(minTranslationQueueSize, maxTranslationQueueSize);
+    final rawTopPlacement = map[topInfoPlacementKey];
+    final topPlacement = rawTopPlacement != null
+        ? TopInfoPlacement.fromId(rawTopPlacement)
+        : (map[showTopKey] == '0'
+              ? TopInfoPlacement.hidden
+              : TopInfoPlacement.pageTop);
+    final rawBottomLayout = map[bottomInfoLayoutKey];
+    final bottomLayout = rawBottomLayout != null
+        ? BottomInfoLayout.fromId(rawBottomLayout)
+        : (map[showBottomKey] == '0'
+              ? BottomInfoLayout.hidden
+              : BottomInfoLayout.centered);
     return ReaderPreferences(
-      themeId: map[themeKey] ?? 'paper',
+      themeId: normalizeThemeId(map[themeKey]),
+      customTheme: CustomThemeConfig.parse(map[customThemeKey]),
+      translationBlockStyle: TranslationBlockStyle.fromId(
+        map[translationBlockStyleKey],
+      ),
       fontSize: fontSize,
       typography: TypographySettings.parse(map[typographyKey]),
       brightness: brightness,
-      showTopInfo: map[showTopKey] != '0',
-      showBottomInfo: map[showBottomKey] != '0',
+      showTopInfo: topPlacement != TopInfoPlacement.hidden,
+      showBottomInfo: bottomLayout != BottomInfoLayout.hidden,
+      statusBarMode: StatusBarMode.fromId(map[statusBarModeKey]),
+      topInfoPlacement: topPlacement,
+      bottomInfoLayout: bottomLayout,
+      scrollInfoMode: ScrollInfoMode.fromId(map[scrollInfoModeKey]),
       verticalScroll: map[flowKey] == 'scrolled',
       volumePaging: map[volumePagingKey] != '0',
       edgePaging: map[edgePagingKey] != '0',
@@ -104,11 +145,17 @@ class ReaderPreferences {
 
   ReaderPreferences copyWith({
     String? themeId,
+    CustomThemeConfig? customTheme,
+    TranslationBlockStyle? translationBlockStyle,
     double? fontSize,
     TypographySettings? typography,
     double? brightness,
     bool? showTopInfo,
     bool? showBottomInfo,
+    StatusBarMode? statusBarMode,
+    TopInfoPlacement? topInfoPlacement,
+    BottomInfoLayout? bottomInfoLayout,
+    ScrollInfoMode? scrollInfoMode,
     bool? verticalScroll,
     bool? volumePaging,
     bool? edgePaging,
@@ -122,12 +169,23 @@ class ReaderPreferences {
     bool? quickLookup,
   }) {
     return ReaderPreferences(
-      themeId: themeId ?? this.themeId,
+      themeId: themeId == null ? this.themeId : normalizeThemeId(themeId),
+      customTheme: customTheme ?? this.customTheme,
+      translationBlockStyle:
+          translationBlockStyle ?? this.translationBlockStyle,
       fontSize: (fontSize ?? this.fontSize).clamp(16.0, 40.0).toDouble(),
       typography: typography ?? this.typography,
       brightness: (brightness ?? this.brightness).clamp(-1.0, 1.0).toDouble(),
-      showTopInfo: showTopInfo ?? this.showTopInfo,
-      showBottomInfo: showBottomInfo ?? this.showBottomInfo,
+      showTopInfo: topInfoPlacement != null
+          ? topInfoPlacement != TopInfoPlacement.hidden
+          : (showTopInfo ?? this.showTopInfo),
+      showBottomInfo: bottomInfoLayout != null
+          ? bottomInfoLayout != BottomInfoLayout.hidden
+          : (showBottomInfo ?? this.showBottomInfo),
+      statusBarMode: statusBarMode ?? this.statusBarMode,
+      topInfoPlacement: topInfoPlacement ?? this.topInfoPlacement,
+      bottomInfoLayout: bottomInfoLayout ?? this.bottomInfoLayout,
+      scrollInfoMode: scrollInfoMode ?? this.scrollInfoMode,
       verticalScroll: verticalScroll ?? this.verticalScroll,
       volumePaging: volumePaging ?? this.volumePaging,
       edgePaging: edgePaging ?? this.edgePaging,
@@ -151,11 +209,17 @@ class ReaderPreferences {
     if (identical(this, other)) return true;
     return other is ReaderPreferences &&
         other.themeId == themeId &&
+        other.customTheme == customTheme &&
+        other.translationBlockStyle == translationBlockStyle &&
         other.fontSize == fontSize &&
         other.typography == typography &&
         other.brightness == brightness &&
         other.showTopInfo == showTopInfo &&
         other.showBottomInfo == showBottomInfo &&
+        other.statusBarMode == statusBarMode &&
+        other.topInfoPlacement == topInfoPlacement &&
+        other.bottomInfoLayout == bottomInfoLayout &&
+        other.scrollInfoMode == scrollInfoMode &&
         other.verticalScroll == verticalScroll &&
         other.volumePaging == volumePaging &&
         other.edgePaging == edgePaging &&
@@ -172,11 +236,17 @@ class ReaderPreferences {
   @override
   int get hashCode => Object.hashAll([
         themeId,
+        customTheme,
+        translationBlockStyle,
         fontSize,
         typography,
         brightness,
         showTopInfo,
         showBottomInfo,
+        statusBarMode,
+        topInfoPlacement,
+        bottomInfoLayout,
+        scrollInfoMode,
         verticalScroll,
         volumePaging,
         edgePaging,

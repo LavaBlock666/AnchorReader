@@ -555,7 +555,7 @@ class EpubParserService {
     final title = meta.title;
     final author = meta.author;
 
-    final cssRules = <String, Map<String, String>>{};
+    final cssRules = <_CssRule>[];
     for (final item in manifest.values) {
       if (!item.path.toLowerCase().endsWith('.css')) continue;
       _loadCss(readText(item.path), cssRules);
@@ -770,16 +770,35 @@ class EpubParserService {
     String raw,
     String chapterPath,
     Uint8List? Function(String) readBytes,
-    Map<String, Map<String, String>> css,
+    List<_CssRule> css,
   ) {
     final doc = _tryParse(raw);
     if (doc == null) return _fallbackBlocks(raw);
+    final styleTags = doc.findAllElements('style').toList();
+    final effectiveCss = styleTags.isEmpty
+        ? css
+        : <_CssRule>[
+            ...css,
+            for (final styleEl in styleTags)
+              ..._parseCssRules(styleEl.innerText, startOrder: css.length),
+          ];
+    final cssDefinesIndent = effectiveCss.any(
+      (rule) => rule.declarations.containsKey('text-indent'),
+    );
     final bodies = doc.findAllElements('body').toList();
     final body = bodies.isEmpty ? doc.rootElement : bodies.first;
     final out = <EpubBlock>[];
     final pendingAnchors = <String>[];
     _collectElementIds(body, pendingAnchors);
-    _walk(body, chapterPath, readBytes, out, css, pendingAnchors);
+    _walk(
+      body,
+      chapterPath,
+      readBytes,
+      out,
+      effectiveCss,
+      pendingAnchors,
+      cssDefinesIndent: cssDefinesIndent,
+    );
     return out;
   }
 
@@ -846,6 +865,7 @@ class EpubParserService {
       centered: block.centered,
       align: block.align,
       indentEm: block.indentEm,
+      hasExplicitIndent: block.hasExplicitIndent,
       marginTopEm: block.marginTopEm,
       fontScale: block.fontScale,
       cells: block.cells,
@@ -860,9 +880,10 @@ class EpubParserService {
     String chapterPath,
     Uint8List? Function(String) readBytes,
     List<EpubBlock> out,
-    Map<String, Map<String, String>> css,
-    List<String> pendingAnchors,
-  ) {
+    List<_CssRule> css,
+    List<String> pendingAnchors, {
+    bool cssDefinesIndent = false,
+  }) {
     for (final child in node.children.whereType<XmlElement>()) {
       final tag = child.name.local.toLowerCase();
       if (tag == 'script' || tag == 'style') continue;
@@ -933,7 +954,12 @@ class EpubParserService {
         if (_hasText(child)) {
           out.add(
             _attachPendingAnchors(
-              _block(EpubBlockType.paragraph, child, css),
+              _block(
+                EpubBlockType.paragraph,
+                child,
+                css,
+                cssDefinesIndent: cssDefinesIndent,
+              ),
               pendingAnchors,
               child,
             ),
@@ -951,6 +977,7 @@ class EpubParserService {
               child,
               css,
               level: int.parse(tag.substring(1)),
+              cssDefinesIndent: cssDefinesIndent,
             ),
             pendingAnchors,
             child,
@@ -964,7 +991,12 @@ class EpubParserService {
         if (_hasText(child)) {
           out.add(
             _attachPendingAnchors(
-              _block(EpubBlockType.quote, child, css),
+              _block(
+                EpubBlockType.quote,
+                child,
+                css,
+                cssDefinesIndent: cssDefinesIndent,
+              ),
               pendingAnchors,
               child,
             ),
@@ -977,7 +1009,12 @@ class EpubParserService {
       if (tag == 'li') {
         out.add(
           _attachPendingAnchors(
-            _block(EpubBlockType.listItem, child, css),
+            _block(
+              EpubBlockType.listItem,
+              child,
+              css,
+              cssDefinesIndent: cssDefinesIndent,
+            ),
             pendingAnchors,
             child,
           ),
@@ -990,7 +1027,12 @@ class EpubParserService {
         if (_hasText(child)) {
           out.add(
             _attachPendingAnchors(
-              _block(EpubBlockType.pre, child, css),
+              _block(
+                EpubBlockType.pre,
+                child,
+                css,
+                cssDefinesIndent: cssDefinesIndent,
+              ),
               pendingAnchors,
               child,
             ),
@@ -1002,13 +1044,26 @@ class EpubParserService {
       }
       _collectElementIds(child, pendingAnchors);
       final before = out.length;
-      _walk(child, chapterPath, readBytes, out, css, pendingAnchors);
+      _walk(
+        child,
+        chapterPath,
+        readBytes,
+        out,
+        css,
+        pendingAnchors,
+        cssDefinesIndent: cssDefinesIndent,
+      );
       if (out.length == before) {
         final text = _text(child);
         if (text.trim().isNotEmpty) {
           out.add(
             _attachPendingAnchors(
-              _block(EpubBlockType.paragraph, child, css),
+              _block(
+                EpubBlockType.paragraph,
+                child,
+                css,
+                cssDefinesIndent: cssDefinesIndent,
+              ),
               pendingAnchors,
               child,
             ),
@@ -1075,15 +1130,16 @@ class EpubParserService {
 
   bool _hasText(XmlElement element) {
     final inlines = <EpubInline>[];
-    _collectInlines(element, inlines, const {});
+    _collectInlines(element, inlines, const []);
     return inlines.map((i) => i.text).join().trim().isNotEmpty;
   }
 
   EpubBlock _block(
     EpubBlockType type,
     XmlElement element,
-    Map<String, Map<String, String>> css, {
+    List<_CssRule> css, {
     int level = 0,
+    bool cssDefinesIndent = false,
   }) {
     final inlines = <EpubInline>[];
     _collectInlines(element, inlines, css);
@@ -1091,6 +1147,7 @@ class EpubParserService {
     final style = _styleOf(element, css);
     final align = (style['text-align'] ?? element.getAttribute('align') ?? '')
         .toLowerCase();
+    final hasOwnOrCssIndent = style.containsKey('text-indent');
     final indent = style['text-indent'];
     final margin = style['margin'] ?? style['margin-top'];
     final fontSize = style['font-size'];
@@ -1102,7 +1159,8 @@ class EpubParserService {
       anchor: element.getAttribute('id'),
       centered: align == 'center',
       align: align.isEmpty ? null : align,
-      indentEm: _toEm(indent),
+      indentEm: hasOwnOrCssIndent ? _toEm(indent) : 0.0,
+      hasExplicitIndent: hasOwnOrCssIndent || cssDefinesIndent,
       marginTopEm: _toEm(margin?.split(' ').first),
       fontScale: _fontScale(fontSize),
       lineHeight: _lineHeight(style['line-height']),
@@ -1114,7 +1172,7 @@ class EpubParserService {
   void _collectInlines(
     XmlNode node,
     List<EpubInline> out,
-    Map<String, Map<String, String>> css, {
+    List<_CssRule> css, {
     bool bold = false,
     bool italic = false,
     bool underline = false,
@@ -1251,20 +1309,38 @@ class EpubParserService {
     return named[value];
   }
 
-  void _loadCss(String raw, Map<String, Map<String, String>> rules) {
+  void _loadCss(String raw, List<_CssRule> rules) {
+    rules.addAll(_parseCssRules(raw, startOrder: rules.length));
+  }
+
+  List<_CssRule> _parseCssRules(String raw, {int startOrder = 0}) {
+    final rules = <_CssRule>[];
     final cleaned = raw
         .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), ' ')
         .replaceAll(RegExp(r'@[^{}]+\{[^{}]*\}'), ' ');
+    var order = startOrder;
     for (final match in RegExp(r'([^{}]+)\{([^{}]*)\}').allMatches(cleaned)) {
       final selectors = match.group(1)!;
       final declarations = _parseDeclarations(match.group(2)!);
       if (declarations.isEmpty) continue;
       for (final rawSelector in selectors.split(',')) {
-        final selector = rawSelector.trim();
-        if (selector.isEmpty || selector.startsWith('@')) continue;
-        rules.putIfAbsent(selector, () => {}).addAll(declarations);
+        final steps = _parseSelector(rawSelector.trim());
+        if (steps == null || steps.isEmpty) continue;
+        final specificity = steps.fold<int>(
+          0,
+          (sum, step) => sum + step.compound.specificity,
+        );
+        rules.add(
+          _CssRule(
+            steps: steps,
+            declarations: declarations,
+            specificity: specificity,
+            order: order++,
+          ),
+        );
       }
     }
+    return rules;
   }
 
   Map<String, String> _parseDeclarations(String raw) {
@@ -1273,36 +1349,248 @@ class EpubParserService {
       final index = part.indexOf(':');
       if (index <= 0) continue;
       final key = part.substring(0, index).trim().toLowerCase();
-      final value = part.substring(index + 1).trim().toLowerCase();
+      var value = part.substring(index + 1).trim().toLowerCase();
+      value = value.replaceAll(RegExp(r'\s*!important\s*$'), '').trim();
       if (key.isNotEmpty && value.isNotEmpty) out[key] = value;
     }
     return out;
   }
 
-  Map<String, String> _styleOf(
-    XmlElement element,
-    Map<String, Map<String, String>> css,
-  ) {
-    final out = <String, String>{};
-    void apply(String selector) {
-      final rule = css[selector];
-      if (rule != null) out.addAll(rule);
+  List<_CssSelectorStep>? _parseSelector(String raw) {
+    if (raw.isEmpty || raw.startsWith('@')) return null;
+    final normalized = raw
+        .replaceAllMapped(
+          RegExp(r'\s*([>+~])\s*'),
+          (m) => ' ${m.group(1)} ',
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (normalized.isEmpty) return null;
+    final tokens = normalized.split(' ');
+    final steps = <_CssSelectorStep>[];
+    var pendingCombinator = '';
+    for (final token in tokens) {
+      if (token == '>' || token == '+' || token == '~') {
+        if (steps.isEmpty) return null;
+        pendingCombinator = token;
+        continue;
+      }
+      final compound = _parseCompoundSelector(token);
+      if (compound == null) return null;
+      steps.add(
+        _CssSelectorStep(
+          combinatorBefore: steps.isEmpty
+              ? ''
+              : (pendingCombinator.isEmpty ? ' ' : pendingCombinator),
+          compound: compound,
+        ),
+      );
+      pendingCombinator = '';
     }
+    return steps.isEmpty ? null : steps;
+  }
 
-    final tag = element.name.local.toLowerCase();
-    apply(tag);
-    final classes = (element.getAttribute('class') ?? '')
-        .split(RegExp(r'\s+'))
-        .where((value) => value.isNotEmpty);
-    for (final klass in classes) {
-      apply('.$klass');
-      apply('$tag.$klass');
+  _CssCompound? _parseCompoundSelector(String token) {
+    if (token.isEmpty) return null;
+    if (token == '*') return const _CssCompound();
+    String? tag;
+    String? id;
+    final classes = <String>[];
+    final pseudos = <String>[];
+
+    var i = 0;
+    while (i < token.length) {
+      final ch = token[i];
+      if (ch == '#' || ch == '.' || ch == ':') {
+        if (ch == ':' && i + 1 < token.length && token[i + 1] == ':') {
+          return null;
+        }
+        i++;
+        final start = i;
+        while (i < token.length &&
+            token[i] != '#' &&
+            token[i] != '.' &&
+            token[i] != ':') {
+          if (token[i] == '[' || token[i] == '(') {
+            return null;
+          }
+          i++;
+        }
+        final name = token.substring(start, i).toLowerCase();
+        if (name.isEmpty) return null;
+        if (ch == '#') {
+          id = name;
+        } else if (ch == '.') {
+          classes.add(name);
+        } else {
+          pseudos.add(name);
+        }
+      } else if (ch == '[' || ch == '*') {
+        if (ch == '*' && i == 0) {
+          i++;
+          continue;
+        }
+        return null;
+      } else {
+        final start = i;
+        while (i < token.length &&
+            token[i] != '#' &&
+            token[i] != '.' &&
+            token[i] != ':') {
+          if (token[i] == '[') return null;
+          i++;
+        }
+        tag = token.substring(start, i).toLowerCase();
+      }
     }
-    final id = element.getAttribute('id');
-    if (id != null && id.isNotEmpty) apply('#$id');
+    return _CssCompound(
+      tag: tag,
+      id: id,
+      classes: classes,
+      pseudos: pseudos,
+    );
+  }
+
+  Map<String, String> _ownStyleOf(
+    XmlElement element,
+    List<_CssRule> css,
+  ) {
+    final matched = <_CssRule>[];
+    for (final rule in css) {
+      if (_matchesSelector(element, rule.steps)) {
+        matched.add(rule);
+      }
+    }
+    matched.sort((a, b) {
+      final spec = a.specificity.compareTo(b.specificity);
+      if (spec != 0) return spec;
+      return a.order.compareTo(b.order);
+    });
+    final out = <String, String>{};
+    for (final rule in matched) {
+      out.addAll(rule.declarations);
+    }
     final inline = element.getAttribute('style');
     if (inline != null) out.addAll(_parseDeclarations(inline));
     return out;
+  }
+
+  Map<String, String> _styleOf(
+    XmlElement element,
+    List<_CssRule> css,
+  ) {
+    final chain = <XmlElement>[];
+    XmlNode? cur = element;
+    while (cur is XmlElement) {
+      chain.add(cur);
+      cur = cur.parent;
+    }
+    final inherited = <String, String>{};
+    for (var i = chain.length - 1; i >= 1; i--) {
+      final ancStyle = _ownStyleOf(chain[i], css);
+      final ancIndent = ancStyle['text-indent'];
+      if (ancIndent != null) inherited['text-indent'] = ancIndent;
+      final ancAlign = ancStyle['text-align'];
+      if (ancAlign != null) inherited['text-align'] = ancAlign;
+    }
+    final own = _ownStyleOf(element, css);
+    return <String, String>{...inherited, ...own};
+  }
+
+  bool _matchesSelector(XmlElement element, List<_CssSelectorStep> steps) {
+    if (steps.isEmpty) return false;
+    if (!_matchesCompound(element, steps.last.compound)) return false;
+    return _matchStepRecursive(element, steps, steps.length - 1);
+  }
+
+  bool _matchStepRecursive(
+    XmlElement current,
+    List<_CssSelectorStep> steps,
+    int index,
+  ) {
+    if (index == 0) return true;
+    final combinator = steps[index].combinatorBefore;
+    final target = steps[index - 1].compound;
+    switch (combinator) {
+      case '>':
+        final parent = _parentElement(current);
+        if (parent == null || !_matchesCompound(parent, target)) return false;
+        return _matchStepRecursive(parent, steps, index - 1);
+      case '+':
+        final prev = _previousElementSibling(current);
+        if (prev == null || !_matchesCompound(prev, target)) return false;
+        return _matchStepRecursive(prev, steps, index - 1);
+      case '~':
+        var prev = _previousElementSibling(current);
+        while (prev != null) {
+          if (_matchesCompound(prev, target) &&
+              _matchStepRecursive(prev, steps, index - 1)) {
+            return true;
+          }
+          prev = _previousElementSibling(prev);
+        }
+        return false;
+      default:
+        var parent = _parentElement(current);
+        while (parent != null) {
+          if (_matchesCompound(parent, target) &&
+              _matchStepRecursive(parent, steps, index - 1)) {
+            return true;
+          }
+          parent = _parentElement(parent);
+        }
+        return false;
+    }
+  }
+
+  bool _matchesCompound(XmlElement element, _CssCompound compound) {
+    final tag = element.name.local.toLowerCase();
+    if (compound.tag != null && compound.tag != tag) return false;
+    if (compound.id != null) {
+      final id = (element.getAttribute('id') ?? '').toLowerCase();
+      if (id != compound.id) return false;
+    }
+    if (compound.classes.isNotEmpty) {
+      final rawClasses = (element.getAttribute('class') ?? '').toLowerCase();
+      if (rawClasses.isEmpty) return false;
+      final elClasses = rawClasses
+          .split(RegExp(r'\s+'))
+          .where((value) => value.isNotEmpty)
+          .toSet();
+      for (final requiredClass in compound.classes) {
+        if (!elClasses.contains(requiredClass)) return false;
+      }
+    }
+    for (final pseudo in compound.pseudos) {
+      if (pseudo == 'first-child') {
+        if (_previousElementSibling(element) != null) return false;
+      } else if (pseudo == 'first-of-type') {
+        var prev = _previousElementSibling(element);
+        while (prev != null) {
+          if (prev.name.local.toLowerCase() == tag) return false;
+          prev = _previousElementSibling(prev);
+        }
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  XmlElement? _parentElement(XmlElement element) {
+    final parent = element.parent;
+    return parent is XmlElement ? parent : null;
+  }
+
+  XmlElement? _previousElementSibling(XmlElement element) {
+    final parent = element.parent;
+    if (parent == null) return null;
+    XmlElement? prev;
+    for (final child in parent.children) {
+      if (identical(child, element)) return prev;
+      if (child is XmlElement) prev = child;
+    }
+    return null;
   }
 
   double _toEm(String? raw) {
@@ -1762,6 +2050,49 @@ class _ManifestItem {
 
   final String path;
   final String mediaType;
+}
+
+class _CssCompound {
+  const _CssCompound({
+    this.tag,
+    this.id,
+    this.classes = const [],
+    this.pseudos = const [],
+  });
+
+  final String? tag;
+  final String? id;
+  final List<String> classes;
+  final List<String> pseudos;
+
+  int get specificity =>
+      (id != null ? 10000 : 0) +
+      (classes.length + pseudos.length) * 100 +
+      (tag != null ? 1 : 0);
+}
+
+class _CssSelectorStep {
+  const _CssSelectorStep({
+    required this.combinatorBefore,
+    required this.compound,
+  });
+
+  final String combinatorBefore;
+  final _CssCompound compound;
+}
+
+class _CssRule {
+  const _CssRule({
+    required this.steps,
+    required this.declarations,
+    required this.specificity,
+    required this.order,
+  });
+
+  final List<_CssSelectorStep> steps;
+  final Map<String, String> declarations;
+  final int specificity;
+  final int order;
 }
 
 

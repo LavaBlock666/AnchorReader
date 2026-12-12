@@ -36,7 +36,7 @@ class WordFavoritesPage extends ConsumerStatefulWidget {
 }
 
 class _WordFavoritesPageState extends ConsumerState<WordFavoritesPage> {
-  int _section = 0; // 0: 已收藏单词, 1: 全部笔记
+  int _section = 0; // 0: 已收藏内容, 1: 全部笔记
   String _query = '';
   Map<String, GlossaryTerm> _terms = {};
   Set<String> _loadedWords = {};
@@ -136,7 +136,7 @@ class _WordFavoritesPageState extends ConsumerState<WordFavoritesPage> {
       appBar: widget.embedded
           ? null
           : AppBar(
-              title: const Text('词本与笔记'),
+              title: const Text('学习笔记'),
               actions: [
                 if (_section == 0)
                   IconButton(
@@ -157,7 +157,7 @@ class _WordFavoritesPageState extends ConsumerState<WordFavoritesPage> {
                   ButtonSegment<int>(
                     value: 0,
                     icon: Icon(Icons.bookmark_outline, size: 18),
-                    label: Text('已收藏单词'),
+                    label: Text('已收藏内容'),
                   ),
                   ButtonSegment<int>(
                     value: 1,
@@ -188,7 +188,7 @@ class _WordFavoritesPageState extends ConsumerState<WordFavoritesPage> {
                                 decoration: const InputDecoration(
                                   isDense: true,
                                   prefixIcon: Icon(Icons.search),
-                                  hintText: '搜索单词',
+                                  hintText: '搜索已收藏内容',
                                   border: OutlineInputBorder(),
                                 ),
                                 onChanged: (value) => setState(
@@ -236,7 +236,7 @@ class _WordFavoritesPageState extends ConsumerState<WordFavoritesPage> {
                             if (items.isEmpty) {
                               return Center(
                                 child: Text(
-                                  _query.isEmpty ? '还没有收藏的单词' : '没有匹配的单词',
+                                  _query.isEmpty ? '还没有收藏的内容' : '没有匹配的内容',
                                   style: theme.textTheme.bodyMedium,
                                 ),
                               );
@@ -252,18 +252,28 @@ class _WordFavoritesPageState extends ConsumerState<WordFavoritesPage> {
                                 return ListTile(
                                   title: Row(
                                     children: [
-                                      Text(
-                                        row.word,
-                                        style: theme.textTheme.titleMedium,
+                                      Flexible(
+                                        child: _FadingOverflowText(
+                                          text: row.word,
+                                          style: theme.textTheme.titleMedium,
+                                        ),
                                       ),
                                       if (row.phonetic.isNotEmpty) ...[
                                         const SizedBox(width: 8),
-                                        Text(
-                                          '/${row.phonetic}/',
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(
-                                            color: theme
-                                                .colorScheme.onSurfaceVariant,
+                                        Flexible(
+                                          flex: 0,
+                                          child: ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                              maxWidth: 140,
+                                            ),
+                                            child: _FadingOverflowText(
+                                              text: '/${row.phonetic}/',
+                                              style: theme.textTheme.bodySmall
+                                                  ?.copyWith(
+                                                color: theme.colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ],
@@ -364,6 +374,73 @@ class _WordFavoritesPageState extends ConsumerState<WordFavoritesPage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 单行文本超出可用宽度时，在右侧平缓渐变淡出而非溢出或突兀截断。
+class _FadingOverflowText extends StatelessWidget {
+  const _FadingOverflowText({
+    required this.text,
+    this.style,
+  });
+
+  final String text;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final effectiveStyle = DefaultTextStyle.of(context).style.merge(style);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth = constraints.maxWidth;
+        if (!maxWidth.isFinite || maxWidth <= 0) {
+          return Text(
+            text,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.fade,
+            style: effectiveStyle,
+          );
+        }
+        final painter = TextPainter(
+          text: TextSpan(text: text, style: effectiveStyle),
+          maxLines: 1,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout();
+        if (painter.width <= maxWidth) {
+          return Text(
+            text,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.clip,
+            style: effectiveStyle,
+          );
+        }
+        return ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (bounds) => const LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [
+              Colors.white,
+              Colors.white,
+              Colors.transparent,
+            ],
+            stops: [0.0, 0.78, 1.0],
+          ).createShader(bounds),
+          child: ClipRect(
+            child: Text(
+              text,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.clip,
+              style: effectiveStyle,
+            ),
+          ),
+        );
+      },
     );
   }
 }

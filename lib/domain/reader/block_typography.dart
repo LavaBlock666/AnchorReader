@@ -38,6 +38,9 @@ double resolveBlockIndentEm(EpubBlock block, TypographySettings typography) {
   if (typography.firstLineIndentMode == FirstLineIndentMode.custom) {
     return typography.firstLineIndentEm;
   }
+  if (block.hasExplicitIndent) {
+    return block.indentEm;
+  }
   return block.indentEm > 0
       ? block.indentEm
       : typography.firstLineIndentFallbackEm;

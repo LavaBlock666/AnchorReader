@@ -103,6 +103,13 @@ class ReaderThemePreset {
 
 const readerThemePresets = <ReaderThemePreset>[
   ReaderThemePreset(
+    id: 'warm',
+    name: '暖纸',
+    background: 0xFFF6F0E4,
+    original: 0xFF2B2118,
+    translation: 0xFF3A4A5A,
+  ),
+  ReaderThemePreset(
     id: 'paper',
     name: '纸白',
     background: 0xFFFFFFFF,
@@ -110,17 +117,17 @@ const readerThemePresets = <ReaderThemePreset>[
     translation: 0xFF3A4A5A,
   ),
   ReaderThemePreset(
-    id: 'sepia',
-    name: '羊皮纸',
-    background: 0xFFF6ECD8,
-    original: 0xFF3B2F1F,
-    translation: 0xFF5A4630,
+    id: 'green',
+    name: '护眼绿',
+    background: 0xFFE8F1E4,
+    original: 0xFF1E2D24,
+    translation: 0xFF335244,
   ),
   ReaderThemePreset(
     id: 'night',
     name: '夜间',
     background: 0xFF15181C,
     original: 0xFFD5D8DC,
-    translation: 0xFFA9B4C0,
+    translation: 0xFF9EB0C2,
   ),
 ];

@@ -21,10 +21,14 @@ class UnifiedNotesView extends ConsumerStatefulWidget {
   ConsumerState<UnifiedNotesView> createState() => _UnifiedNotesViewState();
 }
 
+enum _StudyNoteSortField { time, title }
+
 class _UnifiedNotesViewState extends ConsumerState<UnifiedNotesView> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
   NoteKind? _kindFilter;
+  _StudyNoteSortField _sortField = _StudyNoteSortField.time;
+  bool _sortDescending = true;
 
   @override
   void dispose() {
@@ -36,18 +40,24 @@ class _UnifiedNotesViewState extends ConsumerState<UnifiedNotesView> {
       widget.noteRepository ?? ref.read(noteRepositoryProvider);
 
   Future<void> _editNote(UnifiedNote note) async {
-    final result = await Navigator.of(context).push<String>(
-      MaterialPageRoute<String>(
+    final result = await Navigator.of(context).push<WordNoteEditResult>(
+      MaterialPageRoute<WordNoteEditResult>(
         builder: (_) => WordNotePage(
           word: note.targetText,
           initialNote: note.content,
+          initialTimestamp: note.updatedAt,
+          returnDetailedResult: true,
         ),
       ),
     );
     if (result == null || !mounted) return;
-    await _repo().saveById(note.id, result);
+    await _repo().saveById(
+      note.id,
+      result.text,
+      updatedAt: result.timestamp,
+    );
     if (!mounted) return;
-    showAppToast(context, result.trim().isEmpty ? '已清空笔记' : '笔记已保存');
+    showAppToast(context, result.text.trim().isEmpty ? '已清空笔记' : '笔记已保存');
   }
 
   Future<void> _deleteNote(UnifiedNote note) async {
@@ -75,11 +85,23 @@ class _UnifiedNotesViewState extends ConsumerState<UnifiedNotesView> {
   }
 
   String _formatDate(DateTime dt) {
+    final y = dt.year.toString().padLeft(4, '0');
     final m = dt.month.toString().padLeft(2, '0');
     final d = dt.day.toString().padLeft(2, '0');
     final hh = dt.hour.toString().padLeft(2, '0');
     final mm = dt.minute.toString().padLeft(2, '0');
-    return '$m-$d $hh:$mm';
+    return '$y-$m-$d $hh:$mm';
+  }
+
+  void _selectSort(_StudyNoteSortField field) {
+    setState(() {
+      if (_sortField == field) {
+        _sortDescending = !_sortDescending;
+      } else {
+        _sortField = field;
+        _sortDescending = field == _StudyNoteSortField.time;
+      }
+    });
   }
 
   @override
@@ -179,6 +201,28 @@ class _UnifiedNotesViewState extends ConsumerState<UnifiedNotesView> {
                       setState(() => _kindFilter = selected ? kind : null),
                 ),
               ],
+              const SizedBox(width: 10),
+              ChoiceChip(
+                label: Text(
+                  _sortField == _StudyNoteSortField.time
+                      ? '时间${_sortDescending ? '↓' : '↑'}'
+                      : '时间',
+                ),
+                selected: _sortField == _StudyNoteSortField.time,
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => _selectSort(_StudyNoteSortField.time),
+              ),
+              const SizedBox(width: 6),
+              ChoiceChip(
+                label: Text(
+                  _sortField == _StudyNoteSortField.title
+                      ? '词条${_sortDescending ? '↓' : '↑'}'
+                      : '词条',
+                ),
+                selected: _sortField == _StudyNoteSortField.title,
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => _selectSort(_StudyNoteSortField.title),
+              ),
             ],
           ),
         ),
@@ -204,7 +248,28 @@ class _UnifiedNotesViewState extends ConsumerState<UnifiedNotesView> {
                   if (!matchText && !matchBody) return false;
                 }
                 return true;
-              }).toList(growable: false);
+              }).toList();
+
+              filtered.sort((a, b) {
+                int cmp;
+                switch (_sortField) {
+                  case _StudyNoteSortField.time:
+                    cmp = a.updatedAt.compareTo(b.updatedAt);
+                    if (cmp == 0) {
+                      cmp = a.targetText
+                          .toLowerCase()
+                          .compareTo(b.targetText.toLowerCase());
+                    }
+                  case _StudyNoteSortField.title:
+                    cmp = a.targetText
+                        .toLowerCase()
+                        .compareTo(b.targetText.toLowerCase());
+                    if (cmp == 0) {
+                      cmp = a.updatedAt.compareTo(b.updatedAt);
+                    }
+                }
+                return _sortDescending ? -cmp : cmp;
+              });
 
               if (filtered.isEmpty) {
                 return Center(

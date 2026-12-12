@@ -1,5 +1,6 @@
 import 'package:anchor_reader/core/db/app_database.dart';
 import 'package:anchor_reader/data/repositories/book_repository.dart';
+import 'package:anchor_reader/domain/reader/reader_display_config.dart';
 import 'package:anchor_reader/domain/reader/reader_preferences.dart';
 import 'package:anchor_reader/domain/reader/typography_settings.dart';
 import 'package:anchor_reader/features/settings/reader_settings_widgets.dart';
@@ -12,6 +13,7 @@ void main() {
     'segmented bar shows 阅读/布局/翻译 with icons and section splits',
     (tester) async {
       var selected = 0;
+      var verticalScroll = false;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -34,12 +36,17 @@ void main() {
                               onFontSizeChanged: (_) {},
                               brightness: -1,
                               onBrightnessChanged: (_) {},
-                              showTopInfo: true,
-                              onShowTopInfoChanged: (_) {},
-                              showBottomInfo: true,
-                              onShowBottomInfoChanged: (_) {},
-                              verticalScroll: false,
-                              onVerticalScrollChanged: (_) {},
+                              statusBarMode: StatusBarMode.native,
+                              onStatusBarModeChanged: (_) {},
+                              topInfoPlacement: TopInfoPlacement.pageTop,
+                              onTopInfoPlacementChanged: (_) {},
+                              bottomInfoLayout: BottomInfoLayout.centered,
+                              onBottomInfoLayoutChanged: (_) {},
+                              scrollInfoMode: ScrollInfoMode.hidden,
+                              onScrollInfoModeChanged: (_) {},
+                              verticalScroll: verticalScroll,
+                              onVerticalScrollChanged: (next) =>
+                                  setState(() => verticalScroll = next),
                               volumePaging: true,
                               onVolumePagingChanged: (_) {},
                               edgePaging: true,
@@ -76,16 +83,32 @@ void main() {
       expect(find.byIcon(Icons.format_align_left_rounded), findsOneWidget);
       expect(find.byIcon(Icons.translate_rounded), findsOneWidget);
 
-      // 阅读 contains 显示 & 操作 sections, compact 字体 dropdown, 快捷查词, and excludes 翻译模式.
+      // 阅读 contains 显示 & 操作 sections, compact 字体 dropdown, 左右翻页, 书名与章节, 阅读进度信息, and excludes 翻译模式.
       expect(find.text('显示'), findsOneWidget);
       expect(find.text('操作'), findsOneWidget);
       expect(find.text('快捷查词'), findsOneWidget);
+      expect(find.text('左右翻页'), findsOneWidget);
+      expect(find.text('上下滚动'), findsNothing);
+      expect(find.text('书名与章节'), findsOneWidget);
+      expect(find.text('阅读进度信息'), findsOneWidget);
+      expect(find.text('底部居中'), findsOneWidget);
+      expect(find.text('底部两侧'), findsOneWidget);
+      expect(find.text('按·居中'), findsNothing);
       expect(find.text('字体'), findsOneWidget);
       final fontDropdown = tester.widget<DropdownButton<ReaderFontFamily>>(
         find.byType(DropdownButton<ReaderFontFamily>),
       );
       expect(fontDropdown.isExpanded, isFalse);
       expect(find.text('翻译模式'), findsNothing);
+
+      // Toggling 左右翻页 OFF hides 书名与章节 and switches 阅读进度信息 to scroll options.
+      await tester.ensureVisible(find.text('左右翻页'));
+      await tester.tap(find.text('左右翻页'));
+      await tester.pumpAndSettle();
+      expect(find.text('书名与章节'), findsNothing);
+      expect(find.text('右下小窗'), findsOneWidget);
+      expect(find.text('左下小窗'), findsOneWidget);
+      expect(find.text('状态栏'), findsOneWidget);
 
       // Switch to 翻译 tab: 翻译模式, 同时排队翻译数, 隐藏译文, 双击翻译段落 all live here.
       await tester.tap(find.text('翻译'));

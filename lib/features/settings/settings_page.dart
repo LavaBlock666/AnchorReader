@@ -8,6 +8,8 @@ import '../../data/services/lookup_token_rules_store.dart';
 import '../../data/services/model_manager.dart';
 import '../../domain/notes/unified_note.dart';
 import '../../domain/reader/reader_preferences.dart';
+import '../../domain/theme/app_theme_config.dart';
+import 'custom_theme_editor_page.dart';
 import 'lookup_token_rules_editor_page.dart';
 import 'reader_settings_widgets.dart';
 import 'typography_controls.dart';
@@ -122,6 +124,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
+  Future<void> _openCustomThemeEditor(ReaderPreferences prefs) async {
+    final repo = ref.read(bookRepositoryProvider);
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => CustomThemeEditorPage(
+          initialConfig: prefs.customTheme,
+          translationBlockStyle: prefs.translationBlockStyle,
+          onSave: (config) async {
+            await repo.setCustomTheme(config);
+            await repo.setThemeId(customThemeId);
+          },
+          onReset: repo.resetCustomTheme,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final prefs =
@@ -161,16 +180,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ReaderReadingSettingsSection(
           themeId: prefs.themeId,
           onThemeChanged: repo.setThemeId,
+          customTheme: prefs.customTheme,
+          onEditCustomTheme: () => _openCustomThemeEditor(prefs),
           typography: prefs.typography,
           onTypographyChanged: repo.setTypography,
           fontSize: prefs.fontSize,
           onFontSizeChanged: repo.setFontSize,
           brightness: prefs.brightness,
           onBrightnessChanged: repo.setBrightness,
-          showTopInfo: prefs.showTopInfo,
-          onShowTopInfoChanged: repo.setShowTopInfo,
-          showBottomInfo: prefs.showBottomInfo,
-          onShowBottomInfoChanged: repo.setShowBottomInfo,
+          statusBarMode: prefs.statusBarMode,
+          onStatusBarModeChanged: repo.setStatusBarMode,
+          topInfoPlacement: prefs.topInfoPlacement,
+          onTopInfoPlacementChanged: repo.setTopInfoPlacement,
+          bottomInfoLayout: prefs.bottomInfoLayout,
+          onBottomInfoLayoutChanged: repo.setBottomInfoLayout,
+          scrollInfoMode: prefs.scrollInfoMode,
+          onScrollInfoModeChanged: repo.setScrollInfoMode,
           verticalScroll: prefs.verticalScroll,
           onVerticalScrollChanged: repo.setVerticalScroll,
           volumePaging: prefs.volumePaging,
@@ -232,6 +257,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           onHideTranslationsChanged: repo.setHideTranslations,
           doubleTapAction: prefs.doubleTapAction,
           onDoubleTapActionChanged: repo.setDoubleTapAction,
+          translationBlockStyle: prefs.translationBlockStyle,
+          onTranslationBlockStyleChanged: repo.setTranslationBlockStyle,
         ),
         const SizedBox(height: 12),
         Align(

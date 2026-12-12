@@ -35,6 +35,7 @@ class EpubBlock {
     this.centered = false,
     this.align,
     this.indentEm = 0,
+    this.hasExplicitIndent = false,
     this.marginTopEm = 0,
     this.fontScale = 1,
     this.cells = const [],
@@ -59,6 +60,7 @@ class EpubBlock {
   final bool centered;
   final String? align;
   final double indentEm;
+  final bool hasExplicitIndent;
   final double marginTopEm;
   final double fontScale;
   final List<List<EpubInline>> cells;

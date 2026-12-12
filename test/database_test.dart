@@ -84,4 +84,53 @@ void main() {
     await db.setSetting('reader.font_size', '22.0');
     expect(await db.setting('reader.font_size'), '22.0');
   });
+
+  test('schema v8 supports ReaderHighlights and Bookmarks with cascade delete', () async {
+    await db.insertBook(
+      BooksCompanion.insert(
+        id: 'book-v8',
+        title: 'V8 Book',
+        author: const Value('Author'),
+        filePath: '/tmp/v8.epub',
+        fileSha256: 'v8hash',
+        fileSize: 512,
+        addedAt: DateTime(2026, 1, 1),
+      ),
+    );
+    final now = DateTime(2026, 2, 1);
+    await db.into(db.readerHighlights).insert(
+      ReaderHighlightsCompanion.insert(
+        id: 'hl-1',
+        bookId: 'book-v8',
+        chapter: 0,
+        startBlock: 1,
+        startOffset: 0,
+        endBlock: 1,
+        endOffset: 10,
+        selectedText: 'First line',
+        note: const Value('My note'),
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    await db.into(db.bookmarks).insert(
+      BookmarksCompanion.insert(
+        id: 'bm-1',
+        bookId: 'book-v8',
+        chapter: 0,
+        block: 2,
+        chapterTitle: const Value('Chapter 1'),
+        excerpt: const Value('Opening sentence'),
+        progress: const Value(0.25),
+        createdAt: now,
+      ),
+    );
+
+    expect((await db.select(db.readerHighlights).get()).length, 1);
+    expect((await db.select(db.bookmarks).get()).length, 1);
+
+    await (db.delete(db.books)..where((b) => b.id.equals('book-v8'))).go();
+    expect(await db.select(db.readerHighlights).get(), isEmpty);
+    expect(await db.select(db.bookmarks).get(), isEmpty);
+  });
 }

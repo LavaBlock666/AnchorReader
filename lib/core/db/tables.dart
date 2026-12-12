@@ -200,3 +200,42 @@ class UnifiedNotes extends Table {
   @override
   Set<Column> get primaryKey => {id};
 }
+
+@DataClassName('ReaderHighlightRow')
+class ReaderHighlights extends Table {
+  TextColumn get id => text()();
+  TextColumn get bookId =>
+      text().references(Books, #id, onDelete: KeyAction.cascade)();
+  IntColumn get chapter => integer()();
+  IntColumn get startBlock => integer()();
+  IntColumn get startOffset => integer()();
+  IntColumn get endBlock => integer()();
+  IntColumn get endOffset => integer()();
+  TextColumn get selectedText => text()();
+  TextColumn get note => text().withDefault(const Constant(''))();
+  TextColumn get color => text().withDefault(const Constant('amber'))();
+  TextColumn get chapterTitle => text().withDefault(const Constant(''))();
+  TextColumn get noteId => text().nullable()();
+  DateTimeColumn get createdAt => dateTime()();
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+@DataClassName('BookmarkRow')
+class Bookmarks extends Table {
+  TextColumn get id => text()();
+  TextColumn get bookId =>
+      text().references(Books, #id, onDelete: KeyAction.cascade)();
+  IntColumn get chapter => integer()();
+  IntColumn get block => integer()();
+  IntColumn get offset => integer().withDefault(const Constant(0))();
+  TextColumn get chapterTitle => text().withDefault(const Constant(''))();
+  TextColumn get excerpt => text().withDefault(const Constant(''))();
+  RealColumn get progress => real().withDefault(const Constant(0))();
+  DateTimeColumn get createdAt => dateTime()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}

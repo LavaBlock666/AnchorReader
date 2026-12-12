@@ -8,7 +8,7 @@ import 'hyphenator.dart';
 
 final LinkedHashMap<String, String> _visibleHyphenCache =
     LinkedHashMap<String, String>();
-const int _maxVisibleHyphenCache = 512;
+const int _maxVisibleHyphenCache = 2048;
 
 bool _isWordCharCode(int code) =>
     (code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A);
@@ -71,91 +71,105 @@ String materializeVisibleHyphens({
   var lineIdx = 0;
   final maxIterations = working.length + 8;
 
-  for (var iter = 0; iter < maxIterations; iter++) {
-    final built = _buildSpan(
-      origText: origText,
-      displayText: working,
-      style: style,
-      firstLineIndentEm: firstLineIndentEm,
-      inlines: inlines,
-      boldFontWeight: boldFontWeight,
-      boldFontVariations: boldFontVariations,
-    );
-    final painter = TextPainter(
-      text: built,
-      textAlign: textAlign,
-      textDirection: TextDirection.ltr,
-      maxLines: null,
-    );
-    if (placeholders.isNotEmpty) {
-      painter.setPlaceholderDimensions(placeholders);
-    }
-    painter.layout(maxWidth: maxWidth);
-    final metrics = painter.computeLineMetrics();
-    if (lineIdx >= metrics.length - 1) break;
+  TextPainter? painter;
+  var metrics = const <LineMetrics>[];
+  var y = 0.0;
 
-    var y = 0.0;
-    for (var k = 0; k < lineIdx; k++) {
-      y += metrics[k].height;
-    }
-    final pos = painter.getPositionForOffset(
-      Offset(0, y + metrics[lineIdx].height / 2),
-    );
-    final range = painter.getLineBoundary(pos);
-    final dStart = (range.start - indentChars).clamp(0, working.length);
-    final dEnd = (range.end - indentChars).clamp(dStart, working.length);
-
-    final breakHyphenIdx = _findSoftHyphenBreakIndex(working, dStart, dEnd);
-    if (breakHyphenIdx == null) {
-      lineIdx++;
-      continue;
-    }
-
-    // Check if adding a visible '-' at breakHyphenIdx fits inside maxWidth;
-    // if not, step back to the previous soft hyphen inside the same trailing
-    // word fragment on that line so the hyphen itself never overflows or wraps.
-    var chosenIdx = breakHyphenIdx;
-    if (!_lineWithHyphenFits(
-      origText: origText,
-      working: working,
-      lineStart: dStart,
-      breakIdx: chosenIdx,
-      style: style,
-      maxWidth: maxWidth,
-      inlines: inlines,
-      boldFontWeight: boldFontWeight,
-      boldFontVariations: boldFontVariations,
-      indentPlaceholder: lineIdx == 0 ? placeholders : const [],
-    )) {
-      var prev = _findPreviousSoftHyphenInWord(working, dStart, chosenIdx);
-      while (prev != null) {
-        if (_lineWithHyphenFits(
+  try {
+    for (var iter = 0; iter < maxIterations; iter++) {
+      if (painter == null) {
+        final built = _buildSpan(
           origText: origText,
-          working: working,
-          lineStart: dStart,
-          breakIdx: prev,
+          displayText: working,
           style: style,
-          maxWidth: maxWidth,
+          firstLineIndentEm: firstLineIndentEm,
           inlines: inlines,
           boldFontWeight: boldFontWeight,
           boldFontVariations: boldFontVariations,
-          indentPlaceholder: lineIdx == 0 ? placeholders : const [],
-        )) {
-          chosenIdx = prev;
-          break;
+        );
+        painter = TextPainter(
+          text: built,
+          textAlign: textAlign,
+          textDirection: TextDirection.ltr,
+          maxLines: null,
+        );
+        if (placeholders.isNotEmpty) {
+          painter.setPlaceholderDimensions(placeholders);
         }
-        prev = _findPreviousSoftHyphenInWord(working, dStart, prev);
+        painter.layout(maxWidth: maxWidth);
+        metrics = painter.computeLineMetrics();
+        y = 0.0;
+        for (var k = 0; k < lineIdx && k < metrics.length; k++) {
+          y += metrics[k].height;
+        }
       }
-    }
+      if (lineIdx >= metrics.length - 1) break;
 
-    // Lock this break as visible `-\u200B` and drop any unused soft hyphens
-    // earlier on the finalized line.
-    final beforeLine = working.substring(0, dStart);
-    final linePrefix =
-        working.substring(dStart, chosenIdx).replaceAll(softHyphen, '');
-    final afterBreak = working.substring(chosenIdx + 1);
-    working = '$beforeLine$linePrefix$syntheticHyphenMarker$afterBreak';
-    lineIdx++;
+      final lineHeight = metrics[lineIdx].height;
+      final pos = painter.getPositionForOffset(
+        Offset(0, y + lineHeight / 2),
+      );
+      final range = painter.getLineBoundary(pos);
+      final dStart = (range.start - indentChars).clamp(0, working.length);
+      final dEnd = (range.end - indentChars).clamp(dStart, working.length);
+
+      final breakHyphenIdx = _findSoftHyphenBreakIndex(working, dStart, dEnd);
+      if (breakHyphenIdx == null) {
+        y += lineHeight;
+        lineIdx++;
+        continue;
+      }
+
+      // Check if adding a visible '-' at breakHyphenIdx fits inside maxWidth;
+      // if not, step back to the previous soft hyphen inside the same trailing
+      // word fragment on that line so the hyphen itself never overflows or wraps.
+      var chosenIdx = breakHyphenIdx;
+      if (!_lineWithHyphenFits(
+        origText: origText,
+        working: working,
+        lineStart: dStart,
+        breakIdx: chosenIdx,
+        style: style,
+        maxWidth: maxWidth,
+        inlines: inlines,
+        boldFontWeight: boldFontWeight,
+        boldFontVariations: boldFontVariations,
+        indentPlaceholder: lineIdx == 0 ? placeholders : const [],
+      )) {
+        var prev = _findPreviousSoftHyphenInWord(working, dStart, chosenIdx);
+        while (prev != null) {
+          if (_lineWithHyphenFits(
+            origText: origText,
+            working: working,
+            lineStart: dStart,
+            breakIdx: prev,
+            style: style,
+            maxWidth: maxWidth,
+            inlines: inlines,
+            boldFontWeight: boldFontWeight,
+            boldFontVariations: boldFontVariations,
+            indentPlaceholder: lineIdx == 0 ? placeholders : const [],
+          )) {
+            chosenIdx = prev;
+            break;
+          }
+          prev = _findPreviousSoftHyphenInWord(working, dStart, prev);
+        }
+      }
+
+      // Lock this break as visible `-\u200B` and drop any unused soft hyphens
+      // earlier on the finalized line.
+      final beforeLine = working.substring(0, dStart);
+      final linePrefix =
+          working.substring(dStart, chosenIdx).replaceAll(softHyphen, '');
+      final afterBreak = working.substring(chosenIdx + 1);
+      working = '$beforeLine$linePrefix$syntheticHyphenMarker$afterBreak';
+      painter.dispose();
+      painter = null;
+      lineIdx++;
+    }
+  } finally {
+    painter?.dispose();
   }
 
   final finalized = working.replaceAll(softHyphen, '');
@@ -272,7 +286,9 @@ bool _lineWithHyphenFits({
     testPainter.setPlaceholderDimensions(indentPlaceholder);
   }
   testPainter.layout();
-  return testPainter.width <= maxWidth + 0.05;
+  final fits = testPainter.width <= maxWidth + 0.05;
+  testPainter.dispose();
+  return fits;
 }
 
 TextSpan _buildSpan({

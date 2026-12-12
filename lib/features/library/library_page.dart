@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/palette.dart';
 import '../../app/providers.dart';
+import '../../app/theme.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/fixed_viewport.dart';
 import '../../core/db/app_database.dart';
@@ -111,6 +112,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           dictionaryService: ref.read(dictionaryServiceProvider),
           favoritesRepository: ref.read(wordFavoritesRepositoryProvider),
           glossaryRepository: ref.read(glossaryRepositoryProvider),
+          annotationRepository: ref.read(readerAnnotationRepositoryProvider),
           tokenRulesStore: ref.read(lookupTokenRulesStoreProvider),
           initialFontSize: settings[0] as double,
             initialVerticalScroll: settings[1] as bool,
@@ -327,13 +329,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         _lastBackPressAt = now;
         showAppToast(context, '再按一次退出');
       },
-      child: Scaffold(
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+        value: systemOverlayStyleForSurface(colors.topBar, colors.paper),
+        child: Scaffold(
       appBar: PreferredSize(
         preferredSize: Size.fromHeight(
           62 + MediaQuery.paddingOf(context).top,
         ),
         child: Container(
-          color: colors.brand,
+          color: colors.topBar,
           child: SafeArea(
             bottom: false,
             child: SizedBox(
@@ -344,7 +348,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                   Text(
                     'AnchorReader',
                     style: TextStyle(
-                      color: colors.onBrand,
+                      color: colors.onTopBar,
                       fontSize: 24,
                       fontWeight: FontWeight.w900,
                       letterSpacing: -0.4,
@@ -358,7 +362,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                         Icons.bookmark_outline,
                         Icons.settings_outlined,
                       ][i],
-                      title: ['书架', '词本与笔记', '设置'][i],
+                      title: ['书架', '学习笔记', '设置'][i],
                       selected: _tab == i,
                       color: Theme.of(context).scaffoldBackgroundColor,
                       onTap: () => setState(() => _tab = i),
@@ -502,6 +506,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         ),
       ),
       ),
+      ),
     );
   }
 }
@@ -549,7 +554,7 @@ class _HomeTab extends StatelessWidget {
                 size: 28,
                 color: selected
                     ? theme.colorScheme.onSurface
-                    : colors.onBrand.withValues(alpha: 0.75),
+                    : colors.onTopBar.withValues(alpha: 0.78),
               ),
               if (selected) ...[
                 const SizedBox(width: 6),
@@ -567,13 +572,6 @@ class _HomeTab extends StatelessWidget {
       ),
     );
   }
-}
-
-Color _coverColor(ShelfBook book) {
-  const palette = AppPalette.coverColors;
-  final seed = book.sha256.isEmpty ? book.title : book.sha256;
-  final hash = seed.codeUnits.fold<int>(0, (value, unit) => value + unit);
-  return palette[hash % palette.length];
 }
 
 class _BookTile extends StatelessWidget {
@@ -596,6 +594,9 @@ class _BookTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final colors = AnchorColors.of(context);
+    final coverBg = colors.brand;
+    final coverFg = colors.onBrand;
     final initial = book.title.trim().isEmpty
         ? '?'
         : book.title.substring(0, 1).toUpperCase();
@@ -603,14 +604,14 @@ class _BookTile extends StatelessWidget {
       width: 72,
       height: 100,
       decoration: BoxDecoration(
-        color: _coverColor(book),
+        color: coverBg,
         borderRadius: BorderRadius.circular(8),
       ),
       alignment: Alignment.center,
       child: Text(
         initial,
-        style: const TextStyle(
-          color: Colors.white,
+        style: TextStyle(
+          color: coverFg,
           fontSize: 30,
           fontWeight: FontWeight.w700,
         ),
