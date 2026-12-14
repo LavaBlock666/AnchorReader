@@ -1,4 +1,7 @@
+import 'dart:collection';
+
 import 'glossary_term.dart';
+import 'punctuation_normalizer.dart';
 
 class TermMatch {
   const TermMatch({
@@ -15,10 +18,10 @@ class TermMatch {
 }
 
 class _TrieEntry {
-  const _TrieEntry(this.term, this.candidate);
+  const _TrieEntry(this.term, this.caseSensitiveCompact);
 
   final GlossaryTerm term;
-  final String candidate;
+  final String caseSensitiveCompact;
 }
 
 class _TrieNode {
@@ -27,8 +30,13 @@ class _TrieNode {
 }
 
 /// Longest-match, non-overlapping glossary matcher backed by a character trie.
-/// Matches both primary `source` and any English aliases in `sourceAliases`.
+/// Matches both primary `source` and any English aliases in `sourceAliases`,
+/// ignoring punctuation differences (curly/straight apostrophes, hyphens,
+/// dashes, periods, quotes, etc.) while preserving word boundaries and
+/// per-term case sensitivity.
 class TermMatcher {
+  static final RegExp _asciiWordChar = RegExp(r'[A-Za-z0-9]');
+
   List<TermMatch> match(String text, Iterable<GlossaryTerm> terms) {
     if (text.isEmpty) return const <TermMatch>[];
 
@@ -36,11 +44,19 @@ class TermMatcher {
     void insertCandidate(GlossaryTerm term, String rawCandidate) {
       final candidate = rawCandidate.trim();
       if (candidate.isEmpty) return;
-      var node = root;
-      for (final char in candidate.toLowerCase().split('')) {
-        node = node.children.putIfAbsent(char, _TrieNode.new);
+      final keys = normalizedTermMatchKeys(candidate, caseSensitive: false);
+      if (keys.isEmpty) return;
+      final caseSensitiveCompact = normalizeTermCompact(
+        candidate,
+        caseSensitive: true,
+      );
+      for (final key in keys) {
+        var node = root;
+        for (var i = 0; i < key.length; i++) {
+          node = node.children.putIfAbsent(key[i], _TrieNode.new);
+        }
+        node.entries.add(_TrieEntry(term, caseSensitiveCompact));
       }
-      node.entries.add(_TrieEntry(term, candidate));
     }
 
     for (final term in terms) {
@@ -50,31 +66,90 @@ class TermMatcher {
         insertCandidate(term, alias);
       }
     }
+    if (root.children.isEmpty) return const <TermMatch>[];
 
     final matches = <TermMatch>[];
     var index = 0;
     while (index < text.length) {
-      var node = root;
+      final startChar = text[index];
+      if (isIgnoredPunctuationChar(startChar) ||
+          isNormalizedWhitespaceChar(startChar)) {
+        index++;
+        continue;
+      }
+
+      var activeNodes = <_TrieNode>[root];
       var cursor = index;
       _Candidate? best;
 
-      while (cursor < text.length) {
-        final next = node.children[text[cursor].toLowerCase()];
-        if (next == null) break;
-        node = next;
-        cursor++;
-        for (final entry in node.entries) {
-          final term = entry.term;
-          final found = text.substring(index, cursor);
-          if (term.caseSensitive && found != entry.candidate) continue;
-          if (!_hasWordBoundary(text, index, cursor, entry.candidate)) continue;
-          if (best == null ||
-              cursor - index > best.end - best.start ||
-              (cursor - index == best.end - best.start &&
-                  term.priority > best.term.priority)) {
-            best = _Candidate(term: term, start: index, end: cursor);
+      while (cursor < text.length && activeNodes.isNotEmpty) {
+        final ch = text[cursor];
+
+        if (isNormalizedWhitespaceChar(ch)) {
+          while (cursor + 1 < text.length &&
+              isNormalizedWhitespaceChar(text[cursor + 1])) {
+            cursor++;
+          }
+          final nextSet = LinkedHashSet<_TrieNode>.identity();
+          for (final node in activeNodes) {
+            final spaceChild = node.children[' '];
+            if (spaceChild != null) {
+              nextSet.add(spaceChild);
+            }
+          }
+          activeNodes = nextSet.toList(growable: false);
+          cursor++;
+          continue;
+        }
+
+        if (isIgnoredPunctuationChar(ch)) {
+          final nextSet = LinkedHashSet<_TrieNode>.identity();
+          for (final node in activeNodes) {
+            // Option 1: ignore punctuation directly (e.g. O’Brien -> O'Brien, U.S.A. -> USA).
+            nextSet.add(node);
+            // Option 2: treat punctuation as a word separator (e.g. Shadow-King -> Shadow King).
+            final spaceChild = node.children[' '];
+            if (spaceChild != null) {
+              nextSet.add(spaceChild);
+            }
+          }
+          activeNodes = nextSet.toList(growable: false);
+          cursor++;
+          continue;
+        }
+
+        final lower = ch.toLowerCase();
+        final nextSet = LinkedHashSet<_TrieNode>.identity();
+        final end = cursor + 1;
+        String? cachedCompact;
+
+        for (final node in activeNodes) {
+          final next = node.children[lower];
+          if (next == null) continue;
+          nextSet.add(next);
+          if (next.entries.isEmpty) continue;
+          if (!_hasWordBoundary(text, index, end)) continue;
+
+          for (final entry in next.entries) {
+            final term = entry.term;
+            if (term.caseSensitive) {
+              cachedCompact ??= normalizeTermCompact(
+                text.substring(index, end),
+                caseSensitive: true,
+              );
+              if (cachedCompact != entry.caseSensitiveCompact) continue;
+            }
+            if (best == null ||
+                end - index > best.end - best.start ||
+                (end - index == best.end - best.start &&
+                    term.priority > best.term.priority)) {
+              best = _Candidate(term: term, start: index, end: end);
+            }
           }
         }
+
+        activeNodes = nextSet.toList(growable: false);
+        cursor = end;
       }
 
       if (best == null) {
@@ -94,16 +169,29 @@ class TermMatcher {
     return matches;
   }
 
-  bool _hasWordBoundary(String text, int start, int end, String candidate) {
-    final first = candidate[0];
-    final last = candidate[candidate.length - 1];
-    final firstIsWord = RegExp(r'[A-Za-z0-9]').hasMatch(first);
-    final lastIsWord = RegExp(r'[A-Za-z0-9]').hasMatch(last);
-    if (firstIsWord && start > 0) {
-      if (RegExp(r'[A-Za-z0-9]').hasMatch(text[start - 1])) return false;
+  static bool _isInvisibleFormatChar(String ch) =>
+      ch == '\u00AD' || ch == '\u200B' || ch == '\uFEFF';
+
+  bool _hasWordBoundary(String text, int start, int end) {
+    final first = text[start];
+    final last = text[end - 1];
+    final firstIsWord = _asciiWordChar.hasMatch(first);
+    final lastIsWord = _asciiWordChar.hasMatch(last);
+    if (firstIsWord) {
+      var prev = start - 1;
+      while (prev >= 0 && _isInvisibleFormatChar(text[prev])) {
+        prev--;
+      }
+      if (prev >= 0 && _asciiWordChar.hasMatch(text[prev])) return false;
     }
-    if (lastIsWord && end < text.length) {
-      if (RegExp(r'[A-Za-z0-9]').hasMatch(text[end])) return false;
+    if (lastIsWord) {
+      var next = end;
+      while (next < text.length && _isInvisibleFormatChar(text[next])) {
+        next++;
+      }
+      if (next < text.length && _asciiWordChar.hasMatch(text[next])) {
+        return false;
+      }
     }
     return true;
   }

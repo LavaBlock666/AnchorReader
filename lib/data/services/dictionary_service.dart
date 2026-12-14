@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import '../../domain/glossary/punctuation_normalizer.dart';
+
 class DictionaryEntry {
   const DictionaryEntry({
     required this.word,
@@ -132,32 +134,67 @@ class DictionaryService {
     await ensureReady();
     final word = _normalize(raw);
     if (word.isEmpty) return null;
+    final direct = _lookupSingle(word, matchedFrom: null);
+    if (direct != null) return direct;
+
+    // 所有格兜底（如 King's / dragons' -> king / dragons）。
+    if (word.endsWith("'s") && word.length > 2) {
+      final stem = word.substring(0, word.length - 2);
+      final possessive = _lookupSingle(stem, matchedFrom: word);
+      if (possessive != null) return possessive;
+    }
+
+    // 忽略内部标点兜底：依次尝试“标点转空格”（如 Dr. Watson -> dr watson）
+    // 与“去除所有标点”（如 re-enter -> reenter / U.S.A. -> usa）。
+    final spaced = normalizeTermPunctToSpace(word, caseSensitive: false);
+    if (spaced.isNotEmpty && spaced != word) {
+      final hit = _lookupSingle(spaced, matchedFrom: word);
+      if (hit != null) return hit;
+    }
+    final compact = normalizeTermCompact(word, caseSensitive: false);
+    if (compact.isNotEmpty && compact != word && compact != spaced) {
+      final hit = _lookupSingle(compact, matchedFrom: word);
+      if (hit != null) return hit;
+    }
+    return null;
+  }
+
+  DictionaryEntry? _lookupSingle(String word, {required String? matchedFrom}) {
     final exact = _query(word);
-    if (exact != null) return exact;
+    if (exact != null) {
+      return matchedFrom == null ? exact : _withMatchedFrom(exact, matchedFrom);
+    }
 
     // 变形词：其他词条的 exchange 里记录了它（p:gave / s:mice / 0:lemma）。
     final inflected = _queryInflected(word);
-    if (inflected != null) return inflected;
+    if (inflected != null) {
+      return matchedFrom == null
+          ? inflected
+          : _withMatchedFrom(inflected, matchedFrom);
+    }
 
     // 常见词尾兜底。
     for (final candidate in _lemmaCandidates(word)) {
       final row = _query(candidate);
       if (row != null) {
-        return DictionaryEntry(
-          word: row.word,
-          phonetic: row.phonetic,
-          translation: row.translation,
-          definition: row.definition,
-          exchange: row.exchange,
-          tag: row.tag,
-          bnc: row.bnc,
-          frq: row.frq,
-          matchedFrom: word,
-        );
+        return _withMatchedFrom(row, matchedFrom ?? word);
       }
     }
     return null;
   }
+
+  DictionaryEntry _withMatchedFrom(DictionaryEntry row, String matchedFrom) =>
+      DictionaryEntry(
+        word: row.word,
+        phonetic: row.phonetic,
+        translation: row.translation,
+        definition: row.definition,
+        exchange: row.exchange,
+        tag: row.tag,
+        bnc: row.bnc,
+        frq: row.frq,
+        matchedFrom: matchedFrom,
+      );
 
   Future<List<DictionaryEntry>> suggest(String prefix, {int limit = 8}) async {
     await ensureReady();
@@ -282,9 +319,13 @@ class DictionaryService {
       .replaceAll('_', '\\_');
 
   String _normalize(String value) => value
+      .replaceAll('\u00AD', '')
+      .replaceAll('\u200B', '')
+      .replaceAll('\uFEFF', '')
       .trim()
       .toLowerCase()
-      .replaceAll('’', "'")
+      .replaceAll('\u2019', "'")
+      .replaceAll('\u2018', "'")
       .replaceAll(RegExp(r'^[^a-z]+|[^a-z]+$'), '');
 
   void dispose() {

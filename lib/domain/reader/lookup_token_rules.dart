@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../glossary/punctuation_normalizer.dart';
+
 /// 查词弹窗词中点按（以及阅读正文带点缩写整体识别）的可维护规则集。
 @immutable
 class LookupTokenRules {
@@ -248,22 +250,41 @@ class LookupTokenSpan {
 }
 
 final RegExp _dictionaryTokenRegex =
-    RegExp(r"(?:[A-Za-z]+\.){2,}|[A-Za-z][A-Za-z'\-]*\.?");
+    RegExp(r"(?:[A-Za-z]+\.){2,}|[A-Za-z][A-Za-z'\u2019\-]*\.?");
 final RegExp _multiDotRegex = RegExp(r'^(?:[A-Za-z]+\.){2,}$');
 final RegExp _multiDotBodyRegex = RegExp(r'(?:[A-Za-z]+\.){2,}');
-final RegExp _asciiWordCharRegex = RegExp(r"[A-Za-z'\-]");
+final RegExp _asciiWordCharRegex = RegExp(r"[A-Za-z'\u2019\-]");
 final RegExp _asciiLetterRegex = RegExp('[A-Za-z]');
 
 String _cleanEdgePunctuation(String token) {
   var start = 0;
   var end = token.length;
-  while (start < end && (token[start] == "'" || token[start] == '-')) {
+  while (start < end &&
+      (token[start] == "'" ||
+          token[start] == '\u2019' ||
+          token[start] == '\u2018' ||
+          token[start] == '-')) {
     start++;
   }
-  while (end > start && (token[end - 1] == "'" || token[end - 1] == '-')) {
+  while (end > start &&
+      (token[end - 1] == "'" ||
+          token[end - 1] == '\u2019' ||
+          token[end - 1] == '\u2018' ||
+          token[end - 1] == '-')) {
     end--;
   }
   return token.substring(start, end);
+}
+
+/// 清理点击或框选查词的原始文本：剥离首尾标点符号与不可见字符、折叠空白，
+/// 同时保留多点缩写（如 `i.e.`、`e.g.`）。若结果不含有效内容返回空串。
+String sanitizeLookupText(String raw, LookupTokenRules rules) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  if (_multiDotRegex.hasMatch(trimmed)) {
+    return trimmed;
+  }
+  return stripEdgePunctuationAndCollapseSpaces(trimmed);
 }
 
 /// 将词典释义文本拆分为“不可点击片段”和“可点查词片段”。
@@ -355,13 +376,15 @@ List<LookupTokenSpan> tokenizeDictionaryText(
   return spans;
 }
 
-/// 阅读正文点按取词范围：保留普通英文词（含 `a` / `I` / `r` / `s`）可查，
+/// 阅读正文点按取词范围：保留普通英文词（含 `a` / `I` / `r` / `s` 及弯撇号词如 `O’Brien`）可查，
 /// 同时整体识别 `i.e.` / `e.g.` 等多点缩写，避免被拆成单个字母。
+/// 当 [allowPreviousFallback] 为 false 时，直接点中标点符号或空白将直接忽略返回 null。
 ({int start, int end})? findBodyWordRangeAtOffset(
   String text,
   int offset,
-  LookupTokenRules rules,
-) {
+  LookupTokenRules rules, {
+  bool allowPreviousFallback = true,
+}) {
   if (text.isEmpty) return null;
   var index = offset.clamp(0, text.length - 1);
 
@@ -374,7 +397,7 @@ List<LookupTokenSpan> tokenizeDictionaryText(
   bool isWordChar(int i) => _asciiWordCharRegex.hasMatch(text[i]);
 
   if (!isWordChar(index)) {
-    if (index > 0 && isWordChar(index - 1)) {
+    if (allowPreviousFallback && index > 0 && isWordChar(index - 1)) {
       index--;
     } else {
       return null;

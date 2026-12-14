@@ -2228,6 +2228,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       sliceDisplay: sliceDisplay,
       localDisplayOffset: localDisplayOffset,
       rules: _tokenRules,
+      allowPreviousFallback: position.affinity == TextAffinity.upstream,
     );
     if (resolved == null) {
       return (inTextLine: true, word: null, wordRange: null);
@@ -2261,7 +2262,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   Future<_LookupSnapshot> _buildSnapshot(String raw) async {
-    final word = raw.trim();
+    final sanitized = sanitizeLookupText(raw, _tokenRules);
+    final word = sanitized.isNotEmpty ? sanitized : raw.trim();
     final found = await widget.dictionaryService.lookup(word);
     final entry = found ??
         DictionaryEntry(
@@ -2307,8 +2309,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     ReaderTextSelection? selectionHighlight,
     Offset? tapPosition,
   }) async {
-    final word = raw.trim();
-    if (word.isEmpty) return;
+    final word = sanitizeLookupText(raw, _tokenRules);
+    if (word.isEmpty) {
+      if (selectionHighlight != null && mounted) {
+        setState(() => _lookupHighlightSelection = null);
+        _syncBodyHighlight();
+      }
+      return;
+    }
     if (selectionHighlight != null && mounted) {
       setState(() => _lookupHighlightSelection = selectionHighlight);
       _syncBodyHighlight();

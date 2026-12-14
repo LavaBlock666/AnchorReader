@@ -408,8 +408,15 @@ class _FadingOverflowText extends StatelessWidget {
           maxLines: 1,
           textDirection: Directionality.of(context),
           textScaler: MediaQuery.textScalerOf(context),
-        )..layout();
-        if (painter.width <= maxWidth) {
+        );
+        final double measuredWidth;
+        try {
+          painter.layout();
+          measuredWidth = painter.width;
+        } finally {
+          painter.dispose();
+        }
+        if (measuredWidth <= maxWidth) {
           return Text(
             text,
             maxLines: 1,

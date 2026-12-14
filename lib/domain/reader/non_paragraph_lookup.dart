@@ -64,13 +64,19 @@ String tableCellTranslationKey(int chapter, int paragraph, int cellIndex) =>
   required String sliceDisplay,
   required int localDisplayOffset,
   required LookupTokenRules rules,
+  bool allowPreviousFallback = true,
 }) {
   if (sourceText.isEmpty) return null;
   final clampedDisplay = localDisplayOffset.clamp(0, sliceDisplay.length);
   final localOrigOffset =
       displayOffsetToOriginal(sliceDisplay, clampedDisplay);
   final offsetInSource = sliceStart + localOrigOffset;
-  final range = findBodyWordRangeAtOffset(sourceText, offsetInSource, rules);
+  final range = findBodyWordRangeAtOffset(
+    sourceText,
+    offsetInSource,
+    rules,
+    allowPreviousFallback: allowPreviousFallback,
+  );
   if (range == null) return null;
   final word = sourceText.substring(range.start, range.end);
   if (!RegExp('[A-Za-z]').hasMatch(word)) return null;

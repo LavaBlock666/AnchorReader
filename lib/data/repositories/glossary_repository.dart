@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/db/app_database.dart';
 import '../../domain/glossary/glossary_codec.dart';
 import '../../domain/glossary/glossary_term.dart';
+import '../../domain/glossary/punctuation_normalizer.dart';
 import '../../domain/glossary/term_type.dart';
 import '../../domain/translation/translation_result.dart';
 import 'note_repository.dart';
@@ -341,18 +342,67 @@ class GlossaryRepository {
     final clean = word.trim();
     if (clean.isEmpty) return null;
     final lower = clean.toLowerCase();
+    final sensitiveKeys = normalizedTermMatchKeys(clean, caseSensitive: true)
+        .toSet();
+    final sensitiveCompact = normalizeTermCompact(clean, caseSensitive: true);
+    final insensitiveKeys = normalizedTermMatchKeys(clean, caseSensitive: false)
+        .toSet();
+    final insensitiveCompact = normalizeTermCompact(
+      clean,
+      caseSensitive: false,
+    );
     final terms = await termsForBook(bookId);
 
+    bool matchesNormalized(
+      String candidate, {
+      required bool caseSensitive,
+    }) {
+      final queryKeys = caseSensitive ? sensitiveKeys : insensitiveKeys;
+      final queryCompact =
+          caseSensitive ? sensitiveCompact : insensitiveCompact;
+      if (queryCompact.isEmpty) return false;
+      final candidateKeys = normalizedTermMatchKeys(
+        candidate,
+        caseSensitive: caseSensitive,
+      );
+      for (final key in candidateKeys) {
+        if (queryKeys.contains(key)) return true;
+      }
+      return normalizeTermCompact(
+            candidate,
+            caseSensitive: caseSensitive,
+          ) ==
+          queryCompact;
+    }
+
     GlossaryTerm? findIn(Iterable<GlossaryTerm> pool) {
+      // 1. Exact case-sensitive match.
       for (final term in pool) {
         if (term.source == clean || term.sourceAliases.contains(clean)) {
           return term;
         }
       }
+      // 2. Punctuation-ignored, case-sensitive match.
+      if (sensitiveCompact.isNotEmpty) {
+        for (final term in pool) {
+          if (matchesNormalized(term.source, caseSensitive: true) ||
+              term.sourceAliases.any(
+                (alias) => matchesNormalized(alias, caseSensitive: true),
+              )) {
+            return term;
+          }
+        }
+      }
+      // 3. Case-insensitive match (exact or punctuation-ignored) for terms
+      //    that do not require case sensitivity.
       for (final term in pool) {
         if (term.caseSensitive) continue;
         if (term.source.toLowerCase() == lower ||
-            term.sourceAliases.any((alias) => alias.toLowerCase() == lower)) {
+            term.sourceAliases.any((alias) => alias.toLowerCase() == lower) ||
+            matchesNormalized(term.source, caseSensitive: false) ||
+            term.sourceAliases.any(
+              (alias) => matchesNormalized(alias, caseSensitive: false),
+            )) {
           return term;
         }
       }

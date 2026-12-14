@@ -520,9 +520,16 @@ class FadingBottomEllipsisText extends StatelessWidget {
           maxLines: 1,
           textDirection: Directionality.of(context),
           textScaler: MediaQuery.textScalerOf(context),
-        )..layout(maxWidth: maxWidth);
+        );
+        final bool exceeded;
+        try {
+          painter.layout(maxWidth: maxWidth);
+          exceeded = painter.didExceedMaxLines;
+        } finally {
+          painter.dispose();
+        }
 
-        if (!painter.didExceedMaxLines) {
+        if (!exceeded) {
           return Text(
             text,
             maxLines: 1,
