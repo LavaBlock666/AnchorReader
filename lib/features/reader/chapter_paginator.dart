@@ -8,7 +8,9 @@ import '../../domain/reader/forced_hyphenation.dart';
 import '../../domain/reader/hyphenator.dart';
 import '../../domain/reader/image_layout.dart';
 import '../../domain/reader/non_paragraph_lookup.dart';
+import '../../domain/reader/translation_rich_text.dart';
 import '../../domain/reader/visible_hyphenation.dart';
+import '../../domain/translation/inline_format_tags.dart';
 
 class PagedCarryoverBlock {
   const PagedCarryoverBlock({
@@ -33,6 +35,9 @@ class PagedEntry {
     this.spacingBefore = 0,
     this.trailingHyphen = false,
     this.sourceChapterIndex,
+    this.sentenceIndex,
+    this.sourceSliceStart,
+    this.sourceSliceEnd,
     this.cellRanges,
     this.cellTranslations,
     this.cellTrailingHyphens,
@@ -47,6 +52,9 @@ class PagedEntry {
   final double spacingBefore;
   final bool trailingHyphen;
   final int? sourceChapterIndex;
+  final int? sentenceIndex;
+  final int? sourceSliceStart;
+  final int? sourceSliceEnd;
   final List<({int start, int end})>? cellRanges;
   final Map<int, String>? cellTranslations;
   final Map<int, bool>? cellTrailingHyphens;
@@ -88,6 +96,9 @@ class ChapterPaginator {
     TextStyle Function(EpubBlock, TextStyle)? translationStyleForBlock,
     List<PagedCarryoverBlock> leadingCarryoverBlocks =
         const <PagedCarryoverBlock>[],
+    bool interleaveSentences = false,
+    Map<int, List<String>> sentenceTranslations = const <int, List<String>>{},
+    Map<int, String> carryoverTranslations = const <int, String>{},
   }) {
     if (width <= 40 || height <= 40) {
       return const [ChapterPage(entries: [], firstBlock: 0)];
@@ -122,6 +133,20 @@ class ChapterPaginator {
     for (final carryover in leadingCarryoverBlocks) {
       final block = carryover.block;
       final paragraphSpacing = paragraphSpacingFor(block);
+      final carryTranslated = carryoverTranslations[carryover.blockIndex];
+      final carryTStyle = carryTranslated == null
+          ? null
+          : (translationStyleForBlock?.call(block, translationStyle) ??
+              translationStyle);
+      final carryTHeight = (carryTranslated == null || carryTStyle == null)
+          ? 0.0
+          : ChapterPaginator.measureTextHeight(
+                carryTranslated,
+                carryTStyle,
+                translationWidth,
+                indentEm: translationIndentEm,
+              ) +
+              translationVerticalOverhead;
       if (block.type == EpubBlockType.image) {
         final maxImageHeight = (height - 16.0).clamp(80.0, double.infinity);
         final imageHeight =
@@ -131,6 +156,13 @@ class ChapterPaginator {
               maxHeight: maxImageHeight,
             ) +
             16;
+        if (keepTranslationTogether &&
+            carryTranslated != null &&
+            entries.isNotEmpty &&
+            imageHeight + carryTHeight <= height &&
+            used + paragraphSpacing + imageHeight + carryTHeight > height) {
+          flush(0);
+        }
         if (entries.isNotEmpty) {
           if (used + paragraphSpacing + imageHeight > height) {
             flush(0);
@@ -148,6 +180,21 @@ class ChapterPaginator {
           ),
         );
         used += imageHeight;
+        if (carryTranslated != null) {
+          if (entries.isNotEmpty && used + carryTHeight > height) {
+            flush(0);
+          }
+          entries.add(
+            PagedEntry(
+              block: block,
+              index: carryover.blockIndex,
+              text: carryTranslated,
+              translation: true,
+              sourceChapterIndex: carryover.sourceChapterIndex,
+            ),
+          );
+          used += carryTHeight;
+        }
         continue;
       }
 
@@ -256,6 +303,21 @@ class ChapterPaginator {
         emitCarryChunk();
       } finally {
         painter.dispose();
+      }
+      if (carryTranslated != null && carryTranslated.trim().isNotEmpty) {
+        if (entries.isNotEmpty && used + carryTHeight > height) {
+          flush(0);
+        }
+        entries.add(
+          PagedEntry(
+            block: block,
+            index: carryover.blockIndex,
+            text: carryTranslated,
+            translation: true,
+            sourceChapterIndex: carryover.sourceChapterIndex,
+          ),
+        );
+        used += carryTHeight;
       }
     }
 
@@ -442,8 +504,10 @@ class ChapterPaginator {
 
         if (hasCellTrans) {
           for (var c = 0; c < cellCount; c++) {
-            final rawTr = cellTrans[c];
-            if (rawTr == null || rawTr.trim().isEmpty) continue;
+            final rawCell = cellTrans[c];
+            if (rawCell == null || rawCell.trim().isEmpty) continue;
+            final rawTr = stripInlineFormatTags(rawCell);
+            if (rawTr.trim().isEmpty) continue;
             cellTransTexts[c] = rawTr;
             final tPainter = TextPainter(
               text: TextSpan(text: rawTr, style: translationStyle),
@@ -673,238 +737,331 @@ class ChapterPaginator {
       final baseDisplay = displayTextFor?.call(block) ?? origText;
       final align = textAlignFor?.call(block) ?? TextAlign.start;
       final indentEm = indentEmFor(block);
-      final candidateDisplay = block.type == EpubBlockType.pre
-          ? baseDisplay
-          : insertForcedWordHyphens(
-              baseDisplay,
-              style: style,
-              maxWidth: effectiveWidth,
-              hyphenator: Hyphenator.shared,
-            );
-      final displayText = block.type == EpubBlockType.pre
-          ? candidateDisplay
-          : materializeVisibleHyphens(
-              origText: origText,
-              candidateText: candidateDisplay,
-              style: style,
-              maxWidth: effectiveWidth,
-              textAlign: align,
-              firstLineIndentEm: indentEm,
-              inlines: (block.type == EpubBlockType.paragraph ||
-                      block.type == EpubBlockType.quote ||
-                      block.type == EpubBlockType.listItem)
-                  ? block.inlines
-                  : const <EpubInline>[],
-              boldFontWeight: boldFontWeight ?? FontWeight.bold,
-              boldFontVariations: boldFontVariations,
-              preserveFirstLetterStyle: preserveFirstLetterStyle,
-            );
-      final indentChars = firstLineIndentCodeUnits(indentEm);
-      final fontSize = style.fontSize ?? 18;
-      final placeholders =
-          firstLineIndentPlaceholderDimensions(indentEm, fontSize);
-      final preVerticalPadding = block.type == EpubBlockType.pre ? 16.0 : 0.0;
 
-      final builtSpan = buildMeasuredSpan(
-        block: block,
-        origText: origText,
-        displayText: displayText,
-        style: style,
-        indentEm: indentEm,
-        boldFontWeight: boldFontWeight ?? FontWeight.bold,
-        boldFontVariations: boldFontVariations,
-        preserveFirstLetterStyle: preserveFirstLetterStyle,
-      );
-      final measuredDisplayText = builtSpan.measuredDisplayText;
+      void layoutSegment({
+        required EpubBlock measureBlock,
+        required String segOrigText,
+        required String segBaseDisplay,
+        required double segIndentEm,
+        required bool segStartsParagraph,
+        required bool segPreserveFirstLetter,
+        required int segOffsetBase,
+        required double segSpacingBefore,
+        required String? segTranslated,
+        int? sentenceIndex,
+        int? sourceSliceStart,
+        int? sourceSliceEnd,
+        bool checkOrphanHeading = false,
+      }) {
+        final candidateDisplay = measureBlock.type == EpubBlockType.pre
+            ? segBaseDisplay
+            : insertForcedWordHyphens(
+                segBaseDisplay,
+                style: style,
+                maxWidth: effectiveWidth,
+                hyphenator: Hyphenator.shared,
+              );
+        final displayText = measureBlock.type == EpubBlockType.pre
+            ? candidateDisplay
+            : materializeVisibleHyphens(
+                origText: segOrigText,
+                candidateText: candidateDisplay,
+                style: style,
+                maxWidth: effectiveWidth,
+                textAlign: align,
+                firstLineIndentEm: segIndentEm,
+                inlines: (measureBlock.type == EpubBlockType.paragraph ||
+                        measureBlock.type == EpubBlockType.quote ||
+                        measureBlock.type == EpubBlockType.listItem)
+                    ? measureBlock.inlines
+                    : const <EpubInline>[],
+                boldFontWeight: boldFontWeight ?? FontWeight.bold,
+                boldFontVariations: boldFontVariations,
+                preserveFirstLetterStyle: segPreserveFirstLetter,
+              );
+        final indentChars = firstLineIndentCodeUnits(segIndentEm);
+        final fontSize = style.fontSize ?? 18;
+        final placeholders =
+            firstLineIndentPlaceholderDimensions(segIndentEm, fontSize);
+        final preVerticalPadding =
+            measureBlock.type == EpubBlockType.pre ? 16.0 : 0.0;
 
-      final painter = TextPainter(
-        text: builtSpan.span,
-        textAlign: align,
-        textDirection: TextDirection.ltr,
-        maxLines: null,
-      );
-      try {
-        if (placeholders.isNotEmpty) {
-          painter.setPlaceholderDimensions(placeholders);
-        }
-        painter.layout(maxWidth: effectiveWidth);
-        final metrics = painter.computeLineMetrics();
-        if (metrics.isEmpty) continue;
+        final builtSpan = buildMeasuredSpan(
+          block: measureBlock,
+          origText: segOrigText,
+          displayText: displayText,
+          style: style,
+          indentEm: segIndentEm,
+          boldFontWeight: boldFontWeight ?? FontWeight.bold,
+          boldFontVariations: boldFontVariations,
+          preserveFirstLetterStyle: segPreserveFirstLetter,
+        );
+        final measuredDisplayText = builtSpan.measuredDisplayText;
 
-        final translated = translations[index];
-        final blockTStyle =
-            translationStyleForBlock?.call(block, translationStyle) ??
-                translationStyle;
-        final tHeight = translated == null
-            ? 0.0
-            : measureTextHeight(
-                  translated,
-                  blockTStyle,
-                  translationWidth,
-                  indentEm: translationIndentEm,
-                ) +
-                translationVerticalOverhead;
-        if (keepTranslationTogether && translated != null && entries.isNotEmpty) {
-          final blockTotalHeight =
-              preVerticalPadding +
-              metrics.fold<double>(0.0, (sum, m) => sum + m.height);
-          final firstLineFits =
-              used + paragraphSpacing + preVerticalPadding + metrics.first.height <=
-                  height;
-          if (!(currentPageHasOnlyHeader() && firstLineFits) &&
-              blockTotalHeight + tHeight <= height &&
-              used + paragraphSpacing + blockTotalHeight + tHeight > height) {
-            flush(index);
+        final painter = TextPainter(
+          text: builtSpan.span,
+          textAlign: align,
+          textDirection: TextDirection.ltr,
+          maxLines: null,
+        );
+        try {
+          if (placeholders.isNotEmpty) {
+            painter.setPlaceholderDimensions(placeholders);
           }
-        }
+          painter.layout(maxWidth: effectiveWidth);
+          final metrics = painter.computeLineMetrics();
+          if (metrics.isEmpty) return;
 
-        if (block.type == EpubBlockType.heading &&
-            entries.isNotEmpty &&
-            index + 1 < blocks.length &&
-            !pageBreakBeforeBlocks.contains(index + 1)) {
-          var followIdx = index + 1;
-          while (followIdx < blocks.length &&
-              blocks[followIdx].type != EpubBlockType.image &&
-              blocks[followIdx].type != EpubBlockType.tableRow &&
-              blocks[followIdx].text.trim().isEmpty &&
-              !pageBreakBeforeBlocks.contains(followIdx)) {
-            followIdx++;
-          }
-          if (followIdx < blocks.length &&
-              !pageBreakBeforeBlocks.contains(followIdx)) {
-            final headingHeight =
+          final blockTStyle =
+              translationStyleForBlock?.call(block, translationStyle) ??
+                  translationStyle;
+          final tHeight = (segTranslated == null || segTranslated.trim().isEmpty)
+              ? 0.0
+              : measureTextHeight(
+                    segTranslated,
+                    blockTStyle,
+                    translationWidth,
+                    indentEm: translationIndentEm,
+                  ) +
+                  translationVerticalOverhead;
+          if (keepTranslationTogether &&
+              segTranslated != null &&
+              segTranslated.trim().isNotEmpty &&
+              entries.isNotEmpty) {
+            final blockTotalHeight =
                 preVerticalPadding +
                 metrics.fold<double>(0.0, (sum, m) => sum + m.height);
-            final nextBlock = blocks[followIdx];
-            final nextSpacing = paragraphSpacingFor(nextBlock);
-            var minFollowHeight = 0.0;
-            if (nextBlock.type == EpubBlockType.image) {
-              final maxImgH = (height - 16.0).clamp(80.0, double.infinity);
-              final imgH = ChapterPaginator.imageDisplayHeight(
-                    nextBlock,
-                    width,
-                    maxHeight: maxImgH,
-                  ) +
-                  16;
-              minFollowHeight = nextSpacing + imgH;
-              if (imgH <= 80.0 &&
-                  followIdx + 1 < blocks.length &&
-                  !pageBreakBeforeBlocks.contains(followIdx + 1) &&
-                  blocks[followIdx + 1].type != EpubBlockType.image) {
-                final b2 = blocks[followIdx + 1];
-                final s2 = styleFor(b2);
-                final line2 = (s2.fontSize ?? 18.0) * (s2.height ?? 1.5);
-                minFollowHeight += paragraphSpacingFor(b2) +
-                    line2 +
-                    (b2.type == EpubBlockType.pre ? 16.0 : 0.0);
-              }
-            } else {
-              final nextStyle = styleFor(nextBlock);
-              final firstLineH =
-                  (nextStyle.fontSize ?? 18.0) * (nextStyle.height ?? 1.5);
-              minFollowHeight = nextSpacing +
-                  firstLineH +
-                  (nextBlock.type == EpubBlockType.pre ? 16.0 : 0.0);
-            }
-            if (used + paragraphSpacing + headingHeight + minFollowHeight >
-                    height &&
-                headingHeight + minFollowHeight <= height) {
+            final firstLineFits =
+                used +
+                    segSpacingBefore +
+                    preVerticalPadding +
+                    metrics.first.height <=
+                height;
+            if (!(segStartsParagraph &&
+                    currentPageHasOnlyHeader() &&
+                    firstLineFits) &&
+                blockTotalHeight + tHeight <= height &&
+                used + segSpacingBefore + blockTotalHeight + tHeight > height) {
               flush(index);
             }
           }
-        }
 
-        if (entries.isNotEmpty) {
-          if (used + paragraphSpacing + preVerticalPadding + metrics.first.height >
-              height) {
-            flush(index);
-          } else {
-            used += paragraphSpacing;
+          if (checkOrphanHeading &&
+              block.type == EpubBlockType.heading &&
+              entries.isNotEmpty &&
+              index + 1 < blocks.length &&
+              !pageBreakBeforeBlocks.contains(index + 1)) {
+            var followIdx = index + 1;
+            while (followIdx < blocks.length &&
+                blocks[followIdx].type != EpubBlockType.image &&
+                blocks[followIdx].type != EpubBlockType.tableRow &&
+                blocks[followIdx].text.trim().isEmpty &&
+                !pageBreakBeforeBlocks.contains(followIdx)) {
+              followIdx++;
+            }
+            if (followIdx < blocks.length &&
+                !pageBreakBeforeBlocks.contains(followIdx)) {
+              final headingHeight =
+                  preVerticalPadding +
+                  metrics.fold<double>(0.0, (sum, m) => sum + m.height);
+              final nextBlock = blocks[followIdx];
+              final nextSpacing = paragraphSpacingFor(nextBlock);
+              var minFollowHeight = 0.0;
+              if (nextBlock.type == EpubBlockType.image) {
+                final maxImgH = (height - 16.0).clamp(80.0, double.infinity);
+                final imgH = ChapterPaginator.imageDisplayHeight(
+                      nextBlock,
+                      width,
+                      maxHeight: maxImgH,
+                    ) +
+                    16;
+                minFollowHeight = nextSpacing + imgH;
+                if (imgH <= 80.0 &&
+                    followIdx + 1 < blocks.length &&
+                    !pageBreakBeforeBlocks.contains(followIdx + 1) &&
+                    blocks[followIdx + 1].type != EpubBlockType.image) {
+                  final b2 = blocks[followIdx + 1];
+                  final s2 = styleFor(b2);
+                  final line2 = (s2.fontSize ?? 18.0) * (s2.height ?? 1.5);
+                  minFollowHeight += paragraphSpacingFor(b2) +
+                      line2 +
+                      (b2.type == EpubBlockType.pre ? 16.0 : 0.0);
+                }
+              } else {
+                final nextStyle = styleFor(nextBlock);
+                final firstLineH =
+                    (nextStyle.fontSize ?? 18.0) * (nextStyle.height ?? 1.5);
+                minFollowHeight = nextSpacing +
+                    firstLineH +
+                    (nextBlock.type == EpubBlockType.pre ? 16.0 : 0.0);
+              }
+              if (used + segSpacingBefore + headingHeight + minFollowHeight >
+                      height &&
+                  headingHeight + minFollowHeight <= height) {
+                flush(index);
+              }
+            }
           }
+
+          if (entries.isNotEmpty) {
+            if (used + segSpacingBefore + preVerticalPadding + metrics.first.height >
+                height) {
+              flush(index);
+            } else {
+              used += segSpacingBefore;
+            }
+          }
+
+          var y = 0.0;
+          var lineIndex = 0;
+          int? chunkStart;
+          var chunkEnd = 0;
+          var chunkStartsParagraph = false;
+          var chunkSpacingBefore = 0.0;
+
+          void emitChunk() {
+            final start = chunkStart;
+            if (start == null || chunkEnd <= start) return;
+            final trailingHyphen = chunkEnd < segOrigText.length &&
+                hasSyntheticHyphenAtOriginalOffset(
+                  measuredDisplayText,
+                  chunkEnd,
+                );
+            entries.add(
+              PagedEntry(
+                block: block,
+                index: index,
+                text: segOrigText.substring(start, chunkEnd),
+                startsParagraph: chunkStartsParagraph,
+                startOffset: segOffsetBase + start,
+                spacingBefore: chunkSpacingBefore,
+                trailingHyphen: trailingHyphen,
+              ),
+            );
+            chunkStart = null;
+            chunkEnd = 0;
+            chunkStartsParagraph = false;
+            chunkSpacingBefore = 0;
+          }
+
+          for (final metric in metrics) {
+            final position = painter.getPositionForOffset(
+              Offset(0, y + metric.height / 2),
+            );
+            final range = painter.getLineBoundary(position);
+            final displayLineStart =
+                (range.start - indentChars).clamp(0, measuredDisplayText.length);
+            final displayLineEnd = (range.end - indentChars)
+                .clamp(displayLineStart, measuredDisplayText.length);
+            final origLineStart =
+                displayOffsetToOriginal(measuredDisplayText, displayLineStart)
+                    .clamp(0, segOrigText.length);
+            final origLineEnd =
+                displayOffsetToOriginal(measuredDisplayText, displayLineEnd)
+                    .clamp(origLineStart, segOrigText.length);
+            y += metric.height;
+            lineIndex++;
+            if (origLineEnd <= origLineStart) continue;
+            final chunkExtra = chunkStart == null ? preVerticalPadding : 0.0;
+            if ((entries.isNotEmpty || chunkStart != null) &&
+                used + chunkExtra + metric.height > height) {
+              emitChunk();
+              flush(index);
+            }
+            if (chunkStart == null) {
+              chunkStart = origLineStart;
+              chunkEnd = origLineEnd;
+              chunkStartsParagraph = segStartsParagraph && lineIndex == 1;
+              chunkSpacingBefore =
+                  lineIndex == 1 ? (entries.isEmpty ? 0 : segSpacingBefore) : 0;
+              used += preVerticalPadding;
+            } else {
+              chunkEnd = origLineEnd;
+            }
+            used += metric.height;
+          }
+          emitChunk();
+
+          if (segTranslated != null && segTranslated.trim().isNotEmpty) {
+            if (entries.isNotEmpty && used + tHeight > height) {
+              flush(index);
+            }
+            entries.add(
+              PagedEntry(
+                block: block,
+                index: index,
+                text: segTranslated,
+                translation: true,
+                sentenceIndex: sentenceIndex,
+                sourceSliceStart: sourceSliceStart,
+                sourceSliceEnd: sourceSliceEnd,
+              ),
+            );
+            used += tHeight;
+          }
+        } finally {
+          painter.dispose();
         }
+      }
 
-        var y = 0.0;
-        var lineIndex = 0;
-        int? chunkStart;
-        var chunkEnd = 0;
-        var chunkStartsParagraph = false;
-        var chunkSpacingBefore = 0.0;
+      final fullTranslation = translations[index];
+      final supportsInterleave = interleaveSentences &&
+          fullTranslation != null &&
+          fullTranslation.trim().isNotEmpty &&
+          (block.type == EpubBlockType.paragraph ||
+              block.type == EpubBlockType.quote ||
+              block.type == EpubBlockType.listItem);
+      final interleaveItems = supportsInterleave
+          ? resolveSentenceInterleaveItems(
+              sourceText: origText,
+              fullTranslation: fullTranslation,
+              sentenceTargets: sentenceTranslations[index],
+            )
+          : null;
 
-        void emitChunk() {
-          final start = chunkStart;
-          if (start == null || chunkEnd <= start) return;
-          final trailingHyphen = chunkEnd < origText.length &&
-              hasSyntheticHyphenAtOriginalOffset(measuredDisplayText, chunkEnd);
-          entries.add(
-            PagedEntry(
-              block: block,
-              index: index,
-              text: origText.substring(start, chunkEnd),
-              startsParagraph: chunkStartsParagraph,
-              startOffset: start,
-              spacingBefore: chunkSpacingBefore,
-              trailingHyphen: trailingHyphen,
-            ),
+      if (interleaveItems != null && interleaveItems.length >= 2) {
+        for (final item in interleaveItems) {
+          final isFirstSent =
+              item.sentenceIndex == 0 && item.source.start == 0;
+          final slicedBlock = _sliceBlockForPagedSentence(
+            block,
+            item.source.start,
+            item.source.end,
+            keepFirstLetter: isFirstSent,
           );
-          chunkStart = null;
-          chunkEnd = 0;
-          chunkStartsParagraph = false;
-          chunkSpacingBefore = 0;
-        }
-
-        for (final metric in metrics) {
-          final position =
-              painter.getPositionForOffset(Offset(0, y + metric.height / 2));
-          final range = painter.getLineBoundary(position);
-          final displayLineStart =
-              (range.start - indentChars).clamp(0, measuredDisplayText.length);
-          final displayLineEnd = (range.end - indentChars)
-              .clamp(displayLineStart, measuredDisplayText.length);
-          final origLineStart =
-              displayOffsetToOriginal(measuredDisplayText, displayLineStart)
-                  .clamp(0, origText.length);
-          final origLineEnd =
-              displayOffsetToOriginal(measuredDisplayText, displayLineEnd)
-                  .clamp(origLineStart, origText.length);
-          y += metric.height;
-          lineIndex++;
-          if (origLineEnd <= origLineStart) continue;
-          final chunkExtra = chunkStart == null ? preVerticalPadding : 0.0;
-          if ((entries.isNotEmpty || chunkStart != null) &&
-              used + chunkExtra + metric.height > height) {
-            emitChunk();
-            flush(index);
-          }
-          if (chunkStart == null) {
-            chunkStart = origLineStart;
-            chunkEnd = origLineEnd;
-            chunkStartsParagraph = lineIndex == 1;
-            chunkSpacingBefore =
-                lineIndex == 1 ? (entries.isEmpty ? 0 : paragraphSpacing) : 0;
-            used += preVerticalPadding;
-          } else {
-            chunkEnd = origLineEnd;
-          }
-          used += metric.height;
-        }
-        emitChunk();
-
-        if (translated != null) {
-          if (entries.isNotEmpty && used + tHeight > height) {
-            flush(index);
-          }
-          entries.add(
-            PagedEntry(
-              block: block,
-              index: index,
-              text: translated,
-              translation: true,
-            ),
+          final segBaseDisp = sliceDisplayByOriginalRange(
+            baseDisplay,
+            item.source.start,
+            item.source.end,
           );
-          used += tHeight;
+          layoutSegment(
+            measureBlock: slicedBlock,
+            segOrigText: item.source.text,
+            segBaseDisplay: segBaseDisp,
+            segIndentEm: isFirstSent ? indentEm : 0.0,
+            segStartsParagraph: isFirstSent,
+            segPreserveFirstLetter: preserveFirstLetterStyle && isFirstSent,
+            segOffsetBase: item.source.start,
+            segSpacingBefore: item.sentenceIndex == 0 ? paragraphSpacing : 4.0,
+            segTranslated: item.translation,
+            sentenceIndex: item.sentenceIndex,
+            sourceSliceStart: item.source.start,
+            sourceSliceEnd: item.source.end,
+          );
         }
-      } finally {
-        painter.dispose();
+      } else {
+        layoutSegment(
+          measureBlock: block,
+          segOrigText: origText,
+          segBaseDisplay: baseDisplay,
+          segIndentEm: indentEm,
+          segStartsParagraph: true,
+          segPreserveFirstLetter: preserveFirstLetterStyle,
+          segOffsetBase: 0,
+          segSpacingBefore: paragraphSpacing,
+          segTranslated: fullTranslation,
+          checkOrphanHeading: true,
+        );
       }
     }
     flush(blocks.length - 1);
@@ -1036,22 +1193,72 @@ class ChapterPaginator {
     ).height;
   }
 
+  static EpubBlock _sliceBlockForPagedSentence(
+    EpubBlock block,
+    int sliceStart,
+    int sliceEnd, {
+    required bool keepFirstLetter,
+  }) {
+    final s = sliceStart.clamp(0, block.text.length);
+    final e = sliceEnd.clamp(s, block.text.length);
+    final clipped = <EpubInline>[];
+    var cursor = 0;
+    for (final inline in block.inlines) {
+      final rStart = cursor;
+      final rEnd = cursor + inline.text.length;
+      cursor = rEnd;
+      if (rEnd <= s) continue;
+      if (rStart >= e) break;
+      final lStart = s <= rStart ? 0 : s - rStart;
+      final lEnd = (e - rStart).clamp(0, inline.text.length);
+      if (lStart >= lEnd) continue;
+      clipped.add(
+        EpubInline(
+          text: inline.text.substring(lStart, lEnd),
+          bold: inline.bold,
+          italic: inline.italic,
+          underline: inline.underline,
+          href: inline.href,
+          fontScale: inline.fontScale,
+          isFirstLetter: keepFirstLetter && inline.isFirstLetter,
+          firstLetterScale: inline.firstLetterScale,
+          firstLetterBold: inline.firstLetterBold,
+        ),
+      );
+    }
+    return EpubBlock(
+      type: block.type,
+      text: block.text.substring(s, e),
+      inlines: clipped,
+      centered: block.centered,
+      align: block.align,
+      indentEm: block.indentEm,
+      hasExplicitIndent: block.hasExplicitIndent,
+      marginTopEm: block.marginTopEm,
+      fontScale: block.fontScale,
+      lineHeight: block.lineHeight,
+      fontFamily: block.fontFamily,
+      colorValue: block.colorValue,
+    );
+  }
+
   static double measureTextHeight(
     String text,
     TextStyle style,
     double width, {
     double indentEm = 0.0,
   }) {
+    final measured = stripInlineFormatTags(text);
     final fontSize = style.fontSize ?? 14.0;
     final indentSpan = buildFirstLineIndentSpan(indentEm, fontSize);
     final placeholders =
         firstLineIndentPlaceholderDimensions(indentEm, fontSize);
     final painter = TextPainter(
       text: indentSpan == null
-          ? TextSpan(text: text, style: style)
+          ? TextSpan(text: measured, style: style)
           : TextSpan(
               style: style,
-              children: [indentSpan, TextSpan(text: text)],
+              children: [indentSpan, TextSpan(text: measured)],
             ),
       textDirection: TextDirection.ltr,
       maxLines: null,

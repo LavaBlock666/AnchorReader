@@ -65,6 +65,7 @@ class GlossaryTerms extends Table {
   TextColumn get source => text()();
   TextColumn get target => text()();
   TextColumn get type => text()();
+  TextColumn get groupName => text().withDefault(const Constant(''))();
   TextColumn get note => text().withDefault(const Constant(''))();
   IntColumn get priority => integer().withDefault(const Constant(0))();
   BoolColumn get active => boolean().withDefault(const Constant(true))();
@@ -111,6 +112,7 @@ class Translations extends Table {
   TextColumn get sourceHash => text()();
   TextColumn get sourceText => text()();
   TextColumn get targetText => text()();
+  TextColumn get sentenceTargets => text().nullable()();
   TextColumn get cfiStart => text().nullable()();
   TextColumn get cfiEnd => text().nullable()();
   IntColumn get paragraphIndex => integer().withDefault(const Constant(0))();

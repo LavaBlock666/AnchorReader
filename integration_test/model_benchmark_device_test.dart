@@ -48,4 +48,38 @@ void main() {
       await db.close();
     }
   }, timeout: const Timeout(Duration(minutes: 10)));
+
+  testWidgets('Run real-device P2.6 term attribute and note injection evaluation', (
+    tester,
+  ) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final modelManager = ModelManager(db);
+    final engine = LlamaTranslationEngine();
+    const sysStatus = SystemStatusService();
+    final benchmark = ModelBenchmarkService(
+      modelManager: modelManager,
+      engine: engine,
+      systemStatusService: sysStatus,
+    );
+
+    try {
+      final report = await benchmark.runAttributeInjectionEvaluation(
+        onProgress: (p) {
+          debugPrint(
+            '[P26_EVAL] ${p.completedSteps}/${p.totalSteps} ${p.message}',
+          );
+        },
+      );
+      debugPrint('===P26_EVAL_MARKDOWN_BEGIN===');
+      for (final line in report.markdown.split('\n')) {
+        debugPrint(line);
+      }
+      debugPrint('===P26_EVAL_MARKDOWN_END===');
+      debugPrint('SAVED_PATH=${report.savedMarkdownPath}');
+      expect(report.modes.length, 3);
+    } finally {
+      await engine.shutdown();
+      await db.close();
+    }
+  }, timeout: const Timeout(Duration(minutes: 5)));
 }

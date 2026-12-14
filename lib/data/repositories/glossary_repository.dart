@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
@@ -188,12 +189,104 @@ class GlossaryRepository {
     });
   }
 
-  Stream<List<GlossaryTerm>> watchForBook(String bookId) {
-    final bookQuery = _db.select(_db.books)
-      ..where((book) => book.id.equals(bookId));
-    return bookQuery.watchSingleOrNull().asyncExpand((book) {
-      if (book == null) return Stream<List<GlossaryTerm>>.value(const []);
-      return _termsQuery(book).watch().asyncMap(_hydrate);
+  Stream<List<GlossaryTerm>> watchForBook(
+    String bookId, {
+    bool deduplicate = true,
+  }) {
+    final controller = StreamController<List<GlossaryTerm>>();
+    StreamSubscription<BookRow?>? outerSub;
+    StreamSubscription<List<GlossaryTermRow>>? innerSub;
+    var generation = 0;
+
+    controller.onListen = () {
+      final bookQuery = _db.select(_db.books)
+        ..where((book) => book.id.equals(bookId));
+      outerSub = bookQuery
+          .watchSingleOrNull()
+          .distinct(
+            (prev, next) =>
+                prev?.id == next?.id && prev?.collectionId == next?.collectionId,
+          )
+          .listen(
+            (book) {
+              final currentGen = ++generation;
+              unawaited(innerSub?.cancel());
+              innerSub = null;
+              if (book == null) {
+                if (!controller.isClosed) {
+                  controller.add(const <GlossaryTerm>[]);
+                }
+                return;
+              }
+              innerSub = _termsQuery(book).watch().listen(
+                (rows) async {
+                  try {
+                    final hydrated = await _hydrate(
+                      rows,
+                      deduplicate: deduplicate,
+                    );
+                    if (currentGen == generation && !controller.isClosed) {
+                      controller.add(hydrated);
+                    }
+                  } catch (error, stackTrace) {
+                    if (currentGen == generation && !controller.isClosed) {
+                      controller.addError(error, stackTrace);
+                    }
+                  }
+                },
+                onError: (Object error, StackTrace stackTrace) {
+                  if (currentGen == generation && !controller.isClosed) {
+                    controller.addError(error, stackTrace);
+                  }
+                },
+              );
+            },
+            onError: (Object error, StackTrace stackTrace) {
+              if (!controller.isClosed) {
+                controller.addError(error, stackTrace);
+              }
+            },
+          );
+    };
+
+    controller.onCancel = () async {
+      generation++;
+      final futures = <Future<void>>[
+        ?innerSub?.cancel(),
+        ?outerSub?.cancel(),
+      ];
+      innerSub = null;
+      outerSub = null;
+      if (futures.isNotEmpty) {
+        await Future.wait(futures);
+      }
+    };
+
+    return controller.stream;
+  }
+
+  Stream<List<GlossaryTerm>> watchManageableForBook(String bookId) =>
+      watchForBook(bookId, deduplicate: false);
+
+  Stream<({String? collectionId, String? collectionName})?> watchBookCollection(
+    String bookId,
+  ) {
+    final query = _db.select(_db.books).join([
+      leftOuterJoin(
+        _db.collections,
+        _db.collections.id.equalsExp(_db.books.collectionId),
+      ),
+    ])
+      ..where(_db.books.id.equals(bookId));
+    return query.watch().map((rows) {
+      if (rows.isEmpty) return null;
+      final row = rows.first;
+      final book = row.readTable(_db.books);
+      final collection = row.readTableOrNull(_db.collections);
+      return (
+        collectionId: book.collectionId,
+        collectionName: collection?.name,
+      );
     });
   }
 
@@ -201,6 +294,10 @@ class GlossaryRepository {
     final book = await _db.bookById(bookId);
     if (book == null) return const <GlossaryTerm>[];
     return _hydrate(await _termsQuery(book).get());
+  }
+
+  Future<String> getStudyNoteForTerm(String termId) async {
+    return (await _notes.findForTerm(termId))?.content ?? '';
   }
 
   Future<void> updateNoteForWord(
@@ -277,6 +374,7 @@ class GlossaryRepository {
         source: draft.source.trim(),
         target: draft.target.trim(),
         type: draft.typeKey,
+        groupName: Value(draft.groupName.trim()),
         note: Value(draft.note.trim()),
         priority: Value(draft.priority),
         active: Value(draft.active),
@@ -291,13 +389,6 @@ class GlossaryRepository {
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       ),
-    );
-
-    await _notes.saveForTerm(
-      termId: termId,
-      source: draft.source.trim(),
-      bookId: effectiveBookId,
-      content: draft.note.trim(),
     );
 
     await _recordOptionValues(
@@ -470,6 +561,47 @@ class GlossaryRepository {
     });
   }
 
+  Future<int> updateGroupMany(
+    Iterable<String> ids, {
+    required String groupName,
+  }) async {
+    final idList = ids.toSet().toList(growable: false);
+    if (idList.isEmpty) return 0;
+    final cleanGroup = groupName.trim();
+    return _db.transaction(() async {
+      return (_db.update(_db.glossaryTerms)
+            ..where((term) => term.id.isIn(idList)))
+          .write(
+            GlossaryTermsCompanion(
+              groupName: Value(cleanGroup),
+              updatedAt: Value(DateTime.now()),
+            ),
+          );
+    });
+  }
+
+  Future<List<String>> groupNames({
+    required String bookId,
+    String? collectionId,
+  }) async {
+    final rows = await (_db.select(_db.glossaryTerms)
+          ..where(
+            (term) =>
+                term.bookId.equals(bookId) |
+                (collectionId == null
+                    ? const Constant(false)
+                    : term.collectionId.equals(collectionId)),
+          ))
+        .get();
+    final names = rows
+        .map((row) => row.groupName.trim())
+        .where((name) => name.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    return names;
+  }
+
   Future<int> updateScopeMany(
     Iterable<String> ids, {
     required GlossaryScope scope,
@@ -600,6 +732,7 @@ class GlossaryRepository {
           typeKey: resolvedType.key,
           typeLabel: resolvedType.label,
           scope: effectiveScope,
+          groupName: draft.groupName.trim(),
           note: draft.note.trim(),
           priority: draft.priority,
           active: draft.active,
@@ -965,7 +1098,10 @@ class GlossaryRepository {
     return query;
   }
 
-  Future<List<GlossaryTerm>> _hydrate(List<GlossaryTermRow> rows) async {
+  Future<List<GlossaryTerm>> _hydrate(
+    List<GlossaryTermRow> rows, {
+    bool deduplicate = true,
+  }) async {
     final ids = rows.map((row) => row.id).toList();
     final variantRows = await _variantRowsByIds(ids);
     final labels = await _typeLabels();
@@ -981,6 +1117,8 @@ class GlossaryRepository {
         if (byPriority != 0) return byPriority;
         return b.updatedAt.compareTo(a.updatedAt);
       });
+
+    if (!deduplicate) return mapped;
 
     final seen = <String>{};
     final result = <GlossaryTerm>[];
@@ -1063,6 +1201,7 @@ class GlossaryRepository {
       target: row.target,
       typeKey: row.type,
       typeLabel: typeLabels[row.type] ?? termTypeLabelFor(row.type),
+      groupName: row.groupName,
       note: row.note,
       priority: row.priority,
       active: row.active,

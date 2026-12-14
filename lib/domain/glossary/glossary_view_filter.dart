@@ -1,5 +1,8 @@
 import 'glossary_term.dart';
 
+/// Special filter token matching terms with an empty `groupName`.
+const String glossaryUngroupedFilter = '__ungrouped__';
+
 enum GlossarySortOrder {
   updatedDesc('更新时间'),
   sourceAsc('原文'),
@@ -27,6 +30,7 @@ class GlossaryViewFilter {
     this.query = '',
     this.typeKey,
     this.scope,
+    this.groupName,
     this.activeFilter = GlossaryActiveFilter.all,
     this.sortOrder = GlossarySortOrder.updatedDesc,
     this.ascending = false,
@@ -35,14 +39,25 @@ class GlossaryViewFilter {
   final String query;
   final String? typeKey;
   final GlossaryScope? scope;
+  final String? groupName;
   final GlossaryActiveFilter activeFilter;
   final GlossarySortOrder sortOrder;
   final bool ascending;
+
+  int get activeFilterCount {
+    var count = 0;
+    if (scope != null) count++;
+    if (groupName != null) count++;
+    if (typeKey != null) count++;
+    if (activeFilter != GlossaryActiveFilter.all) count++;
+    return count;
+  }
 
   bool get isActive =>
       query.trim().isNotEmpty ||
       typeKey != null ||
       scope != null ||
+      groupName != null ||
       activeFilter != GlossaryActiveFilter.all;
 
   GlossaryViewFilter copyWith({
@@ -51,6 +66,8 @@ class GlossaryViewFilter {
     bool clearTypeKey = false,
     GlossaryScope? scope,
     bool clearScope = false,
+    String? groupName,
+    bool clearGroupName = false,
     GlossaryActiveFilter? activeFilter,
     GlossarySortOrder? sortOrder,
     bool? ascending,
@@ -59,6 +76,7 @@ class GlossaryViewFilter {
       query: query ?? this.query,
       typeKey: clearTypeKey ? null : (typeKey ?? this.typeKey),
       scope: clearScope ? null : (scope ?? this.scope),
+      groupName: clearGroupName ? null : (groupName ?? this.groupName),
       activeFilter: activeFilter ?? this.activeFilter,
       sortOrder: sortOrder ?? this.sortOrder,
       ascending: ascending ?? this.ascending,
@@ -77,6 +95,14 @@ List<GlossaryTerm> filterAndSortGlossaryTerms(
   for (final term in terms) {
     if (filter.typeKey != null && term.typeKey != filter.typeKey) continue;
     if (filter.scope != null && term.scope != filter.scope) continue;
+    if (filter.groupName != null) {
+      final cleanGroup = term.groupName.trim();
+      if (filter.groupName == glossaryUngroupedFilter) {
+        if (cleanGroup.isNotEmpty) continue;
+      } else if (cleanGroup != filter.groupName) {
+        continue;
+      }
+    }
     switch (filter.activeFilter) {
       case GlossaryActiveFilter.all:
         break;
@@ -117,6 +143,7 @@ List<GlossaryTerm> filterAndSortGlossaryTerms(
 bool _matchesQuery(GlossaryTerm term, String lowerQuery) {
   if (term.source.toLowerCase().contains(lowerQuery)) return true;
   if (term.target.toLowerCase().contains(lowerQuery)) return true;
+  if (term.groupName.toLowerCase().contains(lowerQuery)) return true;
   if (term.note.toLowerCase().contains(lowerQuery)) return true;
   if (term.typeLabel.toLowerCase().contains(lowerQuery)) return true;
   for (final alias in term.sourceAliases) {

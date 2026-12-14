@@ -13,6 +13,7 @@ class GlossaryTerm {
     required this.target,
     required this.typeKey,
     required this.typeLabel,
+    this.groupName = '',
     required this.note,
     required this.priority,
     required this.active,
@@ -32,6 +33,8 @@ class GlossaryTerm {
   final String target;
   final String typeKey;
   final String typeLabel;
+  /// Display-only glossary group name (never injected into translation prompts).
+  final String groupName;
   final String note;
   final int priority;
   final bool active;
@@ -103,6 +106,7 @@ class GlossaryTerm {
     String? target,
     String? typeKey,
     String? typeLabel,
+    String? groupName,
     String? note,
     int? priority,
     bool? active,
@@ -121,6 +125,7 @@ class GlossaryTerm {
       target: target ?? this.target,
       typeKey: typeKey ?? this.typeKey,
       typeLabel: typeLabel ?? this.typeLabel,
+      groupName: groupName ?? this.groupName,
       note: note ?? this.note,
       priority: priority ?? this.priority,
       active: active ?? this.active,
@@ -142,6 +147,7 @@ class GlossaryTermDraft {
     required this.typeKey,
     required this.typeLabel,
     required this.scope,
+    this.groupName = '',
     this.note = '',
     this.priority = 0,
     this.active = true,
@@ -156,6 +162,7 @@ class GlossaryTermDraft {
   final String typeKey;
   final String typeLabel;
   final GlossaryScope scope;
+  final String groupName;
   final String note;
   final int priority;
   final bool active;

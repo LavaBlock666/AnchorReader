@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import '../glossary/glossary_term.dart';
+import '../translation/inline_format_tags.dart';
+import '../translation/sentence_splitter.dart';
 import 'epub_document.dart';
 
 /// 检测原文块是否整段均带有粗体 / 斜体 / 下划线（不计入章首首字母加粗），用于分页估算与整块判断。
@@ -823,6 +825,192 @@ List<TranslationFormatSpan> resolveTranslationFormatSpans({
     i = end;
   }
   return spans;
+}
+
+List<({int start, int end})> splitChineseSentences(String text) =>
+    _splitChineseSentences(text);
+
+class SentenceInterleaveItem {
+  const SentenceInterleaveItem({
+    required this.sentenceIndex,
+    required this.source,
+    required this.translation,
+  });
+
+  final int sentenceIndex;
+  final SentenceSlice source;
+  final String translation;
+}
+
+/// 将源段落按英文句拆分并与译文逐句对齐（供“译文块按句展开”与渐进翻译使用）。
+/// 若源段落不足 2 句或旧缓存句数少于英文句数且无法安全对齐，返回 `null` 保持整段显示。
+List<SentenceInterleaveItem>? resolveSentenceInterleaveItems({
+  required String sourceText,
+  required String fullTranslation,
+  List<String>? sentenceTargets,
+  bool streaming = false,
+}) {
+  final enSents = SentenceSplitter.split(sourceText);
+  if (enSents.length < 2) return null;
+
+  if (sentenceTargets != null && sentenceTargets.isNotEmpty) {
+    if (sentenceTargets.length == enSents.length) {
+      return List<SentenceInterleaveItem>.unmodifiable([
+        for (var i = 0; i < enSents.length; i++)
+          SentenceInterleaveItem(
+            sentenceIndex: i,
+            source: enSents[i],
+            translation: sentenceTargets[i],
+          ),
+      ]);
+    }
+    if (streaming && sentenceTargets.length <= enSents.length) {
+      return List<SentenceInterleaveItem>.unmodifiable([
+        for (var i = 0; i < enSents.length; i++)
+          SentenceInterleaveItem(
+            sentenceIndex: i,
+            source: enSents[i],
+            translation:
+                i < sentenceTargets.length ? sentenceTargets[i] : '',
+          ),
+      ]);
+    }
+  }
+
+  if (streaming) return null;
+
+  final plainTranslation = stripInlineFormatTags(fullTranslation);
+  final zhSents = _splitChineseSentences(plainTranslation);
+  if (zhSents.length < 2) return null;
+
+  if (zhSents.length == enSents.length) {
+    return List<SentenceInterleaveItem>.unmodifiable([
+      for (var i = 0; i < enSents.length; i++)
+        SentenceInterleaveItem(
+          sentenceIndex: i,
+          source: enSents[i],
+          translation: plainTranslation.substring(
+            zhSents[i].start,
+            zhSents[i].end,
+          ),
+        ),
+    ]);
+  }
+
+  if (zhSents.length > enSents.length) {
+    final totalEn = enSents.length;
+    final totalZh = zhSents.length;
+    final items = <SentenceInterleaveItem>[];
+    var zhCursor = 0;
+    for (var i = 0; i < totalEn; i++) {
+      final remainingEn = totalEn - i;
+      final remainingZh = totalZh - zhCursor;
+      final endBucket = i == totalEn - 1
+          ? totalZh
+          : ((i + 1) * totalZh / totalEn).round().clamp(
+                zhCursor + 1,
+                totalZh - (remainingEn - 1),
+              );
+      final take = (endBucket - zhCursor).clamp(1, remainingZh - (remainingEn - 1));
+      final chunkStart = zhSents[zhCursor].start;
+      final chunkEnd = zhSents[zhCursor + take - 1].end;
+      items.add(
+        SentenceInterleaveItem(
+          sentenceIndex: i,
+          source: enSents[i],
+          translation: plainTranslation.substring(chunkStart, chunkEnd),
+        ),
+      );
+      zhCursor += take;
+    }
+    return List<SentenceInterleaveItem>.unmodifiable(items);
+  }
+
+  return null;
+}
+
+EpubBlock? _sliceBlockForSentence(
+  EpubBlock? block,
+  int? sliceStart,
+  int? sliceEnd,
+) {
+  if (block == null) return null;
+  if (sliceStart == null || sliceEnd == null) return block;
+  final s = sliceStart.clamp(0, block.text.length);
+  final e = sliceEnd.clamp(s, block.text.length);
+  if (s == 0 && e == block.text.length) return block;
+  final clippedInlines = <EpubInline>[];
+  var cursor = 0;
+  for (final inline in block.inlines) {
+    final rStart = cursor;
+    final rEnd = cursor + inline.text.length;
+    cursor = rEnd;
+    if (rEnd <= s) continue;
+    if (rStart >= e) break;
+    final lStart = s <= rStart ? 0 : s - rStart;
+    final lEnd = (e - rStart).clamp(0, inline.text.length);
+    if (lStart >= lEnd) continue;
+    final sub = inline.text.substring(lStart, lEnd);
+    clippedInlines.add(
+      EpubInline(
+        text: sub,
+        bold: inline.isFirstLetter ? false : inline.bold,
+        italic: inline.italic,
+        underline: inline.underline,
+        href: inline.href,
+      ),
+    );
+  }
+  return EpubBlock(
+    type: block.type,
+    text: block.text.substring(s, e),
+    inlines: clippedInlines,
+  );
+}
+
+/// 统一构建译文富文本渲染布局：
+/// 1. 解析并剥离模型返回的有效 `<i>`/`<b>` 标签为纯文本 + 局部样式区间；
+/// 2. 叠加 P2.2 整段/句级继承样式与术语反查；
+/// 3. 叠加术语替换高亮标记并合并无重叠渲染切片。
+({String plainText, List<TranslationRenderSegment> segments})
+    buildTranslationRichLayout({
+  required String rawTranslationText,
+  EpubBlock? sourceBlock,
+  List<GlossaryTerm> activeTerms = const <GlossaryTerm>[],
+  bool inheritSourceFormat = true,
+  bool highlightTerms = true,
+  int? sourceSliceStart,
+  int? sourceSliceEnd,
+}) {
+  final parsed = parseInlineFormatTags(rawTranslationText);
+  final plainText = parsed.plainText;
+  final slicedBlock = _sliceBlockForSentence(
+    sourceBlock,
+    sourceSliceStart,
+    sourceSliceEnd,
+  );
+  final formatSpans = <TranslationFormatSpan>[
+    ...parsed.spans,
+    if (inheritSourceFormat && slicedBlock != null)
+      ...resolveTranslationFormatSpans(
+        sourceBlock: slicedBlock,
+        translationText: plainText,
+        activeTerms: activeTerms,
+      ),
+  ];
+  final matches = highlightTerms
+      ? findTranslationTermMatches(
+          translationText: plainText,
+          sourceText: slicedBlock?.text ?? '',
+          activeTerms: activeTerms,
+        )
+      : const <TranslationTermMatch>[];
+  final segments = mergeTranslationSegments(
+    translationText: plainText,
+    formatSpans: formatSpans,
+    termMatches: matches,
+  );
+  return (plainText: plainText, segments: segments);
 }
 
 /// 将 [formatSpans] 与 [termMatches] 合并为有序无重叠的渲染切片列表。

@@ -53,6 +53,9 @@ class LlamaTranslationEngine {
   LlamaEngine? _engine;
   String? _loadedPath;
   ModelRuntimeConfig? _loadedConfig;
+  Future<void>? _loadingFuture;
+  String? _loadingPath;
+  String? _loadingSignature;
   final ValueNotifier<LlamaEngineStatus> _status = ValueNotifier(
     const LlamaEngineStatus(state: LlamaEngineState.unloaded),
   );
@@ -91,6 +94,40 @@ class LlamaTranslationEngine {
         _loadedConfig?.engineSignature == config.engineSignature) {
       return;
     }
+    final inFlight = _loadingFuture;
+    if (inFlight != null) {
+      if (_loadingPath == file.path &&
+          _loadingSignature == config.engineSignature) {
+        return inFlight;
+      }
+      await inFlight.catchError((Object _) {});
+      if (_engine != null &&
+          _loadedPath == file.path &&
+          _loadedConfig?.engineSignature == config.engineSignature) {
+        return;
+      }
+    }
+
+    final future = _performLoad(file, config: config, onProgress: onProgress);
+    _loadingFuture = future;
+    _loadingPath = file.path;
+    _loadingSignature = config.engineSignature;
+    try {
+      await future;
+    } finally {
+      if (identical(_loadingFuture, future)) {
+        _loadingFuture = null;
+        _loadingPath = null;
+        _loadingSignature = null;
+      }
+    }
+  }
+
+  Future<void> _performLoad(
+    File file, {
+    required ModelRuntimeConfig config,
+    void Function(double? fraction)? onProgress,
+  }) async {
     await dispose();
 
     _status.value = const LlamaEngineStatus(

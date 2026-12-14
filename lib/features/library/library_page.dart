@@ -88,16 +88,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
   Future<void> _openBook(ShelfBook book) async {
     final repository = ref.read(bookRepositoryProvider);
-    await repository.markOpened(book.id);
-    if (!mounted) return;
-    // Read display preferences before creating the reader so the EPUB.js
-    // rendition is initialized once with the final flow (recreating it right
-    // after load can leave the release WebView blank).
-    final settings = await Future.wait<Object?>([
-      repository.getFontSize(),
-      repository.getVerticalScroll(),
-      repository.getTranslationStyleId(),
-    ]);
+    unawaited(repository.markOpened(book.id));
+    final prefs = await repository.getReaderPreferences();
     if (!mounted) return;
     await Navigator.of(context).push(
       PageRouteBuilder<void>(
@@ -114,8 +106,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           glossaryRepository: ref.read(glossaryRepositoryProvider),
           annotationRepository: ref.read(readerAnnotationRepositoryProvider),
           tokenRulesStore: ref.read(lookupTokenRulesStoreProvider),
-          initialFontSize: settings[0] as double,
-            initialVerticalScroll: settings[1] as bool,
+          initialFontSize: prefs.fontSize,
+            initialVerticalScroll: prefs.verticalScroll,
           ),
         ),
       ),

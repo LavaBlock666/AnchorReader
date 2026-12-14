@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../theme/app_theme_config.dart';
 import '../translation/model_runtime_config.dart';
+import '../translation/translation_options_config.dart';
 import 'reader_display_config.dart';
 import 'translation_block_style.dart';
 import 'translation_typography.dart';
@@ -38,6 +39,7 @@ class ReaderPreferences {
     this.suppressShortLinks = true,
     this.advancedMode = false,
     this.modelRuntimeConfig = ModelRuntimeConfig.defaults,
+    this.translationOptions = TranslationOptionsConfig.defaults,
   });
 
   static const defaults = ReaderPreferences();
@@ -72,6 +74,7 @@ class ReaderPreferences {
   static const suppressShortLinksKey = 'reader.suppress_short_links';
   static const advancedModeKey = 'reader.advanced_mode';
   static const modelRuntimeConfigKey = 'reader.model_runtime.v1';
+  static const translationOptionsKey = 'reader.translation_options.v1';
 
   final String themeId;
   final CustomThemeConfig customTheme;
@@ -100,6 +103,7 @@ class ReaderPreferences {
   final bool suppressShortLinks;
   final bool advancedMode;
   final ModelRuntimeConfig modelRuntimeConfig;
+  final TranslationOptionsConfig translationOptions;
 
   factory ReaderPreferences.fromSettingsMap(Map<String, String> map) {
     final fontSize = (double.tryParse(map[fontSizeKey] ?? '') ?? 18.0)
@@ -160,6 +164,9 @@ class ReaderPreferences {
       suppressShortLinks: map[suppressShortLinksKey] != '0',
       advancedMode: map[advancedModeKey] == '1',
       modelRuntimeConfig: ModelRuntimeConfig.parse(map[modelRuntimeConfigKey]),
+      translationOptions: TranslationOptionsConfig.parse(
+        map[translationOptionsKey],
+      ),
     );
   }
 
@@ -191,6 +198,7 @@ class ReaderPreferences {
     bool? suppressShortLinks,
     bool? advancedMode,
     ModelRuntimeConfig? modelRuntimeConfig,
+    TranslationOptionsConfig? translationOptions,
   }) {
     return ReaderPreferences(
       themeId: themeId == null ? this.themeId : normalizeThemeId(themeId),
@@ -230,6 +238,7 @@ class ReaderPreferences {
       suppressShortLinks: suppressShortLinks ?? this.suppressShortLinks,
       advancedMode: advancedMode ?? this.advancedMode,
       modelRuntimeConfig: modelRuntimeConfig ?? this.modelRuntimeConfig,
+      translationOptions: translationOptions ?? this.translationOptions,
     );
   }
 
@@ -263,7 +272,8 @@ class ReaderPreferences {
         other.quickLookup == quickLookup &&
         other.suppressShortLinks == suppressShortLinks &&
         other.advancedMode == advancedMode &&
-        other.modelRuntimeConfig == modelRuntimeConfig;
+        other.modelRuntimeConfig == modelRuntimeConfig &&
+        other.translationOptions == translationOptions;
   }
 
   @override
@@ -295,5 +305,6 @@ class ReaderPreferences {
         suppressShortLinks,
         advancedMode,
         modelRuntimeConfig,
+        translationOptions,
       ]);
 }

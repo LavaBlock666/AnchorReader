@@ -35,33 +35,10 @@ class NoteRepository {
       final doubleCheck = await _db.setting(_migratedSettingKey);
       if (doubleCheck != '1') {
         final existingNotes = await _db.select(_db.unifiedNotes).get();
-        final existingTermKeys = existingNotes
-            .where((n) => n.kind == NoteKind.term.key)
-            .map((n) => n.targetKey)
-            .toSet();
         final existingTextKeys = existingNotes
             .where((n) => n.kind != NoteKind.term.key)
             .map((n) => '${n.bookId ?? ''}|${n.targetKey}')
             .toSet();
-
-        final terms = await _db.select(_db.glossaryTerms).get();
-        for (final term in terms) {
-          final content = term.note.trim();
-          if (content.isEmpty || existingTermKeys.contains(term.id)) continue;
-          await _db.into(_db.unifiedNotes).insert(
-            UnifiedNotesCompanion.insert(
-              id: _uuid.v4(),
-              kind: NoteKind.term.key,
-              targetKey: term.id,
-              targetText: term.source,
-              bookId: Value(term.bookId),
-              content: content,
-              createdAt: term.createdAt,
-              updatedAt: term.updatedAt,
-            ),
-          );
-          existingTermKeys.add(term.id);
-        }
 
         final legacySettings = await (_db.select(_db.appSettings)
               ..where((s) => s.key.like('word.note.%')))
@@ -230,10 +207,6 @@ class NoteRepository {
     final clean = content.trim();
     final now = updatedAt ?? DateTime.now();
     await _db.transaction(() async {
-      await (_db.update(_db.glossaryTerms)
-            ..where((t) => t.id.equals(termId)))
-          .write(GlossaryTermsCompanion(note: Value(clean)));
-
       final existing = await (_db.select(_db.unifiedNotes)
             ..where(
               (n) =>
@@ -399,11 +372,6 @@ class NoteRepository {
     if (row == null) return;
     await _db.transaction(() async {
       await (_db.delete(_db.unifiedNotes)..where((n) => n.id.equals(id))).go();
-      if (row.kind == NoteKind.term.key) {
-        await (_db.update(_db.glossaryTerms)
-              ..where((t) => t.id.equals(row.targetKey)))
-            .write(const GlossaryTermsCompanion(note: Value('')));
-      }
     });
   }
 

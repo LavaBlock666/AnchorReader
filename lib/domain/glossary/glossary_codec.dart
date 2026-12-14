@@ -55,6 +55,7 @@ const List<String> glossaryFixedHeaders = <String>[
   'note',
   'active',
   'scope',
+  'group',
 ];
 
 const String glossarySettingPrefix = '#SETTING';
@@ -131,6 +132,7 @@ List<List<String>> glossaryTermsToTableRows(
       term.note,
       term.active ? 'true' : 'false',
       _scopeToken(term.scope),
+      term.groupName,
       for (final attr in term.visibleAttributes) ...<String>[
         attr.key,
         attr.value,
@@ -352,6 +354,7 @@ GlossaryParseResult parseGlossaryTabularRows(
   var noteCol = 6;
   var activeCol = 7;
   var scopeCol = 8;
+  var groupCol = -1;
   var legacyAttrsCol = -1;
   var trailingStartCol = 9;
 
@@ -375,6 +378,7 @@ GlossaryParseResult parseGlossaryTabularRows(
     noteCol = _findCol(header, const ['note', '备注', '笔记']);
     activeCol = _findCol(header, const ['active', 'enabled', '是否启用', '启用']);
     scopeCol = _findCol(header, const ['scope', '适用范围', '范围']);
+    groupCol = _findCol(header, const ['group', 'groupname', 'group_name', '分组']);
     legacyAttrsCol = _findCol(
       header,
       const ['attributes', 'attrs', '附加选项', '属性'],
@@ -401,6 +405,7 @@ GlossaryParseResult parseGlossaryTabularRows(
       noteCol,
       activeCol,
       scopeCol,
+      groupCol,
       legacyAttrsCol,
     ].fold<int>(-1, math.max) + 1;
   }
@@ -430,6 +435,7 @@ GlossaryParseResult parseGlossaryTabularRows(
     final sourceAliases = _parseTokenList(_cellAt(row, aliasesCol));
     final variants = _parseTokenList(_cellAt(row, variantsCol));
     final note = _cellAt(row, noteCol).trim();
+    final groupName = _cellAt(row, groupCol).trim();
 
     final attributes = <String, String>{};
     if (legacyAttrsCol >= 0) {
@@ -458,6 +464,7 @@ GlossaryParseResult parseGlossaryTabularRows(
           typeKey: type.$1,
           typeLabel: type.$2,
           scope: scope,
+          groupName: groupName,
           note: note,
           active: active,
           caseSensitive: caseSensitive,

@@ -312,6 +312,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           onTranslationBlockStyleChanged: repo.setTranslationBlockStyle,
           translationTypography: prefs.translationTypography,
           onTranslationTypographyChanged: repo.setTranslationTypography,
+          translationOptions: prefs.translationOptions,
+          onTranslationOptionsChanged: repo.setTranslationOptions,
           bodyFontSize: prefs.fontSize,
           bodyFontFamily: prefs.typography.fontFamily.fontFamily,
           bodyIndentEm:

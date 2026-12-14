@@ -1625,6 +1625,18 @@ class $GlossaryTermsTable extends GlossaryTerms
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _groupNameMeta = const VerificationMeta(
+    'groupName',
+  );
+  @override
+  late final GeneratedColumn<String> groupName = GeneratedColumn<String>(
+    'group_name',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _noteMeta = const VerificationMeta('note');
   @override
   late final GeneratedColumn<String> note = GeneratedColumn<String>(
@@ -1784,6 +1796,7 @@ class $GlossaryTermsTable extends GlossaryTerms
     source,
     target,
     type,
+    groupName,
     note,
     priority,
     active,
@@ -1853,6 +1866,12 @@ class $GlossaryTermsTable extends GlossaryTerms
       );
     } else if (isInserting) {
       context.missing(_typeMeta);
+    }
+    if (data.containsKey('group_name')) {
+      context.handle(
+        _groupNameMeta,
+        groupName.isAcceptableOrUnknown(data['group_name']!, _groupNameMeta),
+      );
     }
     if (data.containsKey('note')) {
       context.handle(
@@ -1975,6 +1994,10 @@ class $GlossaryTermsTable extends GlossaryTerms
         DriftSqlType.string,
         data['${effectivePrefix}type'],
       )!,
+      groupName: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}group_name'],
+      )!,
       note: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}note'],
@@ -2043,6 +2066,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
   final String source;
   final String target;
   final String type;
+  final String groupName;
   final String note;
   final int priority;
   final bool active;
@@ -2063,6 +2087,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     required this.source,
     required this.target,
     required this.type,
+    required this.groupName,
     required this.note,
     required this.priority,
     required this.active,
@@ -2090,6 +2115,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     map['source'] = Variable<String>(source);
     map['target'] = Variable<String>(target);
     map['type'] = Variable<String>(type);
+    map['group_name'] = Variable<String>(groupName);
     map['note'] = Variable<String>(note);
     map['priority'] = Variable<int>(priority);
     map['active'] = Variable<bool>(active);
@@ -2126,6 +2152,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
       source: Value(source),
       target: Value(target),
       type: Value(type),
+      groupName: Value(groupName),
       note: Value(note),
       priority: Value(priority),
       active: Value(active),
@@ -2162,6 +2189,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
       source: serializer.fromJson<String>(json['source']),
       target: serializer.fromJson<String>(json['target']),
       type: serializer.fromJson<String>(json['type']),
+      groupName: serializer.fromJson<String>(json['groupName']),
       note: serializer.fromJson<String>(json['note']),
       priority: serializer.fromJson<int>(json['priority']),
       active: serializer.fromJson<bool>(json['active']),
@@ -2187,6 +2215,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
       'source': serializer.toJson<String>(source),
       'target': serializer.toJson<String>(target),
       'type': serializer.toJson<String>(type),
+      'groupName': serializer.toJson<String>(groupName),
       'note': serializer.toJson<String>(note),
       'priority': serializer.toJson<int>(priority),
       'active': serializer.toJson<bool>(active),
@@ -2210,6 +2239,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     String? source,
     String? target,
     String? type,
+    String? groupName,
     String? note,
     int? priority,
     bool? active,
@@ -2230,6 +2260,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     source: source ?? this.source,
     target: target ?? this.target,
     type: type ?? this.type,
+    groupName: groupName ?? this.groupName,
     note: note ?? this.note,
     priority: priority ?? this.priority,
     active: active ?? this.active,
@@ -2254,6 +2285,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
       source: data.source.present ? data.source.value : this.source,
       target: data.target.present ? data.target.value : this.target,
       type: data.type.present ? data.type.value : this.type,
+      groupName: data.groupName.present ? data.groupName.value : this.groupName,
       note: data.note.present ? data.note.value : this.note,
       priority: data.priority.present ? data.priority.value : this.priority,
       active: data.active.present ? data.active.value : this.active,
@@ -2287,6 +2319,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
           ..write('source: $source, ')
           ..write('target: $target, ')
           ..write('type: $type, ')
+          ..write('groupName: $groupName, ')
           ..write('note: $note, ')
           ..write('priority: $priority, ')
           ..write('active: $active, ')
@@ -2312,6 +2345,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     source,
     target,
     type,
+    groupName,
     note,
     priority,
     active,
@@ -2336,6 +2370,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
           other.source == this.source &&
           other.target == this.target &&
           other.type == this.type &&
+          other.groupName == this.groupName &&
           other.note == this.note &&
           other.priority == this.priority &&
           other.active == this.active &&
@@ -2358,6 +2393,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
   final Value<String> source;
   final Value<String> target;
   final Value<String> type;
+  final Value<String> groupName;
   final Value<String> note;
   final Value<int> priority;
   final Value<bool> active;
@@ -2379,6 +2415,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     this.source = const Value.absent(),
     this.target = const Value.absent(),
     this.type = const Value.absent(),
+    this.groupName = const Value.absent(),
     this.note = const Value.absent(),
     this.priority = const Value.absent(),
     this.active = const Value.absent(),
@@ -2401,6 +2438,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     required String source,
     required String target,
     required String type,
+    this.groupName = const Value.absent(),
     this.note = const Value.absent(),
     this.priority = const Value.absent(),
     this.active = const Value.absent(),
@@ -2428,6 +2466,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     Expression<String>? source,
     Expression<String>? target,
     Expression<String>? type,
+    Expression<String>? groupName,
     Expression<String>? note,
     Expression<int>? priority,
     Expression<bool>? active,
@@ -2450,6 +2489,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
       if (source != null) 'source': source,
       if (target != null) 'target': target,
       if (type != null) 'type': type,
+      if (groupName != null) 'group_name': groupName,
       if (note != null) 'note': note,
       if (priority != null) 'priority': priority,
       if (active != null) 'active': active,
@@ -2474,6 +2514,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     Value<String>? source,
     Value<String>? target,
     Value<String>? type,
+    Value<String>? groupName,
     Value<String>? note,
     Value<int>? priority,
     Value<bool>? active,
@@ -2496,6 +2537,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
       source: source ?? this.source,
       target: target ?? this.target,
       type: type ?? this.type,
+      groupName: groupName ?? this.groupName,
       note: note ?? this.note,
       priority: priority ?? this.priority,
       active: active ?? this.active,
@@ -2533,6 +2575,9 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     }
     if (type.present) {
       map['type'] = Variable<String>(type.value);
+    }
+    if (groupName.present) {
+      map['group_name'] = Variable<String>(groupName.value);
     }
     if (note.present) {
       map['note'] = Variable<String>(note.value);
@@ -2588,6 +2633,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
           ..write('source: $source, ')
           ..write('target: $target, ')
           ..write('type: $type, ')
+          ..write('groupName: $groupName, ')
           ..write('note: $note, ')
           ..write('priority: $priority, ')
           ..write('active: $active, ')
@@ -3077,6 +3123,17 @@ class $TranslationsTable extends Translations
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _sentenceTargetsMeta = const VerificationMeta(
+    'sentenceTargets',
+  );
+  @override
+  late final GeneratedColumn<String> sentenceTargets = GeneratedColumn<String>(
+    'sentence_targets',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _cfiStartMeta = const VerificationMeta(
     'cfiStart',
   );
@@ -3196,6 +3253,7 @@ class $TranslationsTable extends Translations
     sourceHash,
     sourceText,
     targetText,
+    sentenceTargets,
     cfiStart,
     cfiEnd,
     paragraphIndex,
@@ -3255,6 +3313,15 @@ class $TranslationsTable extends Translations
       );
     } else if (isInserting) {
       context.missing(_targetTextMeta);
+    }
+    if (data.containsKey('sentence_targets')) {
+      context.handle(
+        _sentenceTargetsMeta,
+        sentenceTargets.isAcceptableOrUnknown(
+          data['sentence_targets']!,
+          _sentenceTargetsMeta,
+        ),
+      );
     }
     if (data.containsKey('cfi_start')) {
       context.handle(
@@ -3364,6 +3431,10 @@ class $TranslationsTable extends Translations
         DriftSqlType.string,
         data['${effectivePrefix}target_text'],
       )!,
+      sentenceTargets: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}sentence_targets'],
+      ),
       cfiStart: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}cfi_start'],
@@ -3419,6 +3490,7 @@ class TranslationRow extends DataClass implements Insertable<TranslationRow> {
   final String sourceHash;
   final String sourceText;
   final String targetText;
+  final String? sentenceTargets;
   final String? cfiStart;
   final String? cfiEnd;
   final int paragraphIndex;
@@ -3435,6 +3507,7 @@ class TranslationRow extends DataClass implements Insertable<TranslationRow> {
     required this.sourceHash,
     required this.sourceText,
     required this.targetText,
+    this.sentenceTargets,
     this.cfiStart,
     this.cfiEnd,
     required this.paragraphIndex,
@@ -3454,6 +3527,9 @@ class TranslationRow extends DataClass implements Insertable<TranslationRow> {
     map['source_hash'] = Variable<String>(sourceHash);
     map['source_text'] = Variable<String>(sourceText);
     map['target_text'] = Variable<String>(targetText);
+    if (!nullToAbsent || sentenceTargets != null) {
+      map['sentence_targets'] = Variable<String>(sentenceTargets);
+    }
     if (!nullToAbsent || cfiStart != null) {
       map['cfi_start'] = Variable<String>(cfiStart);
     }
@@ -3478,6 +3554,9 @@ class TranslationRow extends DataClass implements Insertable<TranslationRow> {
       sourceHash: Value(sourceHash),
       sourceText: Value(sourceText),
       targetText: Value(targetText),
+      sentenceTargets: sentenceTargets == null && nullToAbsent
+          ? const Value.absent()
+          : Value(sentenceTargets),
       cfiStart: cfiStart == null && nullToAbsent
           ? const Value.absent()
           : Value(cfiStart),
@@ -3506,6 +3585,7 @@ class TranslationRow extends DataClass implements Insertable<TranslationRow> {
       sourceHash: serializer.fromJson<String>(json['sourceHash']),
       sourceText: serializer.fromJson<String>(json['sourceText']),
       targetText: serializer.fromJson<String>(json['targetText']),
+      sentenceTargets: serializer.fromJson<String?>(json['sentenceTargets']),
       cfiStart: serializer.fromJson<String?>(json['cfiStart']),
       cfiEnd: serializer.fromJson<String?>(json['cfiEnd']),
       paragraphIndex: serializer.fromJson<int>(json['paragraphIndex']),
@@ -3529,6 +3609,7 @@ class TranslationRow extends DataClass implements Insertable<TranslationRow> {
       'sourceHash': serializer.toJson<String>(sourceHash),
       'sourceText': serializer.toJson<String>(sourceText),
       'targetText': serializer.toJson<String>(targetText),
+      'sentenceTargets': serializer.toJson<String?>(sentenceTargets),
       'cfiStart': serializer.toJson<String?>(cfiStart),
       'cfiEnd': serializer.toJson<String?>(cfiEnd),
       'paragraphIndex': serializer.toJson<int>(paragraphIndex),
@@ -3548,6 +3629,7 @@ class TranslationRow extends DataClass implements Insertable<TranslationRow> {
     String? sourceHash,
     String? sourceText,
     String? targetText,
+    Value<String?> sentenceTargets = const Value.absent(),
     Value<String?> cfiStart = const Value.absent(),
     Value<String?> cfiEnd = const Value.absent(),
     int? paragraphIndex,
@@ -3564,6 +3646,9 @@ class TranslationRow extends DataClass implements Insertable<TranslationRow> {
     sourceHash: sourceHash ?? this.sourceHash,
     sourceText: sourceText ?? this.sourceText,
     targetText: targetText ?? this.targetText,
+    sentenceTargets: sentenceTargets.present
+        ? sentenceTargets.value
+        : this.sentenceTargets,
     cfiStart: cfiStart.present ? cfiStart.value : this.cfiStart,
     cfiEnd: cfiEnd.present ? cfiEnd.value : this.cfiEnd,
     paragraphIndex: paragraphIndex ?? this.paragraphIndex,
@@ -3588,6 +3673,9 @@ class TranslationRow extends DataClass implements Insertable<TranslationRow> {
       targetText: data.targetText.present
           ? data.targetText.value
           : this.targetText,
+      sentenceTargets: data.sentenceTargets.present
+          ? data.sentenceTargets.value
+          : this.sentenceTargets,
       cfiStart: data.cfiStart.present ? data.cfiStart.value : this.cfiStart,
       cfiEnd: data.cfiEnd.present ? data.cfiEnd.value : this.cfiEnd,
       paragraphIndex: data.paragraphIndex.present
@@ -3617,6 +3705,7 @@ class TranslationRow extends DataClass implements Insertable<TranslationRow> {
           ..write('sourceHash: $sourceHash, ')
           ..write('sourceText: $sourceText, ')
           ..write('targetText: $targetText, ')
+          ..write('sentenceTargets: $sentenceTargets, ')
           ..write('cfiStart: $cfiStart, ')
           ..write('cfiEnd: $cfiEnd, ')
           ..write('paragraphIndex: $paragraphIndex, ')
@@ -3638,6 +3727,7 @@ class TranslationRow extends DataClass implements Insertable<TranslationRow> {
     sourceHash,
     sourceText,
     targetText,
+    sentenceTargets,
     cfiStart,
     cfiEnd,
     paragraphIndex,
@@ -3658,6 +3748,7 @@ class TranslationRow extends DataClass implements Insertable<TranslationRow> {
           other.sourceHash == this.sourceHash &&
           other.sourceText == this.sourceText &&
           other.targetText == this.targetText &&
+          other.sentenceTargets == this.sentenceTargets &&
           other.cfiStart == this.cfiStart &&
           other.cfiEnd == this.cfiEnd &&
           other.paragraphIndex == this.paragraphIndex &&
@@ -3676,6 +3767,7 @@ class TranslationsCompanion extends UpdateCompanion<TranslationRow> {
   final Value<String> sourceHash;
   final Value<String> sourceText;
   final Value<String> targetText;
+  final Value<String?> sentenceTargets;
   final Value<String?> cfiStart;
   final Value<String?> cfiEnd;
   final Value<int> paragraphIndex;
@@ -3693,6 +3785,7 @@ class TranslationsCompanion extends UpdateCompanion<TranslationRow> {
     this.sourceHash = const Value.absent(),
     this.sourceText = const Value.absent(),
     this.targetText = const Value.absent(),
+    this.sentenceTargets = const Value.absent(),
     this.cfiStart = const Value.absent(),
     this.cfiEnd = const Value.absent(),
     this.paragraphIndex = const Value.absent(),
@@ -3711,6 +3804,7 @@ class TranslationsCompanion extends UpdateCompanion<TranslationRow> {
     required String sourceHash,
     required String sourceText,
     required String targetText,
+    this.sentenceTargets = const Value.absent(),
     this.cfiStart = const Value.absent(),
     this.cfiEnd = const Value.absent(),
     this.paragraphIndex = const Value.absent(),
@@ -3738,6 +3832,7 @@ class TranslationsCompanion extends UpdateCompanion<TranslationRow> {
     Expression<String>? sourceHash,
     Expression<String>? sourceText,
     Expression<String>? targetText,
+    Expression<String>? sentenceTargets,
     Expression<String>? cfiStart,
     Expression<String>? cfiEnd,
     Expression<int>? paragraphIndex,
@@ -3756,6 +3851,7 @@ class TranslationsCompanion extends UpdateCompanion<TranslationRow> {
       if (sourceHash != null) 'source_hash': sourceHash,
       if (sourceText != null) 'source_text': sourceText,
       if (targetText != null) 'target_text': targetText,
+      if (sentenceTargets != null) 'sentence_targets': sentenceTargets,
       if (cfiStart != null) 'cfi_start': cfiStart,
       if (cfiEnd != null) 'cfi_end': cfiEnd,
       if (paragraphIndex != null) 'paragraph_index': paragraphIndex,
@@ -3777,6 +3873,7 @@ class TranslationsCompanion extends UpdateCompanion<TranslationRow> {
     Value<String>? sourceHash,
     Value<String>? sourceText,
     Value<String>? targetText,
+    Value<String?>? sentenceTargets,
     Value<String?>? cfiStart,
     Value<String?>? cfiEnd,
     Value<int>? paragraphIndex,
@@ -3795,6 +3892,7 @@ class TranslationsCompanion extends UpdateCompanion<TranslationRow> {
       sourceHash: sourceHash ?? this.sourceHash,
       sourceText: sourceText ?? this.sourceText,
       targetText: targetText ?? this.targetText,
+      sentenceTargets: sentenceTargets ?? this.sentenceTargets,
       cfiStart: cfiStart ?? this.cfiStart,
       cfiEnd: cfiEnd ?? this.cfiEnd,
       paragraphIndex: paragraphIndex ?? this.paragraphIndex,
@@ -3826,6 +3924,9 @@ class TranslationsCompanion extends UpdateCompanion<TranslationRow> {
     }
     if (targetText.present) {
       map['target_text'] = Variable<String>(targetText.value);
+    }
+    if (sentenceTargets.present) {
+      map['sentence_targets'] = Variable<String>(sentenceTargets.value);
     }
     if (cfiStart.present) {
       map['cfi_start'] = Variable<String>(cfiStart.value);
@@ -3871,6 +3972,7 @@ class TranslationsCompanion extends UpdateCompanion<TranslationRow> {
           ..write('sourceHash: $sourceHash, ')
           ..write('sourceText: $sourceText, ')
           ..write('targetText: $targetText, ')
+          ..write('sentenceTargets: $sentenceTargets, ')
           ..write('cfiStart: $cfiStart, ')
           ..write('cfiEnd: $cfiEnd, ')
           ..write('paragraphIndex: $paragraphIndex, ')
@@ -9957,6 +10059,7 @@ typedef $$GlossaryTermsTableCreateCompanionBuilder =
       required String source,
       required String target,
       required String type,
+      Value<String> groupName,
       Value<String> note,
       Value<int> priority,
       Value<bool> active,
@@ -9980,6 +10083,7 @@ typedef $$GlossaryTermsTableUpdateCompanionBuilder =
       Value<String> source,
       Value<String> target,
       Value<String> type,
+      Value<String> groupName,
       Value<String> note,
       Value<int> priority,
       Value<bool> active,
@@ -10085,6 +10189,11 @@ class $$GlossaryTermsTableFilterComposer
 
   ColumnFilters<String> get type => $composableBuilder(
     column: $table.type,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get groupName => $composableBuilder(
+    column: $table.groupName,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -10254,6 +10363,11 @@ class $$GlossaryTermsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get groupName => $composableBuilder(
+    column: $table.groupName,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get note => $composableBuilder(
     column: $table.note,
     builder: (column) => ColumnOrderings(column),
@@ -10386,6 +10500,9 @@ class $$GlossaryTermsTableAnnotationComposer
 
   GeneratedColumn<String> get type =>
       $composableBuilder(column: $table.type, builder: (column) => column);
+
+  GeneratedColumn<String> get groupName =>
+      $composableBuilder(column: $table.groupName, builder: (column) => column);
 
   GeneratedColumn<String> get note =>
       $composableBuilder(column: $table.note, builder: (column) => column);
@@ -10544,6 +10661,7 @@ class $$GlossaryTermsTableTableManager
                 Value<String> source = const Value.absent(),
                 Value<String> target = const Value.absent(),
                 Value<String> type = const Value.absent(),
+                Value<String> groupName = const Value.absent(),
                 Value<String> note = const Value.absent(),
                 Value<int> priority = const Value.absent(),
                 Value<bool> active = const Value.absent(),
@@ -10565,6 +10683,7 @@ class $$GlossaryTermsTableTableManager
                 source: source,
                 target: target,
                 type: type,
+                groupName: groupName,
                 note: note,
                 priority: priority,
                 active: active,
@@ -10588,6 +10707,7 @@ class $$GlossaryTermsTableTableManager
                 required String source,
                 required String target,
                 required String type,
+                Value<String> groupName = const Value.absent(),
                 Value<String> note = const Value.absent(),
                 Value<int> priority = const Value.absent(),
                 Value<bool> active = const Value.absent(),
@@ -10609,6 +10729,7 @@ class $$GlossaryTermsTableTableManager
                 source: source,
                 target: target,
                 type: type,
+                groupName: groupName,
                 note: note,
                 priority: priority,
                 active: active,
@@ -11073,6 +11194,7 @@ typedef $$TranslationsTableCreateCompanionBuilder =
       required String sourceHash,
       required String sourceText,
       required String targetText,
+      Value<String?> sentenceTargets,
       Value<String?> cfiStart,
       Value<String?> cfiEnd,
       Value<int> paragraphIndex,
@@ -11092,6 +11214,7 @@ typedef $$TranslationsTableUpdateCompanionBuilder =
       Value<String> sourceHash,
       Value<String> sourceText,
       Value<String> targetText,
+      Value<String?> sentenceTargets,
       Value<String?> cfiStart,
       Value<String?> cfiEnd,
       Value<int> paragraphIndex,
@@ -11153,6 +11276,11 @@ class $$TranslationsTableFilterComposer
 
   ColumnFilters<String> get targetText => $composableBuilder(
     column: $table.targetText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get sentenceTargets => $composableBuilder(
+    column: $table.sentenceTargets,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -11259,6 +11387,11 @@ class $$TranslationsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get sentenceTargets => $composableBuilder(
+    column: $table.sentenceTargets,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get cfiStart => $composableBuilder(
     column: $table.cfiStart,
     builder: (column) => ColumnOrderings(column),
@@ -11360,6 +11493,11 @@ class $$TranslationsTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<String> get sentenceTargets => $composableBuilder(
+    column: $table.sentenceTargets,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get cfiStart =>
       $composableBuilder(column: $table.cfiStart, builder: (column) => column);
 
@@ -11455,6 +11593,7 @@ class $$TranslationsTableTableManager
                 Value<String> sourceHash = const Value.absent(),
                 Value<String> sourceText = const Value.absent(),
                 Value<String> targetText = const Value.absent(),
+                Value<String?> sentenceTargets = const Value.absent(),
                 Value<String?> cfiStart = const Value.absent(),
                 Value<String?> cfiEnd = const Value.absent(),
                 Value<int> paragraphIndex = const Value.absent(),
@@ -11472,6 +11611,7 @@ class $$TranslationsTableTableManager
                 sourceHash: sourceHash,
                 sourceText: sourceText,
                 targetText: targetText,
+                sentenceTargets: sentenceTargets,
                 cfiStart: cfiStart,
                 cfiEnd: cfiEnd,
                 paragraphIndex: paragraphIndex,
@@ -11491,6 +11631,7 @@ class $$TranslationsTableTableManager
                 required String sourceHash,
                 required String sourceText,
                 required String targetText,
+                Value<String?> sentenceTargets = const Value.absent(),
                 Value<String?> cfiStart = const Value.absent(),
                 Value<String?> cfiEnd = const Value.absent(),
                 Value<int> paragraphIndex = const Value.absent(),
@@ -11508,6 +11649,7 @@ class $$TranslationsTableTableManager
                 sourceHash: sourceHash,
                 sourceText: sourceText,
                 targetText: targetText,
+                sentenceTargets: sentenceTargets,
                 cfiStart: cfiStart,
                 cfiEnd: cfiEnd,
                 paragraphIndex: paragraphIndex,

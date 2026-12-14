@@ -288,13 +288,14 @@ void main() {
     expect(updated.variantHits['不存在的变体'], isNull);
   });
 
-  test('user edited translation is returned by id', () async {
+  test('translation cache saves and decodes sentenceTargets round-trip', () async {
     await translations.save(
-      id: 'cache-edit',
+      id: 'cache-sentences',
       bookId: 'book-1',
       sourceHash: 'hash',
-      sourceText: 'Arya',
-      targetText: '机器译文',
+      sourceText: 'First sentence. Second sentence.',
+      targetText: '第一句。第二句。',
+      sentenceTargets: const ['第一句。', '第二句。'],
       cfiStart: null,
       cfiEnd: null,
       paragraphIndex: 0,
@@ -303,11 +304,14 @@ void main() {
       modelId: 'model',
       fromCache: false,
     );
-    await translations.saveUserEdit('cache-edit', '用户改过的译文');
-    final row = await translations.byId('cache-edit');
-    expect(row?.targetText, '用户改过的译文');
-    expect(row?.userEdited, isTrue);
-    expect(row?.status, 'edited');
+    final row = await translations.byId('cache-sentences');
+    expect(row?.targetText, '第一句。第二句。');
+    expect(
+      TranslationRepository.decodeSentenceTargets(row?.sentenceTargets),
+      const ['第一句。', '第二句。'],
+    );
+    expect(TranslationRepository.decodeSentenceTargets(null), isNull);
+    expect(TranslationRepository.decodeSentenceTargets('bad-json'), isNull);
   });
 
   test('attribute options are scoped and custom types persist', () async {

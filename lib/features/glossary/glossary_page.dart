@@ -39,6 +39,8 @@ class GlossaryPage extends ConsumerStatefulWidget {
 class _GlossaryPageState extends ConsumerState<GlossaryPage> {
   final TextEditingController _searchController = TextEditingController();
   GlossaryViewFilter _filter = const GlossaryViewFilter();
+  bool _groupByView = false;
+  final Set<String> _collapsedGroups = <String>{};
   bool _selecting = false;
   final Set<String> _selectedIds = <String>{};
 
@@ -85,13 +87,23 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
     });
   }
 
+  ({String? id, String? name}) _effectiveCollection() {
+    final info =
+        ref.read(glossaryBookCollectionProvider(widget.bookId)).asData?.value;
+    if (info != null) {
+      return (id: info.collectionId, name: info.collectionName);
+    }
+    return (id: widget.collectionId, name: widget.collectionName);
+  }
+
   Future<void> _openSettings() async {
     final repository = ref.read(glossaryRepositoryProvider);
+    final col = _effectiveCollection();
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (_) => GlossarySettingsPage(
           bookId: widget.bookId,
-          collectionId: widget.collectionId,
+          collectionId: col.id,
           repository: repository,
         ),
       ),
@@ -100,17 +112,14 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
 
   Future<void> _edit([GlossaryTerm? term]) async {
     final repository = ref.read(glossaryRepositoryProvider);
-    final notes = ref.read(noteRepositoryProvider);
-    final initialNote = term != null
-        ? ((await notes.findForTerm(term.id))?.content ?? term.note)
-        : '';
-    if (!mounted) return;
+    final initialNote = term?.note ?? '';
+    final col = _effectiveCollection();
     final result = await showGlossaryTermEditorDialog(
       context,
       term: term,
       bookId: widget.bookId,
-      collectionId: widget.collectionId,
-      collectionName: widget.collectionName,
+      collectionId: col.id,
+      collectionName: col.name,
       repository: repository,
       initialNote: initialNote,
     );
@@ -119,7 +128,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
       await repository.upsert(
         id: term?.id,
         bookId: widget.bookId,
-        collectionId: widget.collectionId,
+        collectionId: col.id,
         draft: result.draft!,
       );
       if (!mounted) return;
@@ -252,8 +261,475 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
     }
   }
 
+  Future<void> _batchChangeGroup(
+    List<GlossaryTerm> selectedTerms,
+    List<GlossaryTerm> allTerms,
+  ) async {
+    if (selectedTerms.isEmpty) return;
+    final existingGroups = allTerms
+        .map((t) => t.groupName.trim())
+        .where((g) => g.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    final initial = selectedTerms
+        .map((t) => t.groupName.trim())
+        .where((g) => g.isNotEmpty)
+        .toSet();
+    final controller = TextEditingController(
+      text: initial.length == 1 ? initial.first : '',
+    );
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('修改分组（已选 ${selectedTerms.length} 项）'),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: controller,
+                decoration: const InputDecoration(
+                  labelText: '分组名称',
+                  hintText: '留空或点清除分组可设为未分组',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              if (existingGroups.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final name in existingGroups)
+                      ActionChip(
+                        label: Text(name),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => controller.text = name,
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(''),
+            child: const Text('设为未分组'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    Future<void>.delayed(const Duration(milliseconds: 300), controller.dispose);
+    if (picked == null) return;
+    final count = await ref.read(glossaryRepositoryProvider).updateGroupMany(
+      selectedTerms.map((term) => term.id),
+      groupName: picked,
+    );
+    if (!mounted) return;
+    _exitSelectionMode();
+    showAppToast(
+      context,
+      picked.isEmpty
+          ? '已将 $count 条术语设为未分组'
+          : '已将 $count 条术语移入分组「$picked」',
+    );
+  }
+
+  Future<void> _openFilterSheet(
+    List<GlossaryTerm> allTerms, {
+    required bool hasCollection,
+  }) async {
+    final typeEntries = <String, String>{};
+    final groups = <String>{};
+    var hasUngrouped = false;
+    var hasInactive = false;
+    for (final term in allTerms) {
+      typeEntries.putIfAbsent(term.typeKey, () => term.typeLabel);
+      final cleanGroup = term.groupName.trim();
+      if (cleanGroup.isEmpty) {
+        hasUngrouped = true;
+      } else {
+        groups.add(cleanGroup);
+      }
+      if (!term.active) hasInactive = true;
+    }
+    final sortedGroups = groups.toList()..sort();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            final theme = Theme.of(sheetContext);
+            void updateFilter(GlossaryViewFilter next) {
+              setState(() => _filter = next);
+              setSheetState(() {});
+            }
+
+            return ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.78,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 12, 10),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '筛选术语',
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: _filter.isActive || _groupByView
+                              ? () {
+                                  _searchController.clear();
+                                  setState(() {
+                                    _groupByView = false;
+                                    _filter = GlossaryViewFilter(
+                                      sortOrder: _filter.sortOrder,
+                                      ascending: _filter.ascending,
+                                    );
+                                  });
+                                  setSheetState(() {});
+                                }
+                              : null,
+                          child: const Text('重置'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('按分组折叠浏览'),
+                            subtitle: const Text('仅调整术语列表查看方式，不影响翻译注入'),
+                            value: _groupByView,
+                            onChanged: (value) {
+                              setState(() => _groupByView = value);
+                              setSheetState(() {});
+                            },
+                          ),
+                          if (hasCollection) ...[
+                            const Divider(height: 20),
+                            Text(
+                              '适用范围',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                ChoiceChip(
+                                  label: const Text('全部'),
+                                  selected: _filter.scope == null,
+                                  onSelected: (_) => updateFilter(
+                                    _filter.copyWith(clearScope: true),
+                                  ),
+                                ),
+                                ChoiceChip(
+                                  label: const Text('本合集'),
+                                  selected:
+                                      _filter.scope == GlossaryScope.collection,
+                                  onSelected: (selected) => updateFilter(
+                                    selected
+                                        ? _filter.copyWith(
+                                            scope: GlossaryScope.collection,
+                                          )
+                                        : _filter.copyWith(clearScope: true),
+                                  ),
+                                ),
+                                ChoiceChip(
+                                  label: const Text('本书'),
+                                  selected: _filter.scope == GlossaryScope.book,
+                                  onSelected: (selected) => updateFilter(
+                                    selected
+                                        ? _filter.copyWith(
+                                            scope: GlossaryScope.book,
+                                          )
+                                        : _filter.copyWith(clearScope: true),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          if (sortedGroups.isNotEmpty || hasUngrouped) ...[
+                            const Divider(height: 20),
+                            Text(
+                              '分组',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                ChoiceChip(
+                                  label: const Text('全部'),
+                                  selected: _filter.groupName == null,
+                                  onSelected: (_) => updateFilter(
+                                    _filter.copyWith(clearGroupName: true),
+                                  ),
+                                ),
+                                for (final group in sortedGroups)
+                                  ChoiceChip(
+                                    label: Text(group),
+                                    selected: _filter.groupName == group,
+                                    onSelected: (selected) => updateFilter(
+                                      selected
+                                          ? _filter.copyWith(groupName: group)
+                                          : _filter.copyWith(
+                                              clearGroupName: true,
+                                            ),
+                                    ),
+                                  ),
+                                if (hasUngrouped)
+                                  ChoiceChip(
+                                    label: const Text('未分组'),
+                                    selected: _filter.groupName ==
+                                        glossaryUngroupedFilter,
+                                    onSelected: (selected) => updateFilter(
+                                      selected
+                                          ? _filter.copyWith(
+                                              groupName:
+                                                  glossaryUngroupedFilter,
+                                            )
+                                          : _filter.copyWith(
+                                              clearGroupName: true,
+                                            ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                          const Divider(height: 20),
+                          Text(
+                            '类型',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ChoiceChip(
+                                label: const Text('全部'),
+                                selected: _filter.typeKey == null,
+                                onSelected: (_) => updateFilter(
+                                  _filter.copyWith(clearTypeKey: true),
+                                ),
+                              ),
+                              for (final entry in typeEntries.entries)
+                                ChoiceChip(
+                                  label: Text(entry.value),
+                                  selected: _filter.typeKey == entry.key,
+                                  onSelected: (selected) => updateFilter(
+                                    selected
+                                        ? _filter.copyWith(typeKey: entry.key)
+                                        : _filter.copyWith(clearTypeKey: true),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          if (hasInactive ||
+                              _filter.activeFilter !=
+                                  GlossaryActiveFilter.all) ...[
+                            const Divider(height: 20),
+                            Text(
+                              '启用状态',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final state
+                                    in GlossaryActiveFilter.values)
+                                  ChoiceChip(
+                                    label: Text(state.label),
+                                    selected: _filter.activeFilter == state,
+                                    onSelected: (_) => updateFilter(
+                                      _filter.copyWith(activeFilter: state),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                      child: FilledButton(
+                        onPressed: () => Navigator.of(sheetContext).pop(),
+                        child: const Text('完成'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildGroupedTermsList(
+    ThemeData theme,
+    List<GlossaryTerm> visibleTerms,
+  ) {
+    final grouped = <String, List<GlossaryTerm>>{};
+    for (final term in visibleTerms) {
+      final key = term.groupName.trim();
+      (grouped[key] ??= <GlossaryTerm>[]).add(term);
+    }
+    final orderedKeys = grouped.keys.toList()
+      ..sort((a, b) {
+        if (a.isEmpty && b.isEmpty) return 0;
+        if (a.isEmpty) return 1;
+        if (b.isEmpty) return -1;
+        return a.compareTo(b);
+      });
+
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      itemCount: orderedKeys.length,
+      itemBuilder: (context, sectionIndex) {
+        final key = orderedKeys[sectionIndex];
+        final terms = grouped[key]!;
+        final label = key.isEmpty ? '未分组' : key;
+        final collapsed = _collapsedGroups.contains(key);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Material(
+                color: theme.colorScheme.surfaceContainerHigh,
+                borderRadius: BorderRadius.circular(10),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () {
+                    setState(() {
+                      if (!collapsed) {
+                        _collapsedGroups.add(key);
+                      } else {
+                        _collapsedGroups.remove(key);
+                      }
+                    });
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          collapsed
+                              ? Icons.chevron_right_rounded
+                              : Icons.expand_more_rounded,
+                          size: 20,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            label,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${terms.length}',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (!collapsed) ...[
+                const SizedBox(height: 8),
+                for (var i = 0; i < terms.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 8),
+                  _TermCard(
+                    term: terms[i],
+                    selecting: _selecting,
+                    selected: _selectedIds.contains(terms[i].id),
+                    onTap: () {
+                      if (_selecting) {
+                        _toggleSelected(terms[i].id);
+                      } else {
+                        _edit(terms[i]);
+                      }
+                    },
+                    onLongPress: _selecting
+                        ? null
+                        : () => _enterSelectionMode(terms[i].id),
+                    onDelete: () => _delete(terms[i]),
+                  ),
+                ],
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _batchChangeScope(List<GlossaryTerm> selectedTerms) async {
-    if (selectedTerms.isEmpty || widget.collectionId == null) return;
+    final col = _effectiveCollection();
+    if (selectedTerms.isEmpty || col.id == null) return;
     final picked = await showDialog<GlossaryScope>(
       context: context,
       builder: (context) => SimpleDialog(
@@ -282,7 +758,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
       selectedTerms.map((term) => term.id),
       scope: picked,
       bookId: widget.bookId,
-      collectionId: widget.collectionId,
+      collectionId: col.id,
     );
     if (!mounted) return;
     _exitSelectionMode();
@@ -297,13 +773,14 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
   Future<void> _openImportDialog() async {
     final repository = ref.read(glossaryRepositoryProvider);
     final defaults = await repository.getDefaults(bookId: widget.bookId);
+    final col = _effectiveCollection();
     if (!mounted) return;
     final outcome = await showDialog<
         ({GlossaryImportSummary? summary, bool settingsApplied})>(
       context: context,
       builder: (_) => _ImportGlossaryDialog(
         bookId: widget.bookId,
-        collectionId: widget.collectionId,
+        collectionId: col.id,
         repository: repository,
         defaults: defaults,
       ),
@@ -345,7 +822,13 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final termsAsync = ref.watch(glossaryTermsProvider(widget.bookId));
+    final colInfo =
+        ref.watch(glossaryBookCollectionProvider(widget.bookId)).asData?.value;
+    final collectionId =
+        colInfo != null ? colInfo.collectionId : widget.collectionId;
+    final collectionName =
+        colInfo != null ? colInfo.collectionName : widget.collectionName;
+    final termsAsync = ref.watch(glossaryManageTermsProvider(widget.bookId));
     final allTerms = termsAsync.asData?.value ?? const <GlossaryTerm>[];
     final visibleTerms = filterAndSortGlossaryTerms(allTerms, _filter);
     final selectedTerms = allTerms
@@ -388,9 +871,9 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
                   children: [
                     const Text('术语库'),
                     Text(
-                      widget.collectionName == null
+                      collectionName == null
                           ? widget.bookTitle
-                          : '${widget.bookTitle} · ${widget.collectionName}',
+                          : '${widget.bookTitle} · $collectionName',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -468,17 +951,27 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
               );
             }
 
+            final hasCollection = collectionId != null ||
+                items.any((t) => t.scope == GlossaryScope.collection);
             return Column(
               children: [
                 _FilterToolbar(
                   allTerms: items,
-                  hasCollection: widget.collectionId != null,
+                  hasCollection: hasCollection,
                   searchController: _searchController,
                   filter: _filter,
+                  groupByView: _groupByView,
+                  onToggleGroupView: () =>
+                      setState(() => _groupByView = !_groupByView),
+                  onOpenFilterSheet: () => _openFilterSheet(
+                    items,
+                    hasCollection: hasCollection,
+                  ),
                   onFilterChanged: (next) => setState(() => _filter = next),
                   onReset: () {
                     _searchController.clear();
                     setState(() {
+                      _groupByView = false;
                       _filter = GlossaryViewFilter(
                         sortOrder: _filter.sortOrder,
                         ascending: _filter.ascending,
@@ -498,33 +991,36 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
                             ),
                           ),
                         )
-                      : ListView.separated(
-                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
-                          keyboardDismissBehavior:
-                              ScrollViewKeyboardDismissBehavior.onDrag,
-                          itemCount: visibleTerms.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 8),
-                          itemBuilder: (context, index) {
-                            final term = visibleTerms[index];
-                            final selected = _selectedIds.contains(term.id);
-                            return _TermCard(
-                              term: term,
-                              selecting: _selecting,
-                              selected: selected,
-                              onTap: () {
-                                if (_selecting) {
-                                  _toggleSelected(term.id);
-                                } else {
-                                  _edit(term);
-                                }
+                      : _groupByView
+                          ? _buildGroupedTermsList(theme, visibleTerms)
+                          : ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
+                              itemCount: visibleTerms.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(height: 8),
+                              itemBuilder: (context, index) {
+                                final term = visibleTerms[index];
+                                final selected = _selectedIds.contains(term.id);
+                                return _TermCard(
+                                  term: term,
+                                  selecting: _selecting,
+                                  selected: selected,
+                                  onTap: () {
+                                    if (_selecting) {
+                                      _toggleSelected(term.id);
+                                    } else {
+                                      _edit(term);
+                                    }
+                                  },
+                                  onLongPress: _selecting
+                                      ? null
+                                      : () => _enterSelectionMode(term.id),
+                                  onDelete: () => _delete(term),
+                                );
                               },
-                              onLongPress: _selecting
-                                  ? null
-                                  : () => _enterSelectionMode(term.id),
-                              onDelete: () => _delete(term),
-                            );
-                          },
-                        ),
+                            ),
                 ),
               ],
             );
@@ -533,10 +1029,12 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
         bottomNavigationBar: _selecting
             ? _BatchActionBar(
                 enabled: selectedTerms.isNotEmpty,
-                hasCollection: widget.collectionId != null,
+                hasCollection: collectionId != null,
                 onEnable: () => _batchSetActive(selectedTerms, true),
                 onDisable: () => _batchSetActive(selectedTerms, false),
                 onChangeType: () => _batchChangeType(selectedTerms),
+                onChangeGroup: () =>
+                    _batchChangeGroup(selectedTerms, allTerms),
                 onChangeScope: () => _batchChangeScope(selectedTerms),
                 onExport: () => _openExportDialog(selectedTerms),
                 onDelete: _batchDelete,
@@ -553,6 +1051,9 @@ class _FilterToolbar extends StatelessWidget {
     required this.hasCollection,
     required this.searchController,
     required this.filter,
+    required this.groupByView,
+    required this.onToggleGroupView,
+    required this.onOpenFilterSheet,
     required this.onFilterChanged,
     required this.onReset,
   });
@@ -561,6 +1062,9 @@ class _FilterToolbar extends StatelessWidget {
   final bool hasCollection;
   final TextEditingController searchController;
   final GlossaryViewFilter filter;
+  final bool groupByView;
+  final VoidCallback onToggleGroupView;
+  final VoidCallback onOpenFilterSheet;
   final ValueChanged<GlossaryViewFilter> onFilterChanged;
   final VoidCallback onReset;
 
@@ -571,7 +1075,7 @@ class _FilterToolbar extends StatelessWidget {
     for (final term in allTerms) {
       typeEntries.putIfAbsent(term.typeKey, () => term.typeLabel);
     }
-    final hasInactive = allTerms.any((term) => !term.active);
+    final activeCount = filter.activeFilterCount;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -587,7 +1091,7 @@ class _FilterToolbar extends StatelessWidget {
                   decoration: InputDecoration(
                     isDense: true,
                     prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                    hintText: '搜索原文、译名或备注',
+                    hintText: '搜索原文、译名、分组或备注',
                     border: const OutlineInputBorder(),
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 12,
@@ -659,6 +1163,33 @@ class _FilterToolbar extends StatelessWidget {
                       : null,
                 ),
               ),
+              IconButton(
+                tooltip: groupByView ? '切换为平铺列表' : '按分组折叠浏览',
+                visualDensity: VisualDensity.compact,
+                onPressed: onToggleGroupView,
+                icon: Icon(
+                  groupByView
+                      ? Icons.view_agenda_rounded
+                      : Icons.view_agenda_outlined,
+                  size: 20,
+                  color: groupByView ? theme.colorScheme.primary : null,
+                ),
+              ),
+              IconButton(
+                tooltip: '筛选条件',
+                visualDensity: VisualDensity.compact,
+                onPressed: onOpenFilterSheet,
+                icon: activeCount > 0
+                    ? Badge.count(
+                        count: activeCount,
+                        child: Icon(
+                          Icons.tune_rounded,
+                          size: 20,
+                          color: theme.colorScheme.primary,
+                        ),
+                      )
+                    : const Icon(Icons.tune_rounded, size: 20),
+              ),
             ],
           ),
           const SizedBox(height: 6),
@@ -669,36 +1200,21 @@ class _FilterToolbar extends StatelessWidget {
               children: [
                 ChoiceChip(
                   label: const Text('全部'),
-                  selected: filter.typeKey == null,
+                  selected: filter.typeKey == null &&
+                      filter.scope == null &&
+                      filter.groupName == null &&
+                      filter.activeFilter == GlossaryActiveFilter.all,
                   visualDensity: VisualDensity.compact,
-                  onSelected: (_) =>
-                      onFilterChanged(filter.copyWith(clearTypeKey: true)),
+                  onSelected: (_) => onFilterChanged(
+                    filter.copyWith(
+                      clearTypeKey: true,
+                      clearScope: true,
+                      clearGroupName: true,
+                      activeFilter: GlossaryActiveFilter.all,
+                    ),
+                  ),
                 ),
-                for (final entry in typeEntries.entries) ...[
-                  const SizedBox(width: 6),
-                  ChoiceChip(
-                    label: Text(entry.value),
-                    selected: filter.typeKey == entry.key,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (selected) => onFilterChanged(
-                      selected
-                          ? filter.copyWith(typeKey: entry.key)
-                          : filter.copyWith(clearTypeKey: true),
-                    ),
-                  ),
-                ],
                 if (hasCollection) ...[
-                  const SizedBox(width: 6),
-                  ChoiceChip(
-                    label: const Text('本书'),
-                    selected: filter.scope == GlossaryScope.book,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (selected) => onFilterChanged(
-                      selected
-                          ? filter.copyWith(scope: GlossaryScope.book)
-                          : filter.copyWith(clearScope: true),
-                    ),
-                  ),
                   const SizedBox(width: 6),
                   ChoiceChip(
                     label: const Text('本合集'),
@@ -710,29 +1226,53 @@ class _FilterToolbar extends StatelessWidget {
                           : filter.copyWith(clearScope: true),
                     ),
                   ),
-                ],
-                if (hasInactive ||
-                    filter.activeFilter != GlossaryActiveFilter.all) ...[
                   const SizedBox(width: 6),
                   ChoiceChip(
-                    label: Text(
-                      filter.activeFilter == GlossaryActiveFilter.inactiveOnly
-                          ? '仅已禁用'
-                          : '仅已启用',
-                    ),
-                    selected: filter.activeFilter != GlossaryActiveFilter.all,
+                    label: const Text('本书'),
+                    selected: filter.scope == GlossaryScope.book,
                     visualDensity: VisualDensity.compact,
-                    onSelected: (_) {
-                      final next = switch (filter.activeFilter) {
-                        GlossaryActiveFilter.all =>
-                          GlossaryActiveFilter.activeOnly,
-                        GlossaryActiveFilter.activeOnly =>
-                          GlossaryActiveFilter.inactiveOnly,
-                        GlossaryActiveFilter.inactiveOnly =>
-                          GlossaryActiveFilter.all,
-                      };
-                      onFilterChanged(filter.copyWith(activeFilter: next));
-                    },
+                    onSelected: (selected) => onFilterChanged(
+                      selected
+                          ? filter.copyWith(scope: GlossaryScope.book)
+                          : filter.copyWith(clearScope: true),
+                    ),
+                  ),
+                ],
+                if (filter.groupName != null) ...[
+                  const SizedBox(width: 6),
+                  InputChip(
+                    label: Text(
+                      '分组：${filter.groupName == glossaryUngroupedFilter ? '未分组' : filter.groupName!}',
+                    ),
+                    selected: true,
+                    visualDensity: VisualDensity.compact,
+                    onDeleted: () => onFilterChanged(
+                      filter.copyWith(clearGroupName: true),
+                    ),
+                  ),
+                ],
+                if (filter.typeKey != null) ...[
+                  const SizedBox(width: 6),
+                  InputChip(
+                    label: Text(
+                      '类型：${typeEntries[filter.typeKey] ?? filter.typeKey!}',
+                    ),
+                    selected: true,
+                    visualDensity: VisualDensity.compact,
+                    onDeleted: () => onFilterChanged(
+                      filter.copyWith(clearTypeKey: true),
+                    ),
+                  ),
+                ],
+                if (filter.activeFilter != GlossaryActiveFilter.all) ...[
+                  const SizedBox(width: 6),
+                  InputChip(
+                    label: Text(filter.activeFilter.label),
+                    selected: true,
+                    visualDensity: VisualDensity.compact,
+                    onDeleted: () => onFilterChanged(
+                      filter.copyWith(activeFilter: GlossaryActiveFilter.all),
+                    ),
                   ),
                 ],
                 if (filter.isActive) ...[
@@ -796,12 +1336,17 @@ class _TermCard extends StatelessWidget {
                         children: [
                           Chip(
                             visualDensity: VisualDensity.compact,
-                            label: Text(term.typeLabel),
+                            label: Text(term.scopeLabel),
                           ),
                           Chip(
                             visualDensity: VisualDensity.compact,
-                            label: Text(term.scopeLabel),
+                            label: Text(term.typeLabel),
                           ),
+                          if (term.groupName.trim().isNotEmpty)
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(term.groupName.trim()),
+                            ),
                         ],
                       ),
                       const SizedBox(height: 4),
@@ -892,6 +1437,7 @@ class _BatchActionBar extends StatelessWidget {
     required this.onEnable,
     required this.onDisable,
     required this.onChangeType,
+    required this.onChangeGroup,
     required this.onChangeScope,
     required this.onExport,
     required this.onDelete,
@@ -902,6 +1448,7 @@ class _BatchActionBar extends StatelessWidget {
   final VoidCallback onEnable;
   final VoidCallback onDisable;
   final VoidCallback onChangeType;
+  final VoidCallback onChangeGroup;
   final VoidCallback onChangeScope;
   final VoidCallback onExport;
   final VoidCallback onDelete;
@@ -933,6 +1480,11 @@ class _BatchActionBar extends StatelessWidget {
                 icon: Icons.category_outlined,
                 label: '分类',
                 onPressed: enabled ? onChangeType : null,
+              ),
+              _BatchActionButton(
+                icon: Icons.folder_outlined,
+                label: '分组',
+                onPressed: enabled ? onChangeGroup : null,
               ),
               if (hasCollection)
                 _BatchActionButton(
@@ -984,7 +1536,7 @@ class _BatchActionButton extends StatelessWidget {
       onTap: onPressed,
       borderRadius: BorderRadius.circular(8),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

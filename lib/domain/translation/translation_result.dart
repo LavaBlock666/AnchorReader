@@ -23,7 +23,7 @@ class TranslationBlockResult {
     required this.warnings,
     required this.report,
     required this.fromCache,
-    this.userEdited = false,
+    this.sentenceTargets = const <String>[],
   });
 
   /// Cache row id; empty for blocks that were skipped.
@@ -35,5 +35,5 @@ class TranslationBlockResult {
   final List<String> warnings;
   final PromptBudgetReport report;
   final bool fromCache;
-  final bool userEdited;
+  final List<String> sentenceTargets;
 }

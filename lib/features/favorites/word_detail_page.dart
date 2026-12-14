@@ -58,9 +58,15 @@ class _WordDetailPageState extends State<WordDetailPage> {
         break;
       }
     }
-    final note = term != null
-        ? term.note
-        : await widget.favoritesRepository.getNote(widget.word);
+    var note = term != null
+        ? await widget.glossaryRepository.getStudyNoteForTerm(term.id)
+        : '';
+    if (note.trim().isEmpty) {
+      note = await widget.favoritesRepository.getNote(
+        widget.word,
+        bookId: widget.bookId,
+      );
+    }
     if (!mounted) return;
     setState(() {
       _entry = entry;
@@ -125,6 +131,16 @@ class _WordDetailPageState extends State<WordDetailPage> {
     if (term != null) {
       addSection('术语库', [
         Text(term.target, style: theme.textTheme.bodyLarge),
+        if (term.note.trim().isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              '备注：${term.note.trim()}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
       ]);
     }
 

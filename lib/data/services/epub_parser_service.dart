@@ -520,6 +520,8 @@ class EpubParserService {
     return _parseBytesSync(bytes);
   }
 
+  EpubDocument parseBytesSync(List<int> bytes) => _parseBytesSync(bytes);
+
   EpubDocument _parseBytesSync(List<int> bytes) {
     final archive = ZipDecoder().decodeBytes(bytes);
     final files = _indexArchive(archive);
@@ -1866,28 +1868,49 @@ class EpubParserService {
     );
   }
 
+  static final Expando<_CssRuleIndex> _cssIndexExpando = Expando<_CssRuleIndex>();
+
+  _CssRuleIndex _indexForCss(List<_CssRule> css) {
+    if (css.isEmpty) return _CssRuleIndex.empty;
+    final existing = _cssIndexExpando[css];
+    if (existing != null) return existing;
+    final built = _CssRuleIndex.fromRules(css);
+    _cssIndexExpando[css] = built;
+    return built;
+  }
+
   Map<String, String> _ownStyleOf(
     XmlElement element,
     List<_CssRule> css,
   ) {
+    final index = _indexForCss(css);
+    final cached = index.ownStyleCache[element];
+    if (cached != null) return cached;
+
     final matched = <_CssRule>[];
-    for (final rule in css) {
-      if (rule.pseudoElement != null) continue;
+    for (final rule in index.candidatesFor(element, firstLetter: false)) {
       if (_matchesSelector(element, rule.steps)) {
         matched.add(rule);
       }
     }
-    matched.sort((a, b) {
-      final spec = a.specificity.compareTo(b.specificity);
-      if (spec != 0) return spec;
-      return a.order.compareTo(b.order);
-    });
-    final out = <String, String>{};
-    for (final rule in matched) {
-      out.addAll(rule.declarations);
+    if (matched.length > 1) {
+      matched.sort((a, b) {
+        final spec = a.specificity.compareTo(b.specificity);
+        if (spec != 0) return spec;
+        return a.order.compareTo(b.order);
+      });
     }
     final inline = element.getAttribute('style');
-    if (inline != null) out.addAll(_parseDeclarations(inline));
+    final out = (matched.isEmpty && inline == null)
+        ? const <String, String>{}
+        : <String, String>{};
+    if (out.isNotEmpty || matched.isNotEmpty || inline != null) {
+      for (final rule in matched) {
+        out.addAll(rule.declarations);
+      }
+      if (inline != null) out.addAll(_parseDeclarations(inline));
+    }
+    index.ownStyleCache[element] = out;
     return out;
   }
 
@@ -1895,19 +1918,22 @@ class EpubParserService {
     XmlElement element,
     List<_CssRule> css,
   ) {
+    final index = _indexForCss(css);
+    if (!index.hasFirstLetterRules) return const <String, String>{};
     final matched = <_CssRule>[];
-    for (final rule in css) {
-      if (rule.pseudoElement != 'first-letter') continue;
+    for (final rule in index.candidatesFor(element, firstLetter: true)) {
       if (_matchesSelector(element, rule.steps)) {
         matched.add(rule);
       }
     }
     if (matched.isEmpty) return const <String, String>{};
-    matched.sort((a, b) {
-      final spec = a.specificity.compareTo(b.specificity);
-      if (spec != 0) return spec;
-      return a.order.compareTo(b.order);
-    });
+    if (matched.length > 1) {
+      matched.sort((a, b) {
+        final spec = a.specificity.compareTo(b.specificity);
+        if (spec != 0) return spec;
+        return a.order.compareTo(b.order);
+      });
+    }
     final out = <String, String>{};
     for (final rule in matched) {
       out.addAll(rule.declarations);
@@ -2555,18 +2581,135 @@ class _CssRule {
   final String? pseudoElement;
 }
 
+class _CssRuleBucket {
+  final Map<String, List<_CssRule>> byId = <String, List<_CssRule>>{};
+  final Map<String, List<_CssRule>> byClass = <String, List<_CssRule>>{};
+  final Map<String, List<_CssRule>> byTag = <String, List<_CssRule>>{};
+  final List<_CssRule> universal = <_CssRule>[];
+  bool isEmpty = true;
 
-/// 按需读取 EPUB 内图片，LRU 缓存最近使用的少量图片，避免整本图片常驻内存。
+  void add(_CssRule rule) {
+    isEmpty = false;
+    final last = rule.steps.last.compound;
+    if (last.id != null) {
+      (byId[last.id!] ??= <_CssRule>[]).add(rule);
+    } else if (last.classes.isNotEmpty) {
+      (byClass[last.classes.first] ??= <_CssRule>[]).add(rule);
+    } else if (last.tag != null) {
+      (byTag[last.tag!] ??= <_CssRule>[]).add(rule);
+    } else {
+      universal.add(rule);
+    }
+  }
+
+  Iterable<_CssRule> candidatesFor(XmlElement element) {
+    if (isEmpty) return const <_CssRule>[];
+    final out = <_CssRule>[];
+    if (byId.isNotEmpty) {
+      final rawId = element.getAttribute('id');
+      if (rawId != null && rawId.isNotEmpty) {
+        final list = byId[rawId.toLowerCase()];
+        if (list != null) out.addAll(list);
+      }
+    }
+    if (byClass.isNotEmpty) {
+      final rawClass = element.getAttribute('class');
+      if (rawClass != null && rawClass.isNotEmpty) {
+        for (final part in rawClass.toLowerCase().split(RegExp(r'\s+'))) {
+          if (part.isEmpty) continue;
+          final list = byClass[part];
+          if (list != null) out.addAll(list);
+        }
+      }
+    }
+    if (byTag.isNotEmpty) {
+      final list = byTag[element.name.local.toLowerCase()];
+      if (list != null) out.addAll(list);
+    }
+    if (universal.isNotEmpty) {
+      out.addAll(universal);
+    }
+    return out;
+  }
+}
+
+class _CssRuleIndex {
+  _CssRuleIndex._({
+    required this.normal,
+    required this.firstLetter,
+  });
+
+  static final empty = _CssRuleIndex._(
+    normal: _CssRuleBucket(),
+    firstLetter: _CssRuleBucket(),
+  );
+
+  final _CssRuleBucket normal;
+  final _CssRuleBucket firstLetter;
+  final Map<XmlElement, Map<String, String>> ownStyleCache =
+      Map<XmlElement, Map<String, String>>.identity();
+
+  bool get hasFirstLetterRules => !firstLetter.isEmpty;
+
+  factory _CssRuleIndex.fromRules(List<_CssRule> rules) {
+    final normal = _CssRuleBucket();
+    final firstLetter = _CssRuleBucket();
+    for (final rule in rules) {
+      if (rule.pseudoElement == 'first-letter') {
+        firstLetter.add(rule);
+      } else if (rule.pseudoElement == null) {
+        normal.add(rule);
+      }
+    }
+    return _CssRuleIndex._(normal: normal, firstLetter: firstLetter);
+  }
+
+  Iterable<_CssRule> candidatesFor(
+    XmlElement element, {
+    required bool firstLetter,
+  }) =>
+      (firstLetter ? this.firstLetter : normal).candidatesFor(element);
+}
+
+
+/// 按需读取 EPUB 内图片，LRU 缓存最近使用的少量图片，避免进书阶段二次整包解压与内存驻留。
 class EpubImageSource {
-  EpubImageSource(this._archive);
+  EpubImageSource(Archive archive)
+      : _archive = archive,
+        _filePath = null;
 
   factory EpubImageSource.fromBytes(List<int> bytes) =>
       EpubImageSource(ZipDecoder().decodeBytes(bytes));
 
-  final Archive _archive;
+  EpubImageSource.lazyFromFile(String filePath)
+      : _archive = null,
+        _filePath = filePath;
+
+  Archive? _archive;
+  final String? _filePath;
+  bool _decodeAttempted = false;
   final Map<String, Uint8List?> _cache = <String, Uint8List?>{};
   final List<String> _order = <String>[];
   static const int _maxEntries = 8;
+
+  bool get hasDecodedArchive => _archive != null;
+
+  Archive? _ensureArchive() {
+    final existing = _archive;
+    if (existing != null) return existing;
+    if (_decodeAttempted) return null;
+    _decodeAttempted = true;
+    final path = _filePath;
+    if (path == null || path.isEmpty) return null;
+    try {
+      final bytes = File(path).readAsBytesSync();
+      final decoded = ZipDecoder().decodeBytes(bytes);
+      _archive = decoded;
+      return decoded;
+    } catch (_) {
+      return null;
+    }
+  }
 
   Uint8List? read(String? path) {
     if (path == null || path.isEmpty) return null;
@@ -2577,8 +2720,11 @@ class EpubImageSource {
       return _cache[path];
     }
     Uint8List? bytes;
-    final entry =
-        _archive.findFile(path) ?? _archive.findFile(_decodeArchivePath(path));
+    final archive = _ensureArchive();
+    final entry = archive == null
+        ? null
+        : (archive.findFile(path) ??
+              archive.findFile(_decodeArchivePath(path)));
     if (entry != null) {
       try {
         bytes = Uint8List.fromList(entry.content);

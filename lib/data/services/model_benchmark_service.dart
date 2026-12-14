@@ -6,7 +6,12 @@ import 'dart:io';
 import 'package:llamadart/llamadart.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../domain/glossary/glossary_term.dart';
+import '../../domain/glossary/term_matcher.dart';
+import '../../domain/glossary/term_type.dart';
 import '../../domain/translation/model_runtime_config.dart';
+import '../../domain/translation/prompt_builder.dart';
+import '../../domain/translation/translation_postprocessor.dart';
 import 'llama_translation_engine.dart';
 import 'model_manager.dart';
 import 'system_status_service.dart';
@@ -165,6 +170,44 @@ class ModelBenchmarkReport {
         markdown: markdown,
         savedMarkdownPath: savedMarkdownPath ?? this.savedMarkdownPath,
       );
+}
+
+class AttributeInjectionEvalStats {
+  const AttributeInjectionEvalStats({
+    required this.modeName,
+    required this.count,
+    required this.avgLatencyMs,
+    required this.avgTokensPerSec,
+    required this.glossaryHitRate,
+    required this.leakEchoCount,
+    required this.emptyCount,
+    required this.outputs,
+  });
+
+  final String modeName;
+  final int count;
+  final double avgLatencyMs;
+  final double? avgTokensPerSec;
+  final double glossaryHitRate;
+  final int leakEchoCount;
+  final int emptyCount;
+  final List<({String source, String prompt, String output})> outputs;
+}
+
+class AttributeInjectionEvalReport {
+  const AttributeInjectionEvalReport({
+    required this.generatedAt,
+    required this.modelPath,
+    required this.modes,
+    required this.markdown,
+    this.savedMarkdownPath,
+  });
+
+  final DateTime generatedAt;
+  final String modelPath;
+  final List<AttributeInjectionEvalStats> modes;
+  final String markdown;
+  final String? savedMarkdownPath;
 }
 
 class BenchmarkCancelled implements Exception {
@@ -816,6 +859,228 @@ class ModelBenchmarkService {
       ),
     );
     return report.copyWith(savedMarkdownPath: savedPath);
+  }
+
+  /// P2.6 实验 E：真机实测术语属性与备注注入效果（纯译名 vs 紧凑属性 vs 属性+截断备注）。
+  Future<AttributeInjectionEvalReport> runAttributeInjectionEvaluation({
+    required void Function(BenchmarkProgress progress) onProgress,
+  }) async {
+    final modelFile = await _modelManager.resolveModelFile();
+    if (modelFile == null) {
+      final expected = await _modelManager.expectedModelFile();
+      throw StateError('未找到模型文件：${expected.path}');
+    }
+
+    final now = DateTime(2026, 12, 14);
+    GlossaryTerm makeTerm(
+      String id,
+      String src,
+      String tgt,
+      Map<String, String> attrs,
+      String note,
+    ) {
+      return GlossaryTerm(
+        id: id,
+        bookId: 'eval',
+        collectionId: null,
+        source: src,
+        target: tgt,
+        typeKey: 'character',
+        typeLabel: termTypeLabelFor('character'),
+        note: note,
+        priority: 10,
+        active: true,
+        caseSensitive: false,
+        attributes: attrs,
+        createdAt: now,
+        updatedAt: now,
+      );
+    }
+
+    final terms = <GlossaryTerm>[
+      makeTerm('1', 'Robin', '罗宾', const {'gender': '女', 'org_kind': '侦察兵'}, '性格机警、擅长追踪足迹的少女'),
+      makeTerm('2', 'Jordan', '乔丹', const {'gender': '女', 'species': '精灵'}, '银月议会资历最深的治疗师'),
+      makeTerm('3', 'Alex', '亚历克斯', const {'gender': '男', 'org_kind': '守卫队长'}, '左眼带伤、行事果断的北门守将'),
+      makeTerm('4', 'Frostpaw', '霜爪', const {'gender': '女', 'species': '猫', 'region': '河族'}, '河族年轻巫医学徒，内心谨慎敏锐'),
+      makeTerm('5', 'Taylor', '泰勒', const {'gender': '女', 'org_kind': '外交使节'}, '常年奔走各部族调停边界争端的特使'),
+      makeTerm('6', 'Morgan', '摩根', const {'gender': '男', 'species': '狼人'}, '月圆之夜仍能勉强维持理智的隐居者'),
+      makeTerm('7', 'Casey', '凯西', const {'gender': '女', 'region': '铁炉镇'}, '直爽泼辣的女铁匠，锻造秘银短剑'),
+      makeTerm('8', 'Sage', '赛奇', const {'gender': '女', 'species': '龙裔'}, '守护古老图书馆的学者'),
+      makeTerm('9', 'Cloudstar', '云星', const {'gender': '男', 'species': '猫', 'region': '天族'}, '远古时期带领天族离开森林的族长'),
+      makeTerm('10', 'Rowan', '罗文', const {'gender': '男', 'org_kind': '荒原向导'}, '熟知迷雾沼泽每条暗道的向导'),
+    ];
+
+    const evalSentences = <String>[
+      'Robin slipped through the pines silently while the patrol searched nearby.',
+      'Jordan examined the wound carefully before whispering a quiet reassurance.',
+      'Alex raised a scarred fist and ordered every sentry to hold the gate.',
+      'Frostpaw pressed her paws against the wet stone beside the Moonpool.',
+      'Taylor arrived before sunrise to negotiate a fragile peace treaty.',
+      'Morgan stepped out of the silver fog with eyes gleaming amber.',
+      'Casey hammered the glowing blade and wiped soot from her forehead.',
+      'Sage closed the heavy ledger and listened to footsteps in the corridor.',
+      'Cloudstar stood atop the ridge, watching his Clan gather below.',
+      'Rowan warned the travelers not to step off the narrow plank path.',
+    ];
+
+    final balancedCfg = ModelRuntimeConfig.forPreset(
+      TranslationPerformancePreset.balanced,
+      kvCacheQuantized: true,
+      flashAttention: true,
+    );
+    await _engine.dispose();
+    await _engine.load(modelFile, config: balancedCfg);
+
+    final matcher = TermMatcher();
+    final builder = PromptBuilder();
+    final postprocessor = TranslationPostprocessor();
+    const totalSteps = 30;
+    var step = 0;
+
+    Future<AttributeInjectionEvalStats> runVariant({
+      required String modeName,
+      required bool injectAttrs,
+      required bool injectNotes,
+    }) async {
+      var latencySum = 0;
+      var compTokens = 0;
+      var genSec = 0.0;
+      var termExpected = 0;
+      var termHit = 0;
+      var leakCount = 0;
+      var emptyCount = 0;
+      final outs = <({String source, String prompt, String output})>[];
+
+      for (final src in evalSentences) {
+        onProgress(
+          BenchmarkProgress(
+            stage: modeName,
+            completedSteps: step++,
+            totalSteps: totalSteps,
+            message: '$modeName（${outs.length + 1}/${evalSentences.length}）',
+          ),
+        );
+        final matches = matcher.match(src, terms);
+        final built = builder.build(
+          sourceText: src,
+          matches: matches,
+          injectTermAttributes: injectAttrs,
+          injectTermNotes: injectNotes,
+        );
+        final res = await _engine.generate(
+          messages: <LlamaChatMessage>[
+            LlamaChatMessage.fromText(role: LlamaChatRole.user, text: built.user),
+          ],
+          temp: 0.0,
+        );
+        latencySum += res.elapsed.inMilliseconds;
+        final u = res.usage;
+        if (u != null) {
+          compTokens += u.completionTokens;
+          final s = (u.duration ?? res.elapsed).inMicroseconds / 1e6;
+          if (s > 0) genSec += s;
+        }
+        final matchedTerms = built.matches.map((m) => m.term).toList();
+        final cleaned = postprocessor.apply(
+          translated: res.text,
+          matchedTerms: matchedTerms,
+          variantsByTerm: const <String, List<String>>{},
+        );
+        final outText = cleaned.text.trim();
+        if (outText.isEmpty) emptyCount++;
+        if (outText.contains('性别：') ||
+            outText.contains('种族：') ||
+            outText.contains('组织类型：') ||
+            outText.contains('备注：') ||
+            outText.contains('翻译成') ||
+            outText.contains('参考下面的翻译')) {
+          leakCount++;
+        }
+        for (final t in matchedTerms) {
+          termExpected++;
+          if (outText.contains(t.target)) termHit++;
+        }
+        outs.add((source: src, prompt: built.user, output: outText));
+      }
+
+      return AttributeInjectionEvalStats(
+        modeName: modeName,
+        count: evalSentences.length,
+        avgLatencyMs: latencySum / evalSentences.length,
+        avgTokensPerSec: genSec > 0 ? compTokens / genSec : null,
+        glossaryHitRate: termExpected == 0 ? 1.0 : termHit / termExpected,
+        leakEchoCount: leakCount,
+        emptyCount: emptyCount,
+        outputs: outs,
+      );
+    }
+
+    final e1 = await runVariant(
+      modeName: 'E1_仅译名（对照组）',
+      injectAttrs: false,
+      injectNotes: false,
+    );
+    final e2 = await runVariant(
+      modeName: 'E2_注入可见属性',
+      injectAttrs: true,
+      injectNotes: false,
+    );
+    final e3 = await runVariant(
+      modeName: 'E3_注入属性与备注(<=40字)',
+      injectAttrs: true,
+      injectNotes: true,
+    );
+    await _engine.dispose();
+
+    final evalTime = DateTime.now().toUtc();
+    final md = StringBuffer()
+      ..writeln('# P2.6 真机术语属性与备注注入对照实测（Hy-MT3-1.8B）')
+      ..writeln('- 生成时间：`${evalTime.toIso8601String()}`')
+      ..writeln('- 模型路径：`${modelFile.path}`')
+      ..writeln()
+      ..writeln('| 方案 | 均耗时 | 速率 (tok/s) | 术语命中 | 属性/备注回显泄露 | 空输出 |')
+      ..writeln('|---|---|---|---|---|---|');
+    for (final m in [e1, e2, e3]) {
+      md.writeln(
+        '| ${m.modeName} | ${_fmtNum(m.avgLatencyMs, digits: 0, suffix: ' ms')} '
+        '| ${_fmtNum(m.avgTokensPerSec, digits: 1)} '
+        '| ${_fmtPct(m.glossaryHitRate)} '
+        '| ${m.leakEchoCount}/${m.count} '
+        '| ${m.emptyCount}/${m.count} |',
+      );
+    }
+    md.writeln('\n## 10 句逐条输出对比');
+    for (var i = 0; i < evalSentences.length; i++) {
+      md
+        ..writeln('\n### 第 ${i + 1} 句')
+        ..writeln('- 原文：`${evalSentences[i]}`')
+        ..writeln('- E1（仅译名）：`${e1.outputs[i].output}`')
+        ..writeln('- E2（+属性）：`${e2.outputs[i].output}`')
+        ..writeln('- E3（+属性+备注）：`${e3.outputs[i].output}`');
+    }
+
+    String? savedPath;
+    try {
+      final base = _directoryBuilder != null
+          ? await _directoryBuilder()
+          : (Platform.isAndroid
+                ? (await getExternalStorageDirectory() ??
+                      await getApplicationDocumentsDirectory())
+                : await getApplicationDocumentsDirectory());
+      final dir = Directory('${base.path}/benchmarks');
+      await dir.create(recursive: true);
+      final file = File('${dir.path}/p26_attribute_eval_latest.md');
+      await file.writeAsString(md.toString(), flush: true);
+      savedPath = file.path;
+    } catch (_) {}
+
+    return AttributeInjectionEvalReport(
+      generatedAt: evalTime,
+      modelPath: modelFile.path,
+      modes: [e1, e2, e3],
+      markdown: md.toString(),
+      savedMarkdownPath: savedPath,
+    );
   }
 
   Future<String?> _persistReport(ModelBenchmarkReport report) async {

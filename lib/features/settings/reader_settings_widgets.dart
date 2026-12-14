@@ -11,6 +11,7 @@ import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/translation_block_style.dart';
 import '../../domain/reader/translation_typography.dart';
 import '../../domain/translation/model_runtime_config.dart';
+import '../../domain/translation/translation_options_config.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../../domain/theme/app_theme_config.dart';
 
@@ -507,6 +508,8 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
     this.onTranslationBlockStyleChanged,
     this.translationTypography = TranslationTypographyConfig.defaults,
     this.onTranslationTypographyChanged,
+    this.translationOptions = TranslationOptionsConfig.defaults,
+    this.onTranslationOptionsChanged,
     this.bodyFontSize = 18.0,
     this.bodyFontFamily,
     this.bodyIndentEm = 0.0,
@@ -530,6 +533,8 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
   final TranslationTypographyConfig translationTypography;
   final ValueChanged<TranslationTypographyConfig>?
       onTranslationTypographyChanged;
+  final TranslationOptionsConfig translationOptions;
+  final ValueChanged<TranslationOptionsConfig>? onTranslationOptionsChanged;
   final double bodyFontSize;
   final String? bodyFontFamily;
   final double bodyIndentEm;
@@ -543,6 +548,7 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
 class _ReaderTranslationSettingsSectionState
     extends State<ReaderTranslationSettingsSection> {
   late int _draftQueueSize;
+  late int _draftMaxTerms;
   late double _draftFontSizeScale;
   late double _draftLineHeight;
 
@@ -552,6 +558,10 @@ class _ReaderTranslationSettingsSectionState
     _draftQueueSize = widget.translationQueueSize.clamp(
       ReaderPreferences.minTranslationQueueSize,
       ReaderPreferences.maxTranslationQueueSize,
+    );
+    _draftMaxTerms = widget.translationOptions.maxTermsPerSentence.clamp(
+      TranslationOptionsConfig.minMaxTermsPerSentence,
+      TranslationOptionsConfig.maxMaxTermsPerSentence,
     );
     _draftFontSizeScale = widget.translationTypography.fontSizeScale;
     _draftLineHeight = widget.translationTypography.lineHeight;
@@ -564,6 +574,12 @@ class _ReaderTranslationSettingsSectionState
       _draftQueueSize = widget.translationQueueSize.clamp(
         ReaderPreferences.minTranslationQueueSize,
         ReaderPreferences.maxTranslationQueueSize,
+      );
+    }
+    if (oldWidget.translationOptions != widget.translationOptions) {
+      _draftMaxTerms = widget.translationOptions.maxTermsPerSentence.clamp(
+        TranslationOptionsConfig.minMaxTermsPerSentence,
+        TranslationOptionsConfig.maxMaxTermsPerSentence,
       );
     }
     if (oldWidget.translationTypography != widget.translationTypography) {
@@ -813,6 +829,32 @@ class _ReaderTranslationSettingsSectionState
               widget.translationTypography.copyWith(inheritSourceFormat: value),
             ),
           ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('译文块按句展开'),
+            subtitle: const Text('原段落按句拆开后逐句下方显示译文'),
+            value: widget.translationOptions.sentenceInterleaveDisplay,
+            onChanged: widget.onTranslationOptionsChanged == null
+                ? null
+                : (value) => widget.onTranslationOptionsChanged!(
+                      widget.translationOptions.copyWith(
+                        sentenceInterleaveDisplay: value,
+                      ),
+                    ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('句内局部斜体/粗体保留'),
+            subtitle: const Text('保留句中重点词斜体/粗体，异常自动降级纯文本'),
+            value: widget.translationOptions.preserveInlineFormatTags,
+            onChanged: widget.onTranslationOptionsChanged == null
+                ? null
+                : (value) => widget.onTranslationOptionsChanged!(
+                      widget.translationOptions.copyWith(
+                        preserveInlineFormatTags: value,
+                      ),
+                    ),
+          ),
           const SizedBox(height: 4),
           const Text('译文术语高亮'),
           const SizedBox(height: 6),
@@ -829,6 +871,56 @@ class _ReaderTranslationSettingsSectionState
               ),
             ),
           ),
+          if (widget.onTranslationOptionsChanged != null) ...[
+            const SettingsSectionHeader('分句与术语策略'),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('按句拆分与渐进翻译'),
+              subtitle: const Text('长段逐句推理与实时显示，突破整段术语数量限制'),
+              value: widget.translationOptions.sentenceSplitEnabled,
+              onChanged: (value) => widget.onTranslationOptionsChanged!(
+                widget.translationOptions.copyWith(sentenceSplitEnabled: value),
+              ),
+            ),
+            Text('单句术语上限：$_draftMaxTerms 条'),
+            Slider(
+              value: _draftMaxTerms.toDouble(),
+              min: TranslationOptionsConfig.minMaxTermsPerSentence.toDouble(),
+              max: TranslationOptionsConfig.maxMaxTermsPerSentence.toDouble(),
+              divisions: TranslationOptionsConfig.maxMaxTermsPerSentence -
+                  TranslationOptionsConfig.minMaxTermsPerSentence,
+              onChanged: (value) =>
+                  setState(() => _draftMaxTerms = value.round()),
+              onChangeEnd: (value) {
+                final next = value.round().clamp(
+                  TranslationOptionsConfig.minMaxTermsPerSentence,
+                  TranslationOptionsConfig.maxMaxTermsPerSentence,
+                );
+                setState(() => _draftMaxTerms = next);
+                widget.onTranslationOptionsChanged!(
+                  widget.translationOptions.copyWith(maxTermsPerSentence: next),
+                );
+              },
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('注入术语属性'),
+              subtitle: const Text('将术语性别、种族等可见属性注入提示词以约束代词'),
+              value: widget.translationOptions.injectTermAttributes,
+              onChanged: (value) => widget.onTranslationOptionsChanged!(
+                widget.translationOptions.copyWith(injectTermAttributes: value),
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('注入术语备注'),
+              subtitle: const Text('附加术语备注辅助消歧（单条截断至 40 字以内）'),
+              value: widget.translationOptions.injectTermNotes,
+              onChanged: (value) => widget.onTranslationOptionsChanged!(
+                widget.translationOptions.copyWith(injectTermNotes: value),
+              ),
+            ),
+          ],
         ],
         if (widget.onClearBookCache != null) ...[
           const Divider(),

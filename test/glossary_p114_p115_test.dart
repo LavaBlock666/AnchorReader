@@ -393,7 +393,7 @@ Jon Snow = 琼恩·雪诺
 
     test('migrates legacy notes and honors keep vs cascade delete policies', () async {
       await db.setSetting('word.note.book-1.valar', '凡人皆有一死');
-      await glossary.upsert(
+      final createdWinterfell = await glossary.upsert(
         bookId: 'book-1',
         collectionId: collectionId,
         draft: const GlossaryTermDraft(
@@ -402,8 +402,14 @@ Jon Snow = 琼恩·雪诺
           typeKey: 'location',
           typeLabel: '地名',
           scope: GlossaryScope.book,
-          note: '史塔克家族城堡',
+          note: '术语备注：北境要塞',
         ),
+      );
+      await notes.saveForTerm(
+        termId: createdWinterfell.id,
+        source: createdWinterfell.source,
+        bookId: 'book-1',
+        content: '史塔克家族城堡',
       );
 
       final migrated = await notes.listAll();
@@ -417,6 +423,7 @@ Jon Snow = 琼恩·雪诺
 
       // Default policy = keep: deleting term demotes term note to word note.
       final winterfell = (await glossary.termsForBook('book-1')).single;
+      expect(winterfell.note, '术语备注：北境要塞');
       await glossary.delete(winterfell.id);
       final afterKeep = await notes.listAll();
       final keptNote = afterKeep.firstWhere(
@@ -436,8 +443,13 @@ Jon Snow = 琼恩·雪诺
           typeKey: 'character',
           typeLabel: '角色名',
           scope: GlossaryScope.book,
-          note: '守夜人总司令',
         ),
+      );
+      await notes.saveForTerm(
+        termId: jon.id,
+        source: jon.source,
+        bookId: 'book-1',
+        content: '守夜人总司令',
       );
       await glossary.delete(jon.id);
       final afterCascade = await notes.listAll();
@@ -617,8 +629,16 @@ Jon Snow = 琼恩·雪诺
       await tester.pumpAndSettle();
 
       expect(find.text('添加术语'), findsOneWidget);
+      expect(find.text('备注（可选）'), findsOneWidget);
       expect(find.text('自定义类型'), findsNothing);
       expect(find.text('添加附加选项'), findsNothing);
+      expect(find.text('强制匹配大小写'), findsNothing);
+
+      final advancedTile = find.text('高级选项');
+      await tester.ensureVisible(advancedTile);
+      await tester.tap(advancedTile);
+      await tester.pumpAndSettle();
+
       final switches = tester
           .widgetList<SwitchListTile>(find.byType(SwitchListTile))
           .toList();

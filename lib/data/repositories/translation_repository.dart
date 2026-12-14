@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../../core/db/app_database.dart';
@@ -6,6 +8,22 @@ class TranslationRepository {
   TranslationRepository(this._db);
 
   final AppDatabase _db;
+
+  static List<String>? decodeSentenceTargets(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return null;
+      final list = <String>[];
+      for (final item in decoded) {
+        if (item is! String) return null;
+        list.add(item);
+      }
+      return list.isEmpty ? null : List<String>.unmodifiable(list);
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<TranslationRow?> byId(String id) {
     return (_db.select(_db.translations)..where((t) => t.id.equals(id)))
@@ -18,6 +36,7 @@ class TranslationRepository {
     required String sourceHash,
     required String sourceText,
     required String targetText,
+    List<String>? sentenceTargets,
     required String? cfiStart,
     required String? cfiEnd,
     required int paragraphIndex,
@@ -27,6 +46,10 @@ class TranslationRepository {
     required bool fromCache,
   }) {
     final now = DateTime.now();
+    final encodedSentences =
+        sentenceTargets == null || sentenceTargets.isEmpty
+            ? null
+            : jsonEncode(sentenceTargets);
     return _db.into(_db.translations).insertOnConflictUpdate(
       TranslationsCompanion.insert(
         id: id,
@@ -34,6 +57,7 @@ class TranslationRepository {
         sourceHash: sourceHash,
         sourceText: sourceText,
         targetText: targetText,
+        sentenceTargets: Value(encodedSentences),
         cfiStart: Value(cfiStart),
         cfiEnd: Value(cfiEnd),
         paragraphIndex: Value(paragraphIndex),
@@ -55,16 +79,5 @@ class TranslationRepository {
 
   Future<void> clearAll() async {
     await _db.delete(_db.translations).go();
-  }
-
-  Future<void> saveUserEdit(String id, String targetText) async {
-    await (_db.update(_db.translations)..where((t) => t.id.equals(id))).write(
-      TranslationsCompanion(
-        targetText: Value(targetText),
-        userEdited: const Value(true),
-        status: const Value('edited'),
-        updatedAt: Value(DateTime.now()),
-      ),
-    );
   }
 }

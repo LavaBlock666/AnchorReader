@@ -10,10 +10,14 @@ import 'package:flutter/foundation.dart';
 
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/term_matcher.dart';
+import '../../domain/reader/epub_document.dart';
+import '../../domain/translation/inline_format_tags.dart';
 import '../../domain/translation/model_runtime_config.dart';
 import '../../domain/translation/prompt_budget.dart';
 import '../../domain/translation/prompt_builder.dart';
+import '../../domain/translation/sentence_splitter.dart';
 import '../../domain/translation/translation_cache_key.dart';
+import '../../domain/translation/translation_options_config.dart';
 import '../../domain/translation/translation_postprocessor.dart';
 import '../../domain/translation/translation_result.dart';
 import '../../domain/translation/translation_style.dart';
@@ -62,6 +66,7 @@ class TranslationService {
     TranslationPostprocessor? postprocessor,
     SystemStatusService? systemStatusService,
     ModelRuntimeConfig? initialRuntimeConfig,
+    TranslationOptionsConfig? initialOptionsConfig,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleeper,
   }) : _modelManager = modelManager,
@@ -73,6 +78,7 @@ class TranslationService {
        _postprocessor = postprocessor ?? TranslationPostprocessor(),
        _systemStatusService = systemStatusService ?? const SystemStatusService(),
        _runtimeConfig = initialRuntimeConfig ?? ModelRuntimeConfig.defaults,
+       _optionsConfig = initialOptionsConfig ?? TranslationOptionsConfig.defaults,
        _clock = clock ?? DateTime.now,
        _customSleeper = sleeper;
 
@@ -90,6 +96,7 @@ class TranslationService {
   final TranslationQueue _queue = TranslationQueue();
 
   ModelRuntimeConfig _runtimeConfig;
+  TranslationOptionsConfig _optionsConfig;
   File? _modelFile;
   String? _modelId;
   String? _loadedSignature;
@@ -103,6 +110,7 @@ class TranslationService {
 
   bool get isModelLoaded => _engine.isLoaded;
   ModelRuntimeConfig get runtimeConfig => _runtimeConfig;
+  TranslationOptionsConfig get optionsConfig => _optionsConfig;
   bool get isAppBackgrounded => _appBackgrounded;
   LlamaTranslationEngine get engine => _engine;
   ValueListenable<LlamaEngineStatus> get engineStatusListenable =>
@@ -115,6 +123,10 @@ class TranslationService {
       _idleUnloadTimer?.cancel();
       _idleUnloadTimer = null;
     }
+  }
+
+  void updateOptionsConfig(TranslationOptionsConfig next) {
+    _optionsConfig = next;
   }
 
   Future<ThermalSnapshot> readThermalStatus({bool force = false}) async {
@@ -133,11 +145,12 @@ class TranslationService {
     return next;
   }
 
-  void onReaderEntered() {
+  void onReaderEntered({bool triggerPreload = true}) {
     _activeReaderCount++;
     _idleUnloadTimer?.cancel();
     _idleUnloadTimer = null;
-    if (_runtimeConfig.loadPolicy == ModelLoadPolicy.onReaderEnter &&
+    if (triggerPreload &&
+        _runtimeConfig.loadPolicy == ModelLoadPolicy.onReaderEnter &&
         !isModelLoaded) {
       unawaited(loadModelNow().then<File?>((f) => f, onError: (_) => null));
     }
@@ -269,9 +282,34 @@ class TranslationService {
     if (isCancelled()) throw const TranslationCancelled();
   }
 
+  static final RegExp _asciiBoundaryJoinRegex = RegExp(r'^[A-Za-z0-9]$');
+
+  static String joinSentenceTargets(List<String> targets) {
+    final nonEmpty = [
+      for (final t in targets)
+        if (t.trim().isNotEmpty) t.trim(),
+    ];
+    if (nonEmpty.isEmpty) return '';
+    if (nonEmpty.length == 1) return nonEmpty.first;
+    final buffer = StringBuffer(nonEmpty.first);
+    for (var i = 1; i < nonEmpty.length; i++) {
+      final prev = buffer.toString();
+      final next = nonEmpty[i];
+      final prevChar = prev[prev.length - 1];
+      final nextChar = next[0];
+      if (_asciiBoundaryJoinRegex.hasMatch(prevChar) &&
+          _asciiBoundaryJoinRegex.hasMatch(nextChar)) {
+        buffer.write(' ');
+      }
+      buffer.write(next);
+    }
+    return buffer.toString();
+  }
+
   Future<List<TranslationBlockResult>> translateBlocks({
     required String bookId,
     required List<String> blocks,
+    List<List<EpubInline>>? blockInlines,
     String? cfiStart,
     String? cfiEnd,
     bool force = false,
@@ -279,11 +317,19 @@ class TranslationService {
     String? taskKey,
     bool manual = false,
     void Function(int completed, int total, String status)? onProgress,
+    void Function(
+      int blockIndex,
+      String partialText,
+      List<String> sentenceTargets,
+      int completedSentences,
+      int totalSentences,
+    )? onSentenceProgress,
   }) {
     return _queue.runCancellable(
       (isCancelled) => _translateBlocks(
         bookId: bookId,
         blocks: blocks,
+        blockInlines: blockInlines,
         cfiStart: cfiStart,
         cfiEnd: cfiEnd,
         force: force,
@@ -291,6 +337,7 @@ class TranslationService {
         manual: manual,
         isCancelled: isCancelled,
         onProgress: onProgress,
+        onSentenceProgress: onSentenceProgress,
       ),
       key: taskKey ?? cfiStart,
       manual: manual,
@@ -301,6 +348,7 @@ class TranslationService {
   Future<List<TranslationBlockResult>> _translateBlocks({
     required String bookId,
     required List<String> blocks,
+    List<List<EpubInline>>? blockInlines,
     String? cfiStart,
     String? cfiEnd,
     bool force = false,
@@ -308,6 +356,13 @@ class TranslationService {
     required bool manual,
     required bool Function() isCancelled,
     void Function(int completed, int total, String status)? onProgress,
+    void Function(
+      int blockIndex,
+      String partialText,
+      List<String> sentenceTargets,
+      int completedSentences,
+      int totalSentences,
+    )? onSentenceProgress,
   }) async {
     if (isCancelled()) throw const TranslationCancelled();
     final meta = await _resolveModelMetadata(
@@ -320,7 +375,8 @@ class TranslationService {
 
     for (var index = 0; index < blocks.length; index++) {
       if (isCancelled()) throw const TranslationCancelled();
-      final source = blocks[index].trim();
+      final rawSource = blocks[index];
+      final source = rawSource.trim();
       if (source.isEmpty) {
         results.add(
           TranslationBlockResult(
@@ -345,21 +401,112 @@ class TranslationService {
       }
 
       onProgress?.call(index, blocks.length, '匹配术语');
-      final matches = _matcher.match(source, terms);
-      final prompt = _promptBuilder.build(
-        sourceText: source,
-        matches: matches,
-        style: style,
+      final inlines = (blockInlines != null && index < blockInlines.length)
+          ? blockInlines[index]
+          : null;
+      final inlinesAligned = inlines != null &&
+          inlines.isNotEmpty &&
+          inlines.map((r) => r.text).join() == rawSource;
+
+      final List<SentenceSlice> sentences;
+      if (_optionsConfig.sentenceSplitEnabled) {
+        final split = SentenceSplitter.split(rawSource);
+        sentences = split.isEmpty
+            ? <SentenceSlice>[
+                SentenceSlice(start: 0, end: rawSource.length, text: rawSource),
+              ]
+            : split;
+      } else {
+        final leadTrim = rawSource.indexOf(source);
+        final startOffset = leadTrim >= 0 ? leadTrim : 0;
+        sentences = <SentenceSlice>[
+          SentenceSlice(
+            start: startOffset,
+            end: startOffset + source.length,
+            text: source,
+          ),
+        ];
+      }
+
+      final sentencePlans = <({
+        SentenceSlice slice,
+        bool hasItalicTags,
+        bool hasBoldTags,
+        PromptBuildResult prompt,
+        List<GlossaryTerm> matchedTerms,
+      })>[];
+      final blockMatchedMap = <String, GlossaryTerm>{};
+      var totalSystemChars = 0;
+      var totalSourceChars = 0;
+      var totalGlossaryChars = 0;
+      var totalPromptChars = 0;
+      var anyTruncated = false;
+
+      for (final slice in sentences) {
+        final sentMatches = _matcher.match(slice.text, terms);
+        final tagged = (_optionsConfig.preserveInlineFormatTags && inlinesAligned)
+            ? injectInlineFormatTags(
+                text: rawSource,
+                inlines: inlines,
+                sliceStart: slice.start,
+                sliceEnd: slice.end,
+              )
+            : (
+                taggedText: slice.text,
+                hasItalicTags: false,
+                hasBoldTags: false,
+              );
+        final sentPrompt = _promptBuilder.build(
+          sourceText: tagged.taggedText,
+          matches: sentMatches,
+          style: style,
+          maxTerms: _optionsConfig.maxTermsPerSentence,
+          injectTermAttributes: _optionsConfig.injectTermAttributes,
+          injectTermNotes: _optionsConfig.injectTermNotes,
+          hasItalicTags: tagged.hasItalicTags,
+          hasBoldTags: tagged.hasBoldTags,
+        );
+        final sentTerms = sentPrompt.matches.map((m) => m.term).toList();
+        for (final t in sentTerms) {
+          blockMatchedMap.putIfAbsent(t.id, () => t);
+        }
+        totalSystemChars += sentPrompt.report.systemChars;
+        totalSourceChars += sentPrompt.report.sourceChars;
+        totalGlossaryChars += sentPrompt.report.glossaryChars;
+        totalPromptChars += sentPrompt.report.promptChars;
+        if (sentPrompt.report.truncated) anyTruncated = true;
+        sentencePlans.add((
+          slice: slice,
+          hasItalicTags: tagged.hasItalicTags,
+          hasBoldTags: tagged.hasBoldTags,
+          prompt: sentPrompt,
+          matchedTerms: sentTerms,
+        ));
+      }
+
+      final matchedTerms = blockMatchedMap.values.toList(growable: false);
+      final blockReport = PromptBudgetReport(
+        systemChars: totalSystemChars,
+        sourceChars: totalSourceChars,
+        glossaryChars: totalGlossaryChars,
+        termCount: matchedTerms.length,
+        promptChars: totalPromptChars,
+        truncated: anyTruncated,
       );
-      final matchedTerms = prompt.matches.map((m) => m.term).toList();
       final variants = await _glossary.variantsForTerms(
         matchedTerms.map((term) => term.id),
       );
 
       final sourceHash = sha256.convert(utf8.encode(source)).toString();
-      final glossaryFingerprint = sha256
-          .convert(utf8.encode(prompt.fingerprint))
-          .toString();
+      final blockFingerprintRaw = jsonEncode(<String, Object?>{
+        'split': _optionsConfig.sentenceSplitEnabled,
+        'tags': _optionsConfig.preserveInlineFormatTags,
+        'sentences': [
+          for (final sp in sentencePlans) sp.prompt.fingerprint,
+        ],
+      });
+      final glossaryFingerprint =
+          sha256.convert(utf8.encode(blockFingerprintRaw)).toString();
       final cacheId = TranslationCacheKey.build(
         bookId: bookId,
         sourceHash: sourceHash,
@@ -380,9 +527,13 @@ class TranslationService {
               matches: matchedTerms,
               repairs: const <TermRepair>[],
               warnings: const <String>[],
-              report: prompt.report,
+              report: blockReport,
               fromCache: true,
-              userEdited: cached.userEdited,
+              sentenceTargets:
+                  TranslationRepository.decodeSentenceTargets(
+                    cached.sentenceTargets,
+                  ) ??
+                  const <String>[],
             ),
           );
           onProgress?.call(index + 1, blocks.length, '缓存命中');
@@ -403,59 +554,94 @@ class TranslationService {
       );
       if (isCancelled()) throw const TranslationCancelled();
 
-      final thermal = await readThermalStatus();
-      if (_runtimeConfig.thermalProtection &&
-          thermal.level.index >= ThermalLevel.severe.index &&
-          !manual) {
-        throw ThermalThrottledException(thermal);
-      }
+      final sentenceTargets = <String>[];
+      final blockRepairs = <TermRepair>[];
+      final blockWarnings = <String>[];
 
-      var effectiveCooldownMs = _runtimeConfig.cooldownMs;
-      if (_runtimeConfig.thermalProtection &&
-          thermal.level == ThermalLevel.moderate) {
-        effectiveCooldownMs = math.max(effectiveCooldownMs * 2, 500);
-      }
-      await _waitCooldownIfNeeded(effectiveCooldownMs, isCancelled);
-      if (isCancelled()) throw const TranslationCancelled();
+      for (var sIdx = 0; sIdx < sentencePlans.length; sIdx++) {
+        if (isCancelled()) throw const TranslationCancelled();
+        final plan = sentencePlans[sIdx];
+        final thermal = await readThermalStatus();
+        if (_runtimeConfig.thermalProtection &&
+            thermal.level.index >= ThermalLevel.severe.index &&
+            !manual) {
+          throw ThermalThrottledException(thermal);
+        }
 
-      onProgress?.call(index, blocks.length, '本地推理');
-      late final String raw;
-      try {
-        raw = await _engine.translate(user: prompt.user).timeout(
-          const Duration(seconds: 90),
+        var effectiveCooldownMs = _runtimeConfig.cooldownMs;
+        if (_runtimeConfig.thermalProtection &&
+            thermal.level == ThermalLevel.moderate) {
+          effectiveCooldownMs = math.max(effectiveCooldownMs * 2, 500);
+        }
+        await _waitCooldownIfNeeded(effectiveCooldownMs, isCancelled);
+        if (isCancelled()) throw const TranslationCancelled();
+
+        onProgress?.call(
+          index,
+          blocks.length,
+          sentencePlans.length > 1
+              ? '本地推理 (${sIdx + 1}/${sentencePlans.length})'
+              : '本地推理',
         );
-      } on TimeoutException {
-        // 让底层生成停止，避免下一段与旧生成并发使用同一引擎。
-        _engine.cancelGeneration();
-        await Future<void>.delayed(const Duration(milliseconds: 300));
-        throw TimeoutException('单段翻译超时（90 秒）');
-      } catch (error) {
+        late final String raw;
+        try {
+          raw = await _engine.translate(user: plan.prompt.user).timeout(
+            const Duration(seconds: 90),
+          );
+        } on TimeoutException {
+          // 让底层生成停止，避免下一段与旧生成并发使用同一引擎。
+          _engine.cancelGeneration();
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          throw TimeoutException('单段翻译超时（90 秒）');
+        } catch (error) {
+          if (isCancelled()) {
+            await Future<void>.delayed(const Duration(milliseconds: 120));
+            throw const TranslationCancelled();
+          }
+          rethrow;
+        } finally {
+          _lastInferenceEndedAt = _clock();
+        }
         if (isCancelled()) {
           await Future<void>.delayed(const Duration(milliseconds: 120));
           throw const TranslationCancelled();
         }
-        rethrow;
-      } finally {
-        _lastInferenceEndedAt = _clock();
+        if (raw.trim().isEmpty) {
+          throw StateError('模型返回空译文（第 ${index + 1} 段）。');
+        }
+        final processed = _postprocessor.apply(
+          translated: raw,
+          matchedTerms: plan.matchedTerms,
+          variantsByTerm: variants,
+          expectItalicTags: plan.hasItalicTags,
+          expectBoldTags: plan.hasBoldTags,
+        );
+        sentenceTargets.add(processed.text);
+        blockRepairs.addAll(processed.repairs);
+        blockWarnings.addAll(processed.warnings);
+
+        if (onSentenceProgress != null) {
+          final partial = joinSentenceTargets(sentenceTargets);
+          onSentenceProgress(
+            index,
+            partial,
+            List<String>.unmodifiable(sentenceTargets),
+            sIdx + 1,
+            sentencePlans.length,
+          );
+        }
       }
-      if (isCancelled()) {
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-        throw const TranslationCancelled();
-      }
-      if (raw.trim().isEmpty) {
-        throw StateError('模型返回空译文（第 ${index + 1} 段）。');
-      }
-      final processed = _postprocessor.apply(
-        translated: raw,
-        matchedTerms: matchedTerms,
-        variantsByTerm: variants,
-      );
+
+      final finalText = joinSentenceTargets(sentenceTargets);
+      final persistSentences =
+          sentenceTargets.length > 1 ? sentenceTargets : null;
       await _translations.save(
         id: cacheId,
         bookId: bookId,
         sourceHash: sourceHash,
         sourceText: source,
-        targetText: processed.text,
+        targetText: finalText,
+        sentenceTargets: persistSentences,
         cfiStart: cfiStart,
         cfiEnd: cfiEnd,
         paragraphIndex: index,
@@ -464,36 +650,28 @@ class TranslationService {
         modelId: modelId,
         fromCache: false,
       );
-      if (processed.repairs.isNotEmpty) {
-        await _glossary.recordRepairs(processed.repairs);
+      if (blockRepairs.isNotEmpty) {
+        await _glossary.recordRepairs(blockRepairs);
       }
       results.add(
         TranslationBlockResult(
           id: cacheId,
           sourceText: source,
-          targetText: processed.text,
+          targetText: finalText,
           matches: matchedTerms,
-          repairs: processed.repairs,
-          warnings: processed.warnings,
-          report: prompt.report,
+          repairs: blockRepairs,
+          warnings: blockWarnings,
+          report: blockReport,
           fromCache: false,
+          sentenceTargets: persistSentences == null
+              ? const <String>[]
+              : List<String>.unmodifiable(persistSentences),
         ),
       );
       onProgress?.call(index + 1, blocks.length, '已完成');
     }
 
     return results;
-  }
-
-  /// Saves a user-edited translation. The cache id is stable for the same
-  /// source, glossary, model and style, so the edit is returned on next lookup.
-  Future<void> saveUserEdit({
-    required String translationId,
-    required String targetText,
-  }) async {
-    final clean = targetText.trim();
-    if (translationId.isEmpty || clean.isEmpty) return;
-    await _translations.saveUserEdit(translationId, clean);
   }
 
   Future<void> clearBookCache(String bookId) =>

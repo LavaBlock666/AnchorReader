@@ -29,7 +29,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 10;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -67,6 +67,12 @@ class AppDatabase extends _$AppDatabase {
       if (from < 8) {
         await m.createTable(readerHighlights);
         await m.createTable(bookmarks);
+      }
+      if (from < 9) {
+        await m.addColumn(translations, translations.sentenceTargets);
+      }
+      if (from < 10) {
+        await m.addColumn(glossaryTerms, glossaryTerms.groupName);
       }
     },
     beforeOpen: (details) async {

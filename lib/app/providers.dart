@@ -86,9 +86,11 @@ final translationServiceProvider = Provider<TranslationService>((ref) {
     translations: ref.watch(translationRepositoryProvider),
     engine: ref.watch(llamaEngineProvider),
     initialRuntimeConfig: initialPrefs.modelRuntimeConfig,
+    initialOptionsConfig: initialPrefs.translationOptions,
   );
   final sub = bookRepo.watchReaderPreferences().listen((prefs) {
     service.updateRuntimeConfig(prefs.modelRuntimeConfig);
+    service.updateOptionsConfig(prefs.translationOptions);
   });
   ref.onDispose(() {
     sub.cancel();
@@ -108,6 +110,22 @@ final collectionsProvider = StreamProvider<List<CollectionRow>>((ref) {
 final glossaryTermsProvider =
     StreamProvider.family<List<GlossaryTerm>, String>((ref, bookId) {
   return ref.watch(glossaryRepositoryProvider).watchForBook(bookId);
+});
+
+final glossaryManageTermsProvider =
+    StreamProvider.autoDispose.family<List<GlossaryTerm>, String>((
+      ref,
+      bookId,
+    ) {
+  return ref.watch(glossaryRepositoryProvider).watchManageableForBook(bookId);
+});
+
+final glossaryBookCollectionProvider = StreamProvider.autoDispose
+    .family<({String? collectionId, String? collectionName})?, String>((
+  ref,
+  bookId,
+) {
+  return ref.watch(glossaryRepositoryProvider).watchBookCollection(bookId);
 });
 
 final initialReaderPreferencesProvider = Provider<ReaderPreferences>((ref) {

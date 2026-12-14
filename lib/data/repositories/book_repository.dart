@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -16,8 +18,10 @@ import '../../domain/reader/translation_typography.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../../domain/theme/app_theme_config.dart';
 import '../../domain/translation/model_runtime_config.dart';
+import '../../domain/translation/translation_options_config.dart';
 import '../models/shelf_book.dart';
 import '../services/book_import_service.dart';
+import '../services/epub_document_cache.dart';
 import '../services/epub_parser_service.dart';
 
 class BookRepository {
@@ -74,6 +78,7 @@ class BookRepository {
   static const _suppressShortLinksKey = ReaderPreferences.suppressShortLinksKey;
   static const _advancedModeKey = ReaderPreferences.advancedModeKey;
   static const _modelRuntimeConfigKey = ReaderPreferences.modelRuntimeConfigKey;
+  static const _translationOptionsKey = ReaderPreferences.translationOptionsKey;
   static String _paragraphRepairKey(String bookId) =>
       'book.paragraph_repair.$bookId';
 
@@ -241,6 +246,7 @@ class BookRepository {
       if (file.path.startsWith(prefix) && await file.exists()) {
         await file.delete();
       }
+      unawaited(EpubDocumentCache.instance.invalidate(book.filePath));
     } catch (_) {
       // The database row is gone; leave an unreadable private file alone.
     }
@@ -644,6 +650,12 @@ class BookRepository {
   Future<void> setModelRuntimeConfig(ModelRuntimeConfig config) =>
       _db.setSetting(_modelRuntimeConfigKey, config.encode());
 
+  Future<TranslationOptionsConfig> getTranslationOptions() async =>
+      TranslationOptionsConfig.parse(await _db.setting(_translationOptionsKey));
+
+  Future<void> setTranslationOptions(TranslationOptionsConfig config) =>
+      _db.setSetting(_translationOptionsKey, config.encode());
+
   Future<void> applyModelPerformancePreset(
     TranslationPerformancePreset preset, {
     bool syncQueueSize = true,
@@ -661,6 +673,24 @@ class BookRepository {
 
   Future<ReaderPreferences> getReaderPreferences() async =>
       ReaderPreferences.fromSettingsMap(await _db.allSettings());
+
+  Future<ReaderInteractionBundle> loadReaderInteractionBundle(
+    String bookId,
+  ) async {
+    final map = await _db.allSettings();
+    final preferences = ReaderPreferences.fromSettingsMap(map);
+    final globalMode = map[_translationModeKey];
+    final bookTranslationMode = globalMode != null
+        ? globalMode == '1'
+        : map['translation.mode.$bookId'] == '1';
+    return ReaderInteractionBundle(
+      preferences: preferences,
+      bookTranslationMode: bookTranslationMode,
+      gesturesRaw: map[_gesturesKey],
+      lookupMenusRaw: map[_lookupMenusKey],
+      lookupSizeRaw: map[_lookupSizeKey],
+    );
+  }
 
   Future<bool> getShowTopInfo() async =>
       (await getTopInfoPlacement()) != TopInfoPlacement.hidden;
@@ -856,6 +886,7 @@ class BookRepository {
       await targetFile.delete();
     }
     await tmpFile.rename(targetFile.path);
+    await EpubDocumentCache.instance.invalidate(row.filePath);
     final digest = sha256.convert(patchedBytes).toString();
     await _db.updateBookFileMetadata(
       bookId: bookId,
@@ -935,4 +966,21 @@ class BookRepository {
       chapterTitle: progress?.chapterTitle,
     );
   }
+}
+
+@immutable
+class ReaderInteractionBundle {
+  const ReaderInteractionBundle({
+    required this.preferences,
+    required this.bookTranslationMode,
+    required this.gesturesRaw,
+    required this.lookupMenusRaw,
+    required this.lookupSizeRaw,
+  });
+
+  final ReaderPreferences preferences;
+  final bool bookTranslationMode;
+  final String? gesturesRaw;
+  final String? lookupMenusRaw;
+  final String? lookupSizeRaw;
 }

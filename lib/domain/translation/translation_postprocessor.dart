@@ -1,4 +1,5 @@
 import '../glossary/glossary_term.dart';
+import 'inline_format_tags.dart';
 import 'translation_result.dart';
 
 class TranslationPostprocessor {
@@ -6,6 +7,8 @@ class TranslationPostprocessor {
     required String translated,
     required List<GlossaryTerm> matchedTerms,
     required Map<String, List<String>> variantsByTerm,
+    bool expectItalicTags = false,
+    bool expectBoldTags = false,
   }) {
     var text = _clean(translated);
     final repairs = <TermRepair>[];
@@ -40,10 +43,18 @@ class TranslationPostprocessor {
       }
     }
 
+    final tagCheck = validateAndNormalizeInlineTags(
+      translated: text,
+      expectItalic: expectItalicTags,
+      expectBold: expectBoldTags,
+    );
+    text = tagCheck.text;
+
+    final plainForCheck = stripInlineFormatTags(text);
     final warnings = <String>[];
     for (final term in matchedTerms) {
       if (term.target.trim().isEmpty) continue;
-      if (!text.contains(term.target.trim())) {
+      if (!plainForCheck.contains(term.target.trim())) {
         warnings.add('可能漏译专名：${term.source} → ${term.target}');
       }
     }
@@ -96,7 +107,12 @@ class TranslationPostprocessor {
         continue;
       }
       if (RegExp(
-        r'^(?:词汇表|术语表|GLOSSARY|SOURCE|PASSAGE|来源|原文|译文)[:：]?$',
+        r'^.+\s+翻译成\s+.+$',
+      ).hasMatch(trimmed)) {
+        continue;
+      }
+      if (RegExp(
+        r'^(?:词汇表|术语表|参考下面的翻译|参考术语|GLOSSARY|SOURCE|PASSAGE|来源|原文|译文)[:：]?$',
         caseSensitive: false,
       ).hasMatch(trimmed)) {
         continue;
@@ -109,7 +125,7 @@ class TranslationPostprocessor {
     if (firstBreak > 0) {
       final first = text.substring(0, firstBreak).trim();
       if (first.length <= 40 &&
-          RegExp(r'^(?:这段|以下|翻译|译文|中文|根据).*(?:如下|：|:)$')
+          RegExp(r'^(?:这段|以下|翻译|译文|中文|根据|参考).*(?:如下|：|:)$')
               .hasMatch(first)) {
         text = text.substring(firstBreak + 1).trim();
       }
