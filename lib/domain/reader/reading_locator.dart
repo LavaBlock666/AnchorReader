@@ -142,7 +142,7 @@ int pageIndexForLocator(List<ChapterPage> pages, ReadingLocator locator) {
     for (var i = 0; i < pages.length; i++) {
       PagedEntry? first;
       for (final entry in pages[i].entries) {
-        if (entry.translation) continue;
+        if (entry.translation || entry.sourceChapterIndex != null) continue;
         first = entry;
         break;
       }
@@ -159,7 +159,11 @@ int pageIndexForLocator(List<ChapterPage> pages, ReadingLocator locator) {
   int? lastBlockPage;
   for (var i = 0; i < pages.length; i++) {
     for (final entry in pages[i].entries) {
-      if (entry.translation || entry.index != locator.block) continue;
+      if (entry.translation ||
+          entry.sourceChapterIndex != null ||
+          entry.index != locator.block) {
+        continue;
+      }
       lastBlockPage = i;
       if (entry.cellRanges != null) {
         if (entry.startOffset <= locator.offset &&
@@ -183,8 +187,12 @@ int pageIndexForLocator(List<ChapterPage> pages, ReadingLocator locator) {
   if (lastBlockPage != null) return lastBlockPage;
 
   for (var i = 0; i < pages.length; i++) {
-    final hasLaterEntry =
-        pages[i].entries.any((e) => !e.translation && e.index > locator.block);
+    final hasLaterEntry = pages[i].entries.any(
+      (e) =>
+          !e.translation &&
+          e.sourceChapterIndex == null &&
+          e.index > locator.block,
+    );
     if (pages[i].firstBlock >= locator.block || hasLaterEntry) {
       return i;
     }
@@ -273,7 +281,7 @@ ReadingLocator captureVisiblePagedLocator({
       rowHeight += tableRowVerticalPadding;
       if (y + rowHeight > top + 1 && y < bottom) {
         return ReadingLocator(
-          chapter: chapterIndex,
+          chapter: entry.sourceChapterIndex ?? chapterIndex,
           block: entry.index,
           offset: entry.startOffset,
         );
@@ -332,7 +340,7 @@ ReadingLocator captureVisiblePagedLocator({
               displayOffsetToOriginal(built.sliceDisplay, displayStart)
                   .clamp(0, entry.text.length);
           return ReadingLocator(
-            chapter: chapterIndex,
+            chapter: entry.sourceChapterIndex ?? chapterIndex,
             block: entry.index,
             offset: entry.startOffset + origInSlice,
           );
@@ -348,7 +356,7 @@ ReadingLocator captureVisiblePagedLocator({
   for (final entry in page.entries) {
     if (!entry.translation) {
       return ReadingLocator(
-        chapter: chapterIndex,
+        chapter: entry.sourceChapterIndex ?? chapterIndex,
         block: entry.index,
         offset: entry.startOffset,
       );

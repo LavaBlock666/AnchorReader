@@ -10,6 +10,7 @@ import '../../domain/reader/reader_display_config.dart';
 import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/translation_block_style.dart';
 import '../../domain/reader/translation_typography.dart';
+import '../../domain/translation/model_runtime_config.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../../domain/theme/app_theme_config.dart';
 
@@ -509,6 +510,8 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
     this.bodyFontSize = 18.0,
     this.bodyFontFamily,
     this.bodyIndentEm = 0.0,
+    this.performancePreset,
+    this.onPerformancePresetChanged,
     this.onClearBookCache,
   });
 
@@ -516,6 +519,8 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
   final ValueChanged<bool> onTranslationModeChanged;
   final int translationQueueSize;
   final ValueChanged<int>? onTranslationQueueSizeChanged;
+  final TranslationPerformancePreset? performancePreset;
+  final ValueChanged<TranslationPerformancePreset>? onPerformancePresetChanged;
   final bool hideTranslations;
   final ValueChanged<bool> onHideTranslationsChanged;
   final String doubleTapAction;
@@ -597,6 +602,45 @@ class _ReaderTranslationSettingsSectionState
             widget.onTranslationQueueSizeChanged?.call(next);
           },
         ),
+        if (widget.performancePreset != null &&
+            widget.onPerformancePresetChanged != null) ...[
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              const Text('性能档位'),
+              if (widget.performancePreset ==
+                  TranslationPerformancePreset.custom) ...[
+                const SizedBox(width: 8),
+                Text(
+                  '当前为自定义参数',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 6),
+          CompactOptionRow<TranslationPerformancePreset>(
+            items: const [
+              CompactOptionItem(
+                value: TranslationPerformancePreset.powerSaver,
+                label: '低温省电',
+              ),
+              CompactOptionItem(
+                value: TranslationPerformancePreset.balanced,
+                label: '均衡',
+              ),
+              CompactOptionItem(
+                value: TranslationPerformancePreset.performance,
+                label: '性能优先',
+              ),
+            ],
+            selectedValue: widget.performancePreset!,
+            onSelected: (preset) =>
+                widget.onPerformancePresetChanged?.call(preset),
+          ),
+        ],
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('隐藏译文'),

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../theme/app_theme_config.dart';
+import '../translation/model_runtime_config.dart';
 import 'reader_display_config.dart';
 import 'translation_block_style.dart';
 import 'translation_typography.dart';
@@ -36,6 +37,7 @@ class ReaderPreferences {
     this.quickLookup = true,
     this.suppressShortLinks = true,
     this.advancedMode = false,
+    this.modelRuntimeConfig = ModelRuntimeConfig.defaults,
   });
 
   static const defaults = ReaderPreferences();
@@ -69,6 +71,7 @@ class ReaderPreferences {
   static const quickLookupKey = 'reader.quick_lookup';
   static const suppressShortLinksKey = 'reader.suppress_short_links';
   static const advancedModeKey = 'reader.advanced_mode';
+  static const modelRuntimeConfigKey = 'reader.model_runtime.v1';
 
   final String themeId;
   final CustomThemeConfig customTheme;
@@ -96,6 +99,7 @@ class ReaderPreferences {
   final bool quickLookup;
   final bool suppressShortLinks;
   final bool advancedMode;
+  final ModelRuntimeConfig modelRuntimeConfig;
 
   factory ReaderPreferences.fromSettingsMap(Map<String, String> map) {
     final fontSize = (double.tryParse(map[fontSizeKey] ?? '') ?? 18.0)
@@ -155,6 +159,7 @@ class ReaderPreferences {
       quickLookup: map[quickLookupKey] != '0',
       suppressShortLinks: map[suppressShortLinksKey] != '0',
       advancedMode: map[advancedModeKey] == '1',
+      modelRuntimeConfig: ModelRuntimeConfig.parse(map[modelRuntimeConfigKey]),
     );
   }
 
@@ -185,6 +190,7 @@ class ReaderPreferences {
     bool? quickLookup,
     bool? suppressShortLinks,
     bool? advancedMode,
+    ModelRuntimeConfig? modelRuntimeConfig,
   }) {
     return ReaderPreferences(
       themeId: themeId == null ? this.themeId : normalizeThemeId(themeId),
@@ -223,6 +229,7 @@ class ReaderPreferences {
       quickLookup: quickLookup ?? this.quickLookup,
       suppressShortLinks: suppressShortLinks ?? this.suppressShortLinks,
       advancedMode: advancedMode ?? this.advancedMode,
+      modelRuntimeConfig: modelRuntimeConfig ?? this.modelRuntimeConfig,
     );
   }
 
@@ -255,7 +262,8 @@ class ReaderPreferences {
         other.translationQueueSize == translationQueueSize &&
         other.quickLookup == quickLookup &&
         other.suppressShortLinks == suppressShortLinks &&
-        other.advancedMode == advancedMode;
+        other.advancedMode == advancedMode &&
+        other.modelRuntimeConfig == modelRuntimeConfig;
   }
 
   @override
@@ -286,5 +294,6 @@ class ReaderPreferences {
         quickLookup,
         suppressShortLinks,
         advancedMode,
+        modelRuntimeConfig,
       ]);
 }

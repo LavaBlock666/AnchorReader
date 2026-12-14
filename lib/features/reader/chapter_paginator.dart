@@ -10,6 +10,18 @@ import '../../domain/reader/image_layout.dart';
 import '../../domain/reader/non_paragraph_lookup.dart';
 import '../../domain/reader/visible_hyphenation.dart';
 
+class PagedCarryoverBlock {
+  const PagedCarryoverBlock({
+    required this.sourceChapterIndex,
+    required this.blockIndex,
+    required this.block,
+  });
+
+  final int sourceChapterIndex;
+  final int blockIndex;
+  final EpubBlock block;
+}
+
 class PagedEntry {
   const PagedEntry({
     required this.block,
@@ -20,6 +32,7 @@ class PagedEntry {
     this.startOffset = 0,
     this.spacingBefore = 0,
     this.trailingHyphen = false,
+    this.sourceChapterIndex,
     this.cellRanges,
     this.cellTranslations,
     this.cellTrailingHyphens,
@@ -33,6 +46,7 @@ class PagedEntry {
   final int startOffset;
   final double spacingBefore;
   final bool trailingHyphen;
+  final int? sourceChapterIndex;
   final List<({int start, int end})>? cellRanges;
   final Map<int, String>? cellTranslations;
   final Map<int, bool>? cellTrailingHyphens;
@@ -72,6 +86,8 @@ class ChapterPaginator {
     double translationVerticalOverhead = 30.0,
     double translationIndentEm = 0.0,
     TextStyle Function(EpubBlock, TextStyle)? translationStyleForBlock,
+    List<PagedCarryoverBlock> leadingCarryoverBlocks =
+        const <PagedCarryoverBlock>[],
   }) {
     if (width <= 40 || height <= 40) {
       return const [ChapterPage(entries: [], firstBlock: 0)];
@@ -89,6 +105,158 @@ class ChapterPaginator {
       entries = <PagedEntry>[];
       used = 0;
       firstBlock = nextFirstBlock;
+    }
+
+    bool currentPageHasOnlyHeader() =>
+        entries.isNotEmpty &&
+        entries.any(
+          (e) => !e.translation && e.block.type == EpubBlockType.heading,
+        ) &&
+        entries.every(
+          (e) =>
+              !e.translation &&
+              (e.block.type == EpubBlockType.heading ||
+                  e.block.type == EpubBlockType.image),
+        );
+
+    for (final carryover in leadingCarryoverBlocks) {
+      final block = carryover.block;
+      final paragraphSpacing = paragraphSpacingFor(block);
+      if (block.type == EpubBlockType.image) {
+        final maxImageHeight = (height - 16.0).clamp(80.0, double.infinity);
+        final imageHeight =
+            ChapterPaginator.imageDisplayHeight(
+              block,
+              width,
+              maxHeight: maxImageHeight,
+            ) +
+            16;
+        if (entries.isNotEmpty) {
+          if (used + paragraphSpacing + imageHeight > height) {
+            flush(0);
+          } else {
+            used += paragraphSpacing;
+          }
+        }
+        entries.add(
+          PagedEntry(
+            block: block,
+            index: carryover.blockIndex,
+            text: '',
+            spacingBefore: entries.isEmpty ? 0 : paragraphSpacing,
+            sourceChapterIndex: carryover.sourceChapterIndex,
+          ),
+        );
+        used += imageHeight;
+        continue;
+      }
+
+      final style = styleFor(block);
+      final origText = block.text;
+      if (origText.trim().isEmpty) continue;
+      final effectiveWidth = effectiveWidthForBlock(block, style, width);
+      final displayText = displayTextFor?.call(block) ?? origText;
+      final align = textAlignFor?.call(block) ?? TextAlign.start;
+      final indentEm = indentEmFor(block);
+      final indentChars = firstLineIndentCodeUnits(indentEm);
+      final fontSize = style.fontSize ?? 18;
+      final placeholders =
+          firstLineIndentPlaceholderDimensions(indentEm, fontSize);
+      final builtSpan = buildMeasuredSpan(
+        block: block,
+        origText: origText,
+        displayText: displayText,
+        style: style,
+        indentEm: indentEm,
+        boldFontWeight: boldFontWeight ?? FontWeight.bold,
+        boldFontVariations: boldFontVariations,
+        preserveFirstLetterStyle: preserveFirstLetterStyle,
+      );
+      final painter = TextPainter(
+        text: builtSpan.span,
+        textAlign: align,
+        textDirection: TextDirection.ltr,
+        maxLines: null,
+      );
+      try {
+        if (placeholders.isNotEmpty) {
+          painter.setPlaceholderDimensions(placeholders);
+        }
+        painter.layout(maxWidth: effectiveWidth);
+        final metrics = painter.computeLineMetrics();
+        if (metrics.isEmpty) continue;
+        if (entries.isNotEmpty) {
+          if (used + paragraphSpacing + metrics.first.height > height) {
+            flush(0);
+          } else {
+            used += paragraphSpacing;
+          }
+        }
+        var y = 0.0;
+        var lineIndex = 0;
+        int? chunkStart;
+        var chunkEnd = 0;
+        var chunkStartsParagraph = false;
+        var chunkSpacingBefore = 0.0;
+        void emitCarryChunk() {
+          final start = chunkStart;
+          if (start == null || chunkEnd <= start) return;
+          entries.add(
+            PagedEntry(
+              block: block,
+              index: carryover.blockIndex,
+              text: origText.substring(start, chunkEnd),
+              startsParagraph: chunkStartsParagraph,
+              startOffset: start,
+              spacingBefore: chunkSpacingBefore,
+              sourceChapterIndex: carryover.sourceChapterIndex,
+            ),
+          );
+          chunkStart = null;
+          chunkEnd = 0;
+          chunkStartsParagraph = false;
+          chunkSpacingBefore = 0;
+        }
+        for (final metric in metrics) {
+          final pos = painter.getPositionForOffset(
+            Offset(0, y + metric.height / 2),
+          );
+          final range = painter.getLineBoundary(pos);
+          final dispStart =
+              (range.start - indentChars).clamp(0, builtSpan.measuredDisplayText.length);
+          final dispEnd = (range.end - indentChars)
+              .clamp(dispStart, builtSpan.measuredDisplayText.length);
+          final origStart = displayOffsetToOriginal(
+            builtSpan.measuredDisplayText,
+            dispStart,
+          ).clamp(0, origText.length);
+          final origEnd = displayOffsetToOriginal(
+            builtSpan.measuredDisplayText,
+            dispEnd,
+          ).clamp(origStart, origText.length);
+          y += metric.height;
+          lineIndex++;
+          if (origEnd <= origStart) continue;
+          if ((entries.isNotEmpty || chunkStart != null) &&
+              used + metric.height > height) {
+            emitCarryChunk();
+            flush(0);
+          }
+          if (chunkStart == null) {
+            chunkStart = origStart;
+            chunkEnd = origEnd;
+            chunkStartsParagraph = lineIndex == 1;
+            chunkSpacingBefore =
+                lineIndex == 1 ? (entries.isEmpty ? 0 : paragraphSpacing) : 0;
+          } else {
+            chunkEnd = origEnd;
+          }
+          used += metric.height;
+        }
+        emitCarryChunk();
+      } finally {
+        painter.dispose();
+      }
     }
 
     for (var index = 0; index < blocks.length; index++) {
@@ -580,9 +748,69 @@ class ChapterPaginator {
           final blockTotalHeight =
               preVerticalPadding +
               metrics.fold<double>(0.0, (sum, m) => sum + m.height);
-          if (blockTotalHeight + tHeight <= height &&
+          final firstLineFits =
+              used + paragraphSpacing + preVerticalPadding + metrics.first.height <=
+                  height;
+          if (!(currentPageHasOnlyHeader() && firstLineFits) &&
+              blockTotalHeight + tHeight <= height &&
               used + paragraphSpacing + blockTotalHeight + tHeight > height) {
             flush(index);
+          }
+        }
+
+        if (block.type == EpubBlockType.heading &&
+            entries.isNotEmpty &&
+            index + 1 < blocks.length &&
+            !pageBreakBeforeBlocks.contains(index + 1)) {
+          var followIdx = index + 1;
+          while (followIdx < blocks.length &&
+              blocks[followIdx].type != EpubBlockType.image &&
+              blocks[followIdx].type != EpubBlockType.tableRow &&
+              blocks[followIdx].text.trim().isEmpty &&
+              !pageBreakBeforeBlocks.contains(followIdx)) {
+            followIdx++;
+          }
+          if (followIdx < blocks.length &&
+              !pageBreakBeforeBlocks.contains(followIdx)) {
+            final headingHeight =
+                preVerticalPadding +
+                metrics.fold<double>(0.0, (sum, m) => sum + m.height);
+            final nextBlock = blocks[followIdx];
+            final nextSpacing = paragraphSpacingFor(nextBlock);
+            var minFollowHeight = 0.0;
+            if (nextBlock.type == EpubBlockType.image) {
+              final maxImgH = (height - 16.0).clamp(80.0, double.infinity);
+              final imgH = ChapterPaginator.imageDisplayHeight(
+                    nextBlock,
+                    width,
+                    maxHeight: maxImgH,
+                  ) +
+                  16;
+              minFollowHeight = nextSpacing + imgH;
+              if (imgH <= 80.0 &&
+                  followIdx + 1 < blocks.length &&
+                  !pageBreakBeforeBlocks.contains(followIdx + 1) &&
+                  blocks[followIdx + 1].type != EpubBlockType.image) {
+                final b2 = blocks[followIdx + 1];
+                final s2 = styleFor(b2);
+                final line2 = (s2.fontSize ?? 18.0) * (s2.height ?? 1.5);
+                minFollowHeight += paragraphSpacingFor(b2) +
+                    line2 +
+                    (b2.type == EpubBlockType.pre ? 16.0 : 0.0);
+              }
+            } else {
+              final nextStyle = styleFor(nextBlock);
+              final firstLineH =
+                  (nextStyle.fontSize ?? 18.0) * (nextStyle.height ?? 1.5);
+              minFollowHeight = nextSpacing +
+                  firstLineH +
+                  (nextBlock.type == EpubBlockType.pre ? 16.0 : 0.0);
+            }
+            if (used + paragraphSpacing + headingHeight + minFollowHeight >
+                    height &&
+                headingHeight + minFollowHeight <= height) {
+              flush(index);
+            }
           }
         }
 

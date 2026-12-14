@@ -3,21 +3,25 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/term_matcher.dart';
+import '../../domain/translation/model_runtime_config.dart';
 import '../../domain/translation/prompt_budget.dart';
-import '../../domain/translation/translation_cache_key.dart';
 import '../../domain/translation/prompt_builder.dart';
-import '../../domain/translation/translation_style.dart';
+import '../../domain/translation/translation_cache_key.dart';
 import '../../domain/translation/translation_postprocessor.dart';
 import '../../domain/translation/translation_result.dart';
+import '../../domain/translation/translation_style.dart';
 import '../repositories/glossary_repository.dart';
 import '../repositories/translation_repository.dart';
 import 'llama_translation_engine.dart';
 import 'model_manager.dart';
+import 'system_status_service.dart';
 import 'translation_queue.dart';
 
 class ModelMissingException implements Exception {
@@ -30,6 +34,23 @@ class ModelMissingException implements Exception {
       '未找到模型文件。\n请把 Hy-MT3-1.8B-Q8_0.gguf 放到：\n$expectedPath';
 }
 
+class ModelNotLoadedException implements Exception {
+  const ModelNotLoadedException();
+
+  @override
+  String toString() => '当前为手动加载模式，请先在设置中加载本地模型。';
+}
+
+class ThermalThrottledException implements Exception {
+  const ThermalThrottledException(this.snapshot);
+
+  final ThermalSnapshot snapshot;
+
+  @override
+  String toString() =>
+      '设备温度较高（${snapshot.displayLabel}），已暂停自动预译。';
+}
+
 class TranslationService {
   TranslationService({
     required ModelManager modelManager,
@@ -39,13 +60,21 @@ class TranslationService {
     TermMatcher? matcher,
     PromptBuilder? promptBuilder,
     TranslationPostprocessor? postprocessor,
+    SystemStatusService? systemStatusService,
+    ModelRuntimeConfig? initialRuntimeConfig,
+    DateTime Function()? clock,
+    Future<void> Function(Duration)? sleeper,
   }) : _modelManager = modelManager,
        _glossary = glossary,
        _translations = translations,
        _engine = engine,
        _matcher = matcher ?? TermMatcher(),
        _promptBuilder = promptBuilder ?? PromptBuilder(),
-       _postprocessor = postprocessor ?? TranslationPostprocessor();
+       _postprocessor = postprocessor ?? TranslationPostprocessor(),
+       _systemStatusService = systemStatusService ?? const SystemStatusService(),
+       _runtimeConfig = initialRuntimeConfig ?? ModelRuntimeConfig.defaults,
+       _clock = clock ?? DateTime.now,
+       _customSleeper = sleeper;
 
   final ModelManager _modelManager;
   final GlossaryRepository _glossary;
@@ -54,36 +83,149 @@ class TranslationService {
   final TermMatcher _matcher;
   final PromptBuilder _promptBuilder;
   final TranslationPostprocessor _postprocessor;
+  final SystemStatusService _systemStatusService;
+  final DateTime Function() _clock;
+  final Future<void> Function(Duration)? _customSleeper;
 
   final TranslationQueue _queue = TranslationQueue();
 
+  ModelRuntimeConfig _runtimeConfig;
   File? _modelFile;
   String? _modelId;
+  String? _loadedSignature;
+
+  int _activeReaderCount = 0;
+  Timer? _idleUnloadTimer;
+  bool _appBackgrounded = false;
+  DateTime? _lastInferenceEndedAt;
+  ThermalSnapshot? _cachedThermal;
+  DateTime? _cachedThermalAt;
 
   bool get isModelLoaded => _engine.isLoaded;
+  ModelRuntimeConfig get runtimeConfig => _runtimeConfig;
+  bool get isAppBackgrounded => _appBackgrounded;
+  LlamaTranslationEngine get engine => _engine;
+  ValueListenable<LlamaEngineStatus> get engineStatusListenable =>
+      _engine.statusListenable;
 
-  Future<File> ensureModel({
+  void updateRuntimeConfig(ModelRuntimeConfig next) {
+    _runtimeConfig = next;
+    if (_activeReaderCount == 0 &&
+        next.unloadPolicy == ModelUnloadPolicy.keepResident) {
+      _idleUnloadTimer?.cancel();
+      _idleUnloadTimer = null;
+    }
+  }
+
+  Future<ThermalSnapshot> readThermalStatus({bool force = false}) async {
+    final now = _clock();
+    final cached = _cachedThermal;
+    final cachedAt = _cachedThermalAt;
+    if (!force &&
+        cached != null &&
+        cachedAt != null &&
+        now.difference(cachedAt) < const Duration(seconds: 5)) {
+      return cached;
+    }
+    final next = await _systemStatusService.readThermalStatus();
+    _cachedThermal = next;
+    _cachedThermalAt = now;
+    return next;
+  }
+
+  void onReaderEntered() {
+    _activeReaderCount++;
+    _idleUnloadTimer?.cancel();
+    _idleUnloadTimer = null;
+    if (_runtimeConfig.loadPolicy == ModelLoadPolicy.onReaderEnter &&
+        !isModelLoaded) {
+      unawaited(loadModelNow().then<File?>((f) => f, onError: (_) => null));
+    }
+  }
+
+  void onReaderExited() {
+    _activeReaderCount = (_activeReaderCount - 1).clamp(0, 1 << 20);
+    _queue.cancelPending(abortActive: false);
+    if (_activeReaderCount > 0) return;
+
+    switch (_runtimeConfig.unloadPolicy) {
+      case ModelUnloadPolicy.immediateOnExit:
+        unawaited(unloadModel());
+      case ModelUnloadPolicy.idle3Min:
+        _idleUnloadTimer?.cancel();
+        _idleUnloadTimer = Timer(const Duration(minutes: 3), () {
+          if (_activeReaderCount == 0 && _queue.totalCount == 0) {
+            unawaited(unloadModel());
+          }
+        });
+      case ModelUnloadPolicy.keepResident:
+        break;
+    }
+  }
+
+  void setAppBackgrounded(bool backgrounded) {
+    _appBackgrounded = backgrounded;
+    if (backgrounded) {
+      _queue.cancelWhere(
+        ({required String? key, required bool manual, required bool isActive}) =>
+            !manual,
+      );
+    }
+  }
+
+  Future<File> loadModelNow({
+    void Function(String status, double? fraction)? onStatus,
+  }) =>
+      ensureModel(onStatus: onStatus);
+
+  Future<void> unloadModel() async {
+    _idleUnloadTimer?.cancel();
+    _idleUnloadTimer = null;
+    _queue.cancelPending(abortActive: true);
+    _modelFile = null;
+    _modelId = null;
+    _loadedSignature = null;
+    await _engine.dispose();
+  }
+
+  Future<({File file, String modelId})> _resolveModelMetadata({
     void Function(String status, double? fraction)? onStatus,
   }) async {
     final existing = _modelFile;
-    if (existing != null && _engine.isLoaded) return existing;
-
+    if (existing != null && existing.existsSync() && _modelId != null) {
+      return (file: existing, modelId: _modelId!);
+    }
     onStatus?.call('检查模型文件', null);
     final file = await _modelManager.resolveModelFile();
     if (file == null) {
       final expected = await _modelManager.expectedModelFile();
       throw ModelMissingException(expected.path);
     }
-    onStatus?.call('加载本地模型', null);
-    await _engine.load(
-      file,
-      onProgress: (fraction) => onStatus?.call('加载本地模型', fraction),
-    );
-    _modelFile = file;
     final modified = file.lastModifiedSync().millisecondsSinceEpoch;
     final sizeBytes = await file.length();
-    _modelId = '${file.path}|$modified|$sizeBytes';
-    return file;
+    final id = '${file.path}|$modified|$sizeBytes';
+    _modelFile = file;
+    _modelId = id;
+    return (file: file, modelId: id);
+  }
+
+  Future<File> ensureModel({
+    void Function(String status, double? fraction)? onStatus,
+  }) async {
+    final meta = await _resolveModelMetadata(onStatus: onStatus);
+    if (_engine.isLoaded &&
+        _loadedSignature == _runtimeConfig.engineSignature &&
+        _modelFile?.path == meta.file.path) {
+      return meta.file;
+    }
+    onStatus?.call('加载本地模型', null);
+    await _engine.load(
+      meta.file,
+      config: _runtimeConfig,
+      onProgress: (fraction) => onStatus?.call('加载本地模型', fraction),
+    );
+    _loadedSignature = _runtimeConfig.engineSignature;
+    return meta.file;
   }
 
   void cancelPending({bool abortActive = false}) =>
@@ -98,6 +240,34 @@ class TranslationService {
     predicate,
   ) =>
       _queue.cancelWhere(predicate);
+
+  Future<void> _waitCooldownIfNeeded(
+    int cooldownMs,
+    bool Function() isCancelled,
+  ) async {
+    if (cooldownMs <= 0) return;
+    final last = _lastInferenceEndedAt;
+    if (last == null) return;
+    final elapsedMs = _clock().difference(last).inMilliseconds;
+    final remainingMs = cooldownMs - elapsedMs;
+    if (remainingMs <= 0) return;
+
+    final custom = _customSleeper;
+    if (custom != null) {
+      await custom(Duration(milliseconds: remainingMs));
+      if (isCancelled()) throw const TranslationCancelled();
+      return;
+    }
+
+    var left = remainingMs;
+    while (left > 0) {
+      if (isCancelled()) throw const TranslationCancelled();
+      final step = left > 50 ? 50 : left;
+      await Future<void>.delayed(Duration(milliseconds: step));
+      left -= step;
+    }
+    if (isCancelled()) throw const TranslationCancelled();
+  }
 
   Future<List<TranslationBlockResult>> translateBlocks({
     required String bookId,
@@ -118,6 +288,7 @@ class TranslationService {
         cfiEnd: cfiEnd,
         force: force,
         style: style,
+        manual: manual,
         isCancelled: isCancelled,
         onProgress: onProgress,
       ),
@@ -134,15 +305,16 @@ class TranslationService {
     String? cfiEnd,
     bool force = false,
     TranslationStyle style = TranslationStyle.literary,
+    required bool manual,
     required bool Function() isCancelled,
     void Function(int completed, int total, String status)? onProgress,
   }) async {
     if (isCancelled()) throw const TranslationCancelled();
-    final model = await ensureModel(
+    final meta = await _resolveModelMetadata(
       onStatus: (status, _) => onProgress?.call(0, blocks.length, status),
     );
     if (isCancelled()) throw const TranslationCancelled();
-    final modelId = _modelId ?? '${await model.length()}';
+    final modelId = meta.modelId;
     final terms = await _glossary.termsForBook(bookId);
     final results = <TranslationBlockResult>[];
 
@@ -218,6 +390,34 @@ class TranslationService {
         }
       }
 
+      if (!manual && _appBackgrounded) {
+        throw const TranslationCancelled();
+      }
+      if (_runtimeConfig.loadPolicy == ModelLoadPolicy.manual && !isModelLoaded) {
+        if (!manual) throw const TranslationCancelled();
+        throw const ModelNotLoadedException();
+      }
+
+      await ensureModel(
+        onStatus: (status, _) => onProgress?.call(index, blocks.length, status),
+      );
+      if (isCancelled()) throw const TranslationCancelled();
+
+      final thermal = await readThermalStatus();
+      if (_runtimeConfig.thermalProtection &&
+          thermal.level.index >= ThermalLevel.severe.index &&
+          !manual) {
+        throw ThermalThrottledException(thermal);
+      }
+
+      var effectiveCooldownMs = _runtimeConfig.cooldownMs;
+      if (_runtimeConfig.thermalProtection &&
+          thermal.level == ThermalLevel.moderate) {
+        effectiveCooldownMs = math.max(effectiveCooldownMs * 2, 500);
+      }
+      await _waitCooldownIfNeeded(effectiveCooldownMs, isCancelled);
+      if (isCancelled()) throw const TranslationCancelled();
+
       onProgress?.call(index, blocks.length, '本地推理');
       late final String raw;
       try {
@@ -235,6 +435,8 @@ class TranslationService {
           throw const TranslationCancelled();
         }
         rethrow;
+      } finally {
+        _lastInferenceEndedAt = _clock();
       }
       if (isCancelled()) {
         await Future<void>.delayed(const Duration(milliseconds: 120));
@@ -299,5 +501,9 @@ class TranslationService {
 
   Future<void> clearAllCache() => _translations.clearAll();
 
-  Future<void> dispose() => _engine.dispose();
+  Future<void> dispose() async {
+    _idleUnloadTimer?.cancel();
+    _idleUnloadTimer = null;
+    await _engine.dispose();
+  }
 }

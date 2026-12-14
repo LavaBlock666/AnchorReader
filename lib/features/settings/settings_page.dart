@@ -1,17 +1,24 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/compact_option_row.dart';
+import '../../data/services/llama_translation_engine.dart';
 import '../../data/services/lookup_token_rules_store.dart';
 import '../../data/services/model_manager.dart';
+import '../../data/services/system_status_service.dart';
 import '../../domain/notes/unified_note.dart';
 import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../../domain/theme/app_theme_config.dart';
+import '../../domain/translation/model_runtime_config.dart';
 import 'custom_theme_editor_page.dart';
 import 'lookup_token_rules_editor_page.dart';
+import 'model_benchmark_page.dart';
 import 'reader_settings_widgets.dart';
 import 'typography_controls.dart';
 
@@ -27,8 +34,10 @@ class SettingsPage extends ConsumerStatefulWidget {
 class _SettingsPageState extends ConsumerState<SettingsPage> {
   late Future<ModelStatus> _status;
   late Future<LookupTokenRulesStatus> _tokenRulesStatus;
+  late Future<ThermalSnapshot> _thermalStatus;
   bool _importing = false;
   bool _updatingRules = false;
+  bool _togglingModel = false;
   int _section = 0;
 
   @override
@@ -36,6 +45,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     super.initState();
     _status = ref.read(modelManagerProvider).status();
     _tokenRulesStatus = ref.read(lookupTokenRulesStoreProvider).load();
+    _thermalStatus = ref.read(translationServiceProvider).readThermalStatus();
   }
 
   void _refresh() {
@@ -43,7 +53,36 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _status = ref.read(modelManagerProvider).status();
       _tokenRulesStatus =
           ref.read(lookupTokenRulesStoreProvider).load(forceReload: true);
+      _thermalStatus =
+          ref.read(translationServiceProvider).readThermalStatus(force: true);
     });
+  }
+
+  Future<void> _loadOrUnloadModel(LlamaEngineState state) async {
+    if (_togglingModel) return;
+    setState(() => _togglingModel = true);
+    final service = ref.read(translationServiceProvider);
+    try {
+      if (state == LlamaEngineState.loaded) {
+        await service.unloadModel();
+        if (mounted) showAppToast(context, '已释放本地模型内存');
+      } else {
+        await service.loadModelNow();
+        if (mounted) {
+          final st = service.engine.status;
+          showAppToast(
+            context,
+            st.fallbackNote ?? '本地模型已加载（${st.backendLabel}）',
+          );
+        }
+      }
+      _refresh();
+    } catch (error) {
+      if (!mounted) return;
+      showAppToast(context, '操作失败：$error');
+    } finally {
+      if (mounted) setState(() => _togglingModel = false);
+    }
   }
 
   void _reloadTokenRules({bool showFeedback = false}) {
@@ -386,79 +425,150 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ],
         ),
         const SizedBox(height: 16),
+        _ModelRuntimeSection(
+          config: prefs.modelRuntimeConfig,
+          onChanged: (next) => repo.setModelRuntimeConfig(next),
+          onPresetSelected: (preset) =>
+              repo.applyModelPerformancePreset(preset),
+        ),
+        const SizedBox(height: 16),
         _Section(
           title: '本地模型',
           children: [
-            FutureBuilder<ModelStatus>(
-              future: _status,
-              builder: (context, snapshot) {
-                final status = snapshot.data;
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const _KeyValueRow('模型', ModelManager.modelFileName),
-                    const _KeyValueRow('量化', 'Q8_0 · 1.78 GiB'),
-                    const _KeyValueRow('架构', 'hunyuan-dense · 32 层'),
-                    const _KeyValueRow(
-                      '运行时',
-                      'llamadart 0.23.1 / llama.cpp',
-                    ),
-                    _KeyValueRow(
-                      '状态',
-                      snapshot.connectionState == ConnectionState.waiting
-                          ? '检查中…'
-                          : status?.exists == true
-                          ? '已找到 · ${status!.sizeLabel}'
-                          : '未找到',
-                    ),
-                    if (status != null) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        status.file.path,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 11,
+            ValueListenableBuilder<LlamaEngineStatus>(
+              valueListenable:
+                  ref.watch(translationServiceProvider).engineStatusListenable,
+              builder: (context, engineStatus, _) {
+                return FutureBuilder<ModelStatus>(
+                  future: _status,
+                  builder: (context, snapshot) {
+                    final status = snapshot.data;
+                    final isLoaded = engineStatus.state == LlamaEngineState.loaded;
+                    final isLoading =
+                        engineStatus.state == LlamaEngineState.loading;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const _KeyValueRow('模型', ModelManager.modelFileName),
+                        const _KeyValueRow('量化', 'Q8_0 · 1.78 GiB'),
+                        const _KeyValueRow('架构', 'hunyuan-dense · 32 层'),
+                        const _KeyValueRow(
+                          '运行时',
+                          'llamadart 0.23.1 / llama.cpp',
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          FilledButton.icon(
-                            onPressed: _importing ? null : _importModel,
-                            icon: _importing
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Icon(Icons.file_open_rounded),
-                            label: Text(
-                              _importing ? '导入中…' : '导入 GGUF 模型',
+                        _KeyValueRow(
+                          '文件状态',
+                          snapshot.connectionState == ConnectionState.waiting &&
+                                  status == null
+                              ? '检查中…'
+                              : status?.exists == true
+                              ? '已找到 · ${status!.sizeLabel}'
+                              : '未找到',
+                        ),
+                        _KeyValueRow('运行状态', engineStatus.displayLabel),
+                        FutureBuilder<ThermalSnapshot>(
+                          future: _thermalStatus,
+                          builder: (context, thermalSnap) {
+                            final thermal = thermalSnap.data;
+                            if (thermal == null) return const SizedBox.shrink();
+                            return _KeyValueRow('设备温控', thermal.displayLabel);
+                          },
+                        ),
+                        if (engineStatus.fallbackNote != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            engineStatus.fallbackNote!,
+                            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: Theme.of(context).colorScheme.tertiary,
                             ),
                           ),
-                          OutlinedButton.icon(
-                            onPressed: () {
-                              Clipboard.setData(
-                                ClipboardData(text: status.file.path),
-                              );
-                              showAppToast(context, '路径已复制');
-                            },
-                            icon: const Icon(Icons.copy_rounded),
-                            label: const Text('复制路径'),
+                        ],
+                        if (status != null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            status.file.path,
+                            style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              FilledButton.icon(
+                                onPressed: _importing ? null : _importModel,
+                                icon: _importing
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.file_open_rounded),
+                                label: Text(
+                                  _importing ? '导入中…' : '导入 GGUF 模型',
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _togglingModel ||
+                                        isLoading ||
+                                        !status.exists
+                                    ? null
+                                    : () => unawaited(
+                                          _loadOrUnloadModel(
+                                            engineStatus.state,
+                                          ),
+                                        ),
+                                icon: Icon(
+                                  isLoaded
+                                      ? Icons.memory_rounded
+                                      : Icons.play_circle_outline_rounded,
+                                ),
+                                label: Text(
+                                  _togglingModel || isLoading
+                                      ? '处理中…'
+                                      : isLoaded
+                                      ? '释放内存'
+                                      : '加载模型',
+                                ),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  Clipboard.setData(
+                                    ClipboardData(text: status.file.path),
+                                  );
+                                  showAppToast(context, '路径已复制');
+                                },
+                                icon: const Icon(Icons.copy_rounded),
+                                label: const Text('复制路径'),
+                              ),
+                              if (prefs.advancedMode)
+                                OutlinedButton.icon(
+                                  onPressed: !status.exists
+                                      ? null
+                                      : () => Navigator.of(context).push(
+                                            MaterialPageRoute<void>(
+                                              builder: (_) =>
+                                                  const ModelBenchmarkPage(),
+                                            ),
+                                          ),
+                                  icon: const Icon(Icons.speed_rounded),
+                                  label: const Text('运行基准测试'),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '开发期也可 adb push 到 /data/local/tmp/，应用会依次查找；模型不会打包进 APK。',
+                            style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        '开发期也可 adb push 到 /data/local/tmp/，应用会依次查找；模型不会打包进 APK。',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ],
+                      ],
+                    );
+                  },
                 );
               },
             ),
@@ -550,6 +660,228 @@ class _KeyValueRow extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ModelRuntimeSection extends StatefulWidget {
+  const _ModelRuntimeSection({
+    required this.config,
+    required this.onChanged,
+    required this.onPresetSelected,
+  });
+
+  final ModelRuntimeConfig config;
+  final ValueChanged<ModelRuntimeConfig> onChanged;
+  final ValueChanged<TranslationPerformancePreset> onPresetSelected;
+
+  @override
+  State<_ModelRuntimeSection> createState() => _ModelRuntimeSectionState();
+}
+
+class _ModelRuntimeSectionState extends State<_ModelRuntimeSection> {
+  late int _draftThreads;
+  late int _draftCooldownMs;
+
+  @override
+  void initState() {
+    super.initState();
+    _draftThreads = widget.config.threads;
+    _draftCooldownMs = widget.config.cooldownMs;
+  }
+
+  @override
+  void didUpdateWidget(_ModelRuntimeSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.config.threads != widget.config.threads) {
+      _draftThreads = widget.config.threads;
+    }
+    if (oldWidget.config.cooldownMs != widget.config.cooldownMs) {
+      _draftCooldownMs = widget.config.cooldownMs;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cfg = widget.config;
+    final theme = Theme.of(context);
+    return _Section(
+      title: '模型与温控',
+      children: [
+        Row(
+          children: [
+            const Text('性能档位'),
+            if (cfg.preset == TranslationPerformancePreset.custom) ...[
+              const SizedBox(width: 8),
+              Text(
+                '当前为自定义参数',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 6),
+        CompactOptionRow<TranslationPerformancePreset>(
+          items: const [
+            CompactOptionItem(
+              value: TranslationPerformancePreset.powerSaver,
+              label: '低温省电',
+            ),
+            CompactOptionItem(
+              value: TranslationPerformancePreset.balanced,
+              label: '均衡',
+            ),
+            CompactOptionItem(
+              value: TranslationPerformancePreset.performance,
+              label: '性能优先',
+            ),
+          ],
+          selectedValue: cfg.preset,
+          onSelected: widget.onPresetSelected,
+        ),
+        const SizedBox(height: 8),
+        Text(
+          '线程：${cfg.threads} · Context：${cfg.contextSize} · Batch：${cfg.batchSize} · 冷却：${cfg.cooldownMs} ms',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 8),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          childrenPadding: const EdgeInsets.only(bottom: 8),
+          title: const Text('自定义推理参数'),
+          subtitle: const Text('调整线程数、上下文长度、Batch、冷却与硬件加速（变更加载参数将在下次推理重建引擎）'),
+          children: [
+            Text('推理线程数：$_draftThreads'),
+            Slider(
+              value: _draftThreads.toDouble(),
+              min: ModelRuntimeConfig.minThreads.toDouble(),
+              max: ModelRuntimeConfig.maxThreads.toDouble(),
+              divisions:
+                  ModelRuntimeConfig.maxThreads - ModelRuntimeConfig.minThreads,
+              onChanged: (v) => setState(() => _draftThreads = v.round()),
+              onChangeEnd: (v) => widget.onChanged(
+                cfg.copyWith(
+                  preset: TranslationPerformancePreset.custom,
+                  threads: v.round(),
+                ),
+              ),
+            ),
+            const Text('上下文长度（Context Size）'),
+            const SizedBox(height: 6),
+            CompactOptionRow<int>(
+              items: [
+                for (final size in ModelRuntimeConfig.contextChoices)
+                  CompactOptionItem(value: size, label: '$size'),
+              ],
+              selectedValue: cfg.contextSize,
+              onSelected: (size) => widget.onChanged(
+                cfg.copyWith(
+                  preset: TranslationPerformancePreset.custom,
+                  contextSize: size,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            const Text('Batch 大小'),
+            const SizedBox(height: 6),
+            CompactOptionRow<int>(
+              items: [
+                for (final size in ModelRuntimeConfig.batchChoices)
+                  CompactOptionItem(value: size, label: '$size'),
+              ],
+              selectedValue: cfg.batchSize,
+              onSelected: (size) => widget.onChanged(
+                cfg.copyWith(
+                  preset: TranslationPerformancePreset.custom,
+                  batchSize: size,
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text('句间冷却时间：$_draftCooldownMs ms'),
+            Slider(
+              value: _draftCooldownMs.toDouble(),
+              min: ModelRuntimeConfig.minCooldownMs.toDouble(),
+              max: ModelRuntimeConfig.maxCooldownMs.toDouble(),
+              divisions: 20,
+              onChanged: (v) =>
+                  setState(() => _draftCooldownMs = ((v / 50).round() * 50)),
+              onChangeEnd: (v) => widget.onChanged(
+                cfg.copyWith(
+                  preset: TranslationPerformancePreset.custom,
+                  cooldownMs: ((v / 50).round() * 50),
+                ),
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('FlashAttention'),
+              subtitle: const Text('提升注意力计算效率，Q8_0 KV 量化依赖此项'),
+              value: cfg.effectiveFlashAttention,
+              onChanged: (v) => widget.onChanged(
+                cfg.copyWith(
+                  flashAttention: v,
+                  kvCacheQuantized: v ? cfg.kvCacheQuantized : false,
+                ),
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('KV Cache 量化 (Q8_0)'),
+              subtitle: const Text('节省约一半 KV 内存，需开启 FlashAttention'),
+              value: cfg.kvCacheQuantized,
+              onChanged: (v) => widget.onChanged(
+                cfg.copyWith(
+                  kvCacheQuantized: v,
+                  flashAttention: v ? true : cfg.flashAttention,
+                ),
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('实验性 Vulkan GPU 卸载'),
+              subtitle: const Text('仅部分驱动支持；高通等不兼容设备将自动回退 CPU'),
+              value: cfg.experimentalVulkanGpu,
+              onChanged: (v) =>
+                  widget.onChanged(cfg.copyWith(experimentalVulkanGpu: v)),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('过热保护'),
+              subtitle: const Text('轻度升温加倍冷却，严重过热暂停自动预译（仍可手动翻译）'),
+              value: cfg.thermalProtection,
+              onChanged: (v) =>
+                  widget.onChanged(cfg.copyWith(thermalProtection: v)),
+            ),
+          ],
+        ),
+        const Divider(height: 20),
+        const Text('模型加载时机'),
+        const SizedBox(height: 6),
+        CompactOptionRow<ModelLoadPolicy>(
+          items: [
+            for (final p in ModelLoadPolicy.values)
+              CompactOptionItem(value: p, label: p.label),
+          ],
+          selectedValue: cfg.loadPolicy,
+          onSelected: (p) => widget.onChanged(cfg.copyWith(loadPolicy: p)),
+        ),
+        const SizedBox(height: 12),
+        const Text('退出阅读页内存策略'),
+        const SizedBox(height: 6),
+        CompactOptionRow<ModelUnloadPolicy>(
+          items: [
+            for (final p in ModelUnloadPolicy.values)
+              CompactOptionItem(value: p, label: p.label),
+          ],
+          selectedValue: cfg.unloadPolicy,
+          onSelected: (p) => widget.onChanged(cfg.copyWith(unloadPolicy: p)),
+        ),
+      ],
     );
   }
 }

@@ -61,6 +61,45 @@ class ScrollProgressIndex {
     return breaks;
   }
 
+  /// 检测物理章节 [chapterIndex] 末尾是否因文件拆分残留了“仅含章首图片/标题、正文落在下一物理章”
+  /// 的逻辑章开头；若是，返回应移交到下一物理章页首的起始本地块索引。
+  int? trailingHeaderCarryoverStart(
+    EpubDocument doc,
+    int chapterIndex,
+    List<int> chapterStarts,
+  ) {
+    if (chapterIndex < 0 ||
+        chapterIndex + 1 >= doc.chapters.length ||
+        chapterIndex + 1 >= chapterStarts.length) {
+      return null;
+    }
+    final blocks = doc.chapters[chapterIndex].blocks;
+    final nextBlocks = doc.chapters[chapterIndex + 1].blocks;
+    if (blocks.length < 2 || nextBlocks.isEmpty) return null;
+    if (isLogicalChapterStart(chapterStarts[chapterIndex + 1])) return null;
+
+    final chStart = chapterStarts[chapterIndex];
+    int? tailStart;
+    for (var local = blocks.length - 1; local >= 1; local--) {
+      if (isLogicalChapterStart(chStart + local)) {
+        tailStart = local;
+        break;
+      }
+    }
+    if (tailStart == null) return null;
+
+    var hasHeading = false;
+    for (var i = tailStart; i < blocks.length; i++) {
+      final type = blocks[i].type;
+      if (type == EpubBlockType.heading) {
+        hasHeading = true;
+      } else if (type != EpubBlockType.image) {
+        return null;
+      }
+    }
+    return hasHeading ? tailStart : null;
+  }
+
   int computePagedRemainingPages({
     required int currentChapter,
     required int currentPage,
@@ -68,6 +107,7 @@ class ScrollProgressIndex {
     required List<int> currentChapterPageBlocks,
     required int Function(int chapterIndex) pageCountForChapter,
     List<int>? Function(int chapterIndex)? cachedPageBlocksForChapter,
+    List<int>? currentChapterPageGlobalBlocks,
   }) {
     if (totalBlocks <= 0 ||
         currentChapter < 0 ||
@@ -78,18 +118,24 @@ class ScrollProgressIndex {
     final pageIdx = currentPage.clamp(0, currentChapterPageBlocks.length - 1);
     final chStart = chapterStarts[currentChapter];
     final chEnd = chapterStarts[currentChapter + 1];
-    final currentGlobal =
-        (chStart + currentChapterPageBlocks[pageIdx]).clamp(0, totalBlocks - 1);
+    int globalForPage(int p) {
+      if (currentChapterPageGlobalBlocks != null &&
+          p < currentChapterPageGlobalBlocks.length) {
+        return currentChapterPageGlobalBlocks[p].clamp(0, totalBlocks - 1);
+      }
+      return (chStart + currentChapterPageBlocks[p]).clamp(0, totalBlocks - 1);
+    }
+
+    final currentGlobal = globalForPage(pageIdx);
     final span = logicalSpanForBlock(currentGlobal);
 
     if (span.end <= chEnd) {
       if (span.end == chEnd) {
         return currentChapterPageBlocks.length - 1 - pageIdx;
       }
-      final nextLocal = span.end - chStart;
       var lastLogicalPage = pageIdx;
       for (var p = pageIdx + 1; p < currentChapterPageBlocks.length; p++) {
-        if (currentChapterPageBlocks[p] < nextLocal) {
+        if (globalForPage(p) < span.end) {
           lastLogicalPage = p;
         } else {
           break;
@@ -179,7 +225,14 @@ class ScrollProgressIndex {
       if (entry.chapter < 0 || entry.chapter >= doc.chapters.length) continue;
       final chapter = doc.chapters[entry.chapter];
       if (chapter.blocks.isEmpty) continue;
-      final localBlk = resolveTocBlockIndex(chapter, entry.anchor);
+      var localBlk = resolveTocBlockIndex(chapter, entry.anchor);
+      var pulled = 0;
+      while (localBlk > 0 &&
+          pulled < 2 &&
+          chapter.blocks[localBlk - 1].type == EpubBlockType.heading) {
+        localBlk--;
+        pulled++;
+      }
       final globalBlk =
           (chapterStarts[entry.chapter] + localBlk).clamp(0, total - 1);
       rawBounds.add(globalBlk);

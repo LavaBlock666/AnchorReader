@@ -7,6 +7,7 @@ import android.graphics.drawable.ColorDrawable
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.View
 import android.view.WindowInsetsController
 import io.flutter.embedding.android.FlutterActivity
@@ -132,6 +133,7 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "getBatteryInfo" -> result.success(readBatteryInfo())
+                "getThermalStatus" -> result.success(readThermalInfo())
                 "setLaunchTheme" -> {
                     val args = call.arguments as? Map<*, *>
                     val paperArgb = (args?.get("paperArgb") as? Number)?.toInt()
@@ -177,6 +179,32 @@ class MainActivity : FlutterActivity() {
         return mapOf(
             "level" to level,
             "charging" to charging,
+        )
+    }
+
+    private fun readThermalInfo(): Map<String, Any> {
+        var thermalStatus = 0
+        var batteryTempC = -1.0
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                if (pm != null) {
+                    thermalStatus = pm.currentThermalStatus
+                }
+            }
+            val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            if (intent != null) {
+                val rawTemp = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)
+                if (rawTemp > 0) {
+                    batteryTempC = rawTemp / 10.0
+                }
+            }
+        } catch (_: Throwable) {
+            // Fall back cleanly if platform thermal info is restricted.
+        }
+        return mapOf(
+            "status" to thermalStatus,
+            "batteryTempC" to batteryTempC,
         )
     }
 

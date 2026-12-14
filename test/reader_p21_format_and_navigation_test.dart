@@ -681,6 +681,447 @@ line two</pre>
         pageCountForChapter: (_) => split0Pages.length,
       );
       expect(prologueEndRemain, 0);
+
+      // Verify Thunder trailing header carryover attaches Chapter 6's heading to split_001
+      // and all logical chapter headings in split_000/split_001 are followed by body text.
+      final tailCut0 = progressIndex.trailingHeaderCarryoverStart(
+        doc,
+        split0Idx,
+        starts,
+      );
+      expect(tailCut0, isNotNull);
+      expect(
+        split0.blocks.sublist(tailCut0!).any(
+              (b) =>
+                  b.type == EpubBlockType.heading &&
+                  b.text.trim() == 'Chapter 6',
+            ),
+        isTrue,
+      );
+
+      final simulatedTranslations = <int, String>{};
+      for (var i = 0; i < tailCut0; i++) {
+        final b = split0.blocks[i];
+        if (b.type == EpubBlockType.paragraph && b.text.trim().isNotEmpty) {
+          simulatedTranslations[i] = '这是对应的中文译文内容，用来验证首段与标题同页不孤立。' * 2;
+        }
+      }
+      final split0PagesWithTrans = paginator.paginate(
+        blocks: split0.blocks.sublist(0, tailCut0),
+        translations: simulatedTranslations,
+        styleFor: (b) => TextStyle(
+          fontSize: b.type == EpubBlockType.heading ? 22 : 18,
+          height: 1.6,
+        ),
+        translationStyle: const TextStyle(fontSize: 16, height: 1.5),
+        width: 340,
+        height: 560,
+        gap: 0,
+        indentEmFor: (_) => 1.5,
+        paragraphSpacingFor: (b) =>
+            b.type == EpubBlockType.paragraph ? 8.0 : 0.0,
+        keepTranslationTogether: true,
+        pageBreakBeforeBlocks: split0Breaks,
+      );
+      for (final page in split0PagesWithTrans) {
+        final hasHeading = page.entries.any(
+          (e) => !e.translation && e.block.type == EpubBlockType.heading,
+        );
+        if (!hasHeading) continue;
+        final headingEntry = page.entries.lastWhere(
+          (e) => !e.translation && e.block.type == EpubBlockType.heading,
+        );
+        final hasFollowContentAfterHeading = page.entries.any(
+          (e) =>
+              !e.translation &&
+              e.index > headingEntry.index &&
+              e.block.type != EpubBlockType.heading,
+        );
+        expect(
+          hasFollowContentAfterHeading,
+          isTrue,
+          reason:
+              'Heading block ${headingEntry.index} ("${headingEntry.block.text}") should be followed by content on the same page',
+        );
+        final lowerHeading = headingEntry.block.text.trim().toLowerCase();
+        if (lowerHeading == 'prologue' || lowerHeading.startsWith('chapter')) {
+          final hasBodyTextAfterHeading = page.entries.any(
+            (e) =>
+                !e.translation &&
+                e.index > headingEntry.index &&
+                e.block.type != EpubBlockType.image &&
+                e.block.type != EpubBlockType.heading,
+          );
+          expect(
+            hasBodyTextAfterHeading,
+            isTrue,
+            reason:
+                'Chapter heading block ${headingEntry.index} ("${headingEntry.block.text}") should be followed by body text on the same page',
+          );
+        }
+      }
+
+      // Page 0 of split_001 carries Chapter 6's image + heading followed immediately by Chapter 6 body.
+      final split1Idx = split0Idx + 1;
+      final split1 = doc.chapters[split1Idx];
+      final split1Breaks =
+          progressIndex.localPageBreakBlocksForChapter(split1Idx, starts);
+      final carryoverCh6 = [
+        for (var i = tailCut0; i < split0.blocks.length; i++)
+          PagedCarryoverBlock(
+            sourceChapterIndex: split0Idx,
+            blockIndex: i,
+            block: split0.blocks[i],
+          ),
+      ];
+      final split1Pages = paginator.paginate(
+        blocks: split1.blocks,
+        translations: const {},
+        styleFor: (b) => TextStyle(
+          fontSize: b.type == EpubBlockType.heading ? 22 : 18,
+          height: 1.6,
+        ),
+        translationStyle: const TextStyle(fontSize: 16, height: 1.5),
+        width: 340,
+        height: 560,
+        gap: 0,
+        indentEmFor: (_) => 1.5,
+        paragraphSpacingFor: (b) =>
+            b.type == EpubBlockType.paragraph ? 8.0 : 0.0,
+        pageBreakBeforeBlocks: split1Breaks,
+        leadingCarryoverBlocks: carryoverCh6,
+      );
+      expect(split1Pages, isNotEmpty);
+      expect(
+        split1Pages.first.entries.any(
+          (e) =>
+              !e.translation &&
+              e.sourceChapterIndex == split0Idx &&
+              e.block.type == EpubBlockType.heading &&
+              e.block.text.trim() == 'Chapter 6',
+        ),
+        isTrue,
+      );
+      expect(
+        split1Pages.first.entries.any(
+          (e) =>
+              !e.translation &&
+              e.sourceChapterIndex == null &&
+              e.index == 0 &&
+              e.block.type == EpubBlockType.paragraph,
+        ),
+        isTrue,
+      );
+
+      final ch7Entry = doc.toc.firstWhere(
+        (t) => t.title.toLowerCase().contains('chapter 7'),
+      );
+      final ch7StartLocal = resolveTocBlockIndex(split1, ch7Entry.anchor);
+      final split1PageFirstLocal = [
+        for (final p in split1Pages)
+          p.entries.isNotEmpty ? p.entries.first.index : p.firstBlock,
+      ];
+      final split1PageGlobals = [
+        for (final p in split1Pages)
+          (p.entries.isNotEmpty
+                  ? starts[p.entries.first.sourceChapterIndex ?? split1Idx] +
+                      p.entries.first.index
+                  : starts[split1Idx] + p.firstBlock),
+      ];
+      final ch7PageIdx = split1PageGlobals.indexWhere(
+        (g) => g >= starts[split1Idx] + ch7StartLocal,
+      );
+      expect(ch7PageIdx, greaterThan(0));
+      final ch6Remain = progressIndex.computePagedRemainingPages(
+        currentChapter: split1Idx,
+        currentPage: 0,
+        chapterStarts: starts,
+        currentChapterPageBlocks: split1PageFirstLocal,
+        currentChapterPageGlobalBlocks: split1PageGlobals,
+        pageCountForChapter: (_) => split1Pages.length,
+      );
+      expect(ch6Remain, ch7PageIdx - 1);
+    });
+  });
+
+  group('Paged chapter heading + body pairing regression', () {
+    test('chapter opening heading stays paired with first body lines even under keepTranslationTogether', () {
+      const paginator = ChapterPaginator();
+      final blocks = [
+        const EpubBlock(
+          type: EpubBlockType.image,
+          text: '',
+          imageHref: 'banner.png',
+          imageWidth: 1200,
+          imageHeight: 600,
+        ),
+        const EpubBlock(
+          type: EpubBlockType.heading,
+          text: 'Chapter 1',
+          level: 2,
+        ),
+        EpubBlock(
+          type: EpubBlockType.paragraph,
+          text: List.filled(18, 'Frostpaw walked carefully through the silent frost.').join(' '),
+        ),
+      ];
+      final pages = paginator.paginate(
+        blocks: blocks,
+        translations: {
+          2: '霜爪小心翼翼地穿过寂静的霜原，这段较长译文在同页放不下全部但正文首行仍应紧随标题。' * 4,
+        },
+        styleFor: (b) => TextStyle(
+          fontSize: b.type == EpubBlockType.heading ? 22 : 18,
+          height: 1.6,
+        ),
+        translationStyle: const TextStyle(fontSize: 16, height: 1.5),
+        width: 320,
+        height: 460,
+        gap: 0,
+        indentEmFor: (_) => 1.5,
+        paragraphSpacingFor: (b) =>
+            b.type == EpubBlockType.paragraph ? 8.0 : 0.0,
+        keepTranslationTogether: true,
+      );
+
+      expect(pages.length, greaterThanOrEqualTo(2));
+      expect(
+        pages.first.entries.any(
+          (e) => !e.translation && e.index == 1 && e.block.type == EpubBlockType.heading,
+        ),
+        isTrue,
+      );
+      expect(
+        pages.first.entries.any((e) => !e.translation && e.index == 2),
+        isTrue,
+      );
+    });
+
+    test('heading near page bottom flushes with following body paragraph instead of stranding alone', () {
+      const paginator = ChapterPaginator();
+      final blocks = [
+        EpubBlock(
+          type: EpubBlockType.paragraph,
+          text: List.filled(10, 'Earlier chapter closing sentence that fills most of page one cleanly.').join(' '),
+        ),
+        const EpubBlock(
+          type: EpubBlockType.heading,
+          text: 'Chapter 2',
+          level: 2,
+          marginTopEm: 0.4,
+        ),
+        const EpubBlock(
+          type: EpubBlockType.paragraph,
+          text: 'The new chapter begins right below its heading on the next page.',
+        ),
+      ];
+      // Choose height just enough for paragraph 0 + heading 1, but NOT paragraph 0 + heading 1 + line 1 of paragraph 2.
+      final p0Height = ChapterPaginator.measureTextHeight(
+        blocks[0].text,
+        const TextStyle(fontSize: 16, height: 1.5),
+        300,
+        indentEm: 1.5,
+      );
+      final h1Height = ChapterPaginator.measureTextHeight(
+        blocks[1].text,
+        const TextStyle(fontSize: 20, height: 1.5),
+        300,
+      );
+      final tightHeight = p0Height + 6.4 + h1Height + 8.0;
+
+      final pages = paginator.paginate(
+        blocks: blocks,
+        translations: const {},
+        styleFor: (b) => TextStyle(
+          fontSize: b.type == EpubBlockType.heading ? 20 : 16,
+          height: 1.5,
+        ),
+        translationStyle: const TextStyle(fontSize: 14, height: 1.5),
+        width: 300,
+        height: tightHeight,
+        gap: 0,
+        indentEmFor: (_) => 1.5,
+        paragraphSpacingFor: (b) =>
+            (b.type == EpubBlockType.paragraph ? 8.0 : 0.0) +
+            b.marginTopEm * 16.0,
+      );
+
+      expect(pages.length, 2);
+      expect(
+        pages[0].entries.any((e) => e.block.type == EpubBlockType.heading),
+        isFalse,
+      );
+      expect(
+        pages[1].entries.any((e) => e.index == 1 && e.block.type == EpubBlockType.heading),
+        isTrue,
+      );
+      expect(
+        pages[1].entries.any((e) => e.index == 2 && e.block.type == EpubBlockType.paragraph),
+        isTrue,
+      );
+    });
+
+    test('ScrollProgressIndex pulls TOC boundary back across preceding heading blocks', () {
+      const doc = EpubDocument(
+        title: 'Test',
+        author: 'Author',
+        chapters: [
+          EpubChapter(
+            index: 0,
+            href: 'ch0.xhtml',
+            title: 'Part 1',
+            blocks: [
+              EpubBlock(type: EpubBlockType.paragraph, text: 'Opening block.'),
+              EpubBlock(type: EpubBlockType.heading, text: 'Chapter 2', level: 2),
+              EpubBlock(
+                type: EpubBlockType.paragraph,
+                text: 'Chapter 2 body.',
+                anchor: 'ch2_body',
+                anchors: ['ch2_body'],
+              ),
+            ],
+          ),
+        ],
+        toc: [
+          EpubTocEntry(title: 'Chapter 1', chapter: 0, anchor: null, depth: 0),
+          EpubTocEntry(title: 'Chapter 2', chapter: 0, anchor: 'ch2_body', depth: 0),
+        ],
+      );
+      final idx = ScrollProgressIndex.fromDocument(doc, const [0, 3]);
+      final breaks = idx.localPageBreakBlocksForChapter(0, const [0, 3]);
+      expect(breaks, {1});
+    });
+
+    test('trailingHeaderCarryoverStart carries cross-file chapter heading into next chapter page 0', () {
+      const doc = EpubDocument(
+        title: 'Split Book',
+        author: 'Author',
+        chapters: [
+          EpubChapter(
+            index: 0,
+            href: 'part0.xhtml',
+            title: 'Part 0',
+            blocks: [
+              EpubBlock(type: EpubBlockType.paragraph, text: 'Chapter 1 ending paragraph.'),
+              EpubBlock(
+                type: EpubBlockType.image,
+                text: '',
+                anchor: 'ch2_img',
+                anchors: ['ch2_img'],
+                imageHref: 'ornament.png',
+                imageWidth: 800,
+                imageHeight: 200,
+              ),
+              EpubBlock(type: EpubBlockType.heading, text: 'Chapter 2', level: 2),
+            ],
+          ),
+          EpubChapter(
+            index: 1,
+            href: 'part1.xhtml',
+            title: 'Part 1',
+            blocks: [
+              EpubBlock(
+                type: EpubBlockType.paragraph,
+                text: 'First sentence of Chapter 2 sits immediately under its heading.',
+              ),
+              EpubBlock(
+                type: EpubBlockType.paragraph,
+                text: 'Second sentence of Chapter 2.',
+              ),
+              EpubBlock(
+                type: EpubBlockType.heading,
+                text: 'Chapter 3',
+                level: 2,
+                anchor: 'ch3',
+                anchors: ['ch3'],
+              ),
+              EpubBlock(type: EpubBlockType.paragraph, text: 'Chapter 3 body.'),
+            ],
+          ),
+        ],
+        toc: [
+          EpubTocEntry(title: 'Chapter 1', chapter: 0, anchor: null, depth: 0),
+          EpubTocEntry(title: 'Chapter 2', chapter: 0, anchor: 'ch2_img', depth: 0),
+          EpubTocEntry(title: 'Chapter 3', chapter: 1, anchor: 'ch3', depth: 0),
+        ],
+      );
+      const starts = [0, 3, 7];
+      final idx = ScrollProgressIndex.fromDocument(doc, starts);
+      final cut = idx.trailingHeaderCarryoverStart(doc, 0, starts);
+      expect(cut, 1);
+
+      const paginator = ChapterPaginator();
+      final p0 = paginator.paginate(
+        blocks: doc.chapters[0].blocks.sublist(0, cut!),
+        translations: const {},
+        styleFor: (_) => const TextStyle(fontSize: 16, height: 1.5),
+        translationStyle: const TextStyle(fontSize: 14, height: 1.5),
+        width: 320,
+        height: 520,
+        gap: 0,
+        indentEmFor: (_) => 1.5,
+        paragraphSpacingFor: (b) => b.type == EpubBlockType.paragraph ? 8.0 : 0.0,
+      );
+      expect(p0.length, 1);
+      expect(p0.single.entries.any((e) => e.block.type == EpubBlockType.heading), isFalse);
+
+      final p1 = paginator.paginate(
+        blocks: doc.chapters[1].blocks,
+        translations: const {},
+        styleFor: (b) => TextStyle(
+          fontSize: b.type == EpubBlockType.heading ? 20 : 16,
+          height: 1.5,
+        ),
+        translationStyle: const TextStyle(fontSize: 14, height: 1.5),
+        width: 320,
+        height: 520,
+        gap: 0,
+        indentEmFor: (_) => 1.5,
+        paragraphSpacingFor: (b) => b.type == EpubBlockType.paragraph ? 8.0 : 0.0,
+        pageBreakBeforeBlocks: idx.localPageBreakBlocksForChapter(1, starts),
+        leadingCarryoverBlocks: [
+          for (var i = cut; i < doc.chapters[0].blocks.length; i++)
+            PagedCarryoverBlock(
+              sourceChapterIndex: 0,
+              blockIndex: i,
+              block: doc.chapters[0].blocks[i],
+            ),
+        ],
+      );
+      expect(p1.length, 2);
+      expect(
+        p1[0].entries.any(
+          (e) =>
+              e.sourceChapterIndex == 0 &&
+              e.index == 2 &&
+              e.block.type == EpubBlockType.heading,
+        ),
+        isTrue,
+      );
+      expect(
+        p1[0].entries.any(
+          (e) =>
+              e.sourceChapterIndex == null &&
+              e.index == 0 &&
+              e.block.type == EpubBlockType.paragraph,
+        ),
+        isTrue,
+      );
+      final remainOnCh2Page0 = idx.computePagedRemainingPages(
+        currentChapter: 1,
+        currentPage: 0,
+        chapterStarts: starts,
+        currentChapterPageBlocks: [
+          for (final p in p1) p.entries.first.index,
+        ],
+        currentChapterPageGlobalBlocks: [
+          for (final p in p1)
+            starts[p.entries.first.sourceChapterIndex ?? 1] +
+                p.entries.first.index,
+        ],
+        pageCountForChapter: (_) => p1.length,
+      );
+      expect(remainOnCh2Page0, 0);
     });
   });
 }

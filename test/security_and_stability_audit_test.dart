@@ -11,6 +11,7 @@ import 'package:anchor_reader/data/services/model_manager.dart';
 import 'package:anchor_reader/data/services/translation_service.dart';
 import 'package:anchor_reader/domain/glossary/glossary_term.dart';
 import 'package:anchor_reader/domain/glossary/glossary_xlsx_codec.dart';
+import 'package:anchor_reader/domain/translation/model_runtime_config.dart';
 import 'package:archive/archive.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -37,6 +38,7 @@ class _FakeEngine extends LlamaTranslationEngine {
   @override
   Future<void> load(
     File file, {
+    ModelRuntimeConfig config = ModelRuntimeConfig.defaults,
     void Function(double? fraction)? onProgress,
   }) async {
     _loaded = true;

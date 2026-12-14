@@ -15,6 +15,7 @@ import '../../domain/reader/translation_block_style.dart';
 import '../../domain/reader/translation_typography.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../../domain/theme/app_theme_config.dart';
+import '../../domain/translation/model_runtime_config.dart';
 import '../models/shelf_book.dart';
 import '../services/book_import_service.dart';
 import '../services/epub_parser_service.dart';
@@ -72,6 +73,7 @@ class BookRepository {
   static const _quickLookupKey = ReaderPreferences.quickLookupKey;
   static const _suppressShortLinksKey = ReaderPreferences.suppressShortLinksKey;
   static const _advancedModeKey = ReaderPreferences.advancedModeKey;
+  static const _modelRuntimeConfigKey = ReaderPreferences.modelRuntimeConfigKey;
   static String _paragraphRepairKey(String bookId) =>
       'book.paragraph_repair.$bookId';
 
@@ -634,6 +636,24 @@ class BookRepository {
       ReaderPreferences.maxTranslationQueueSize,
     );
     return _db.setSetting(_translationQueueSizeKey, clamped.toString());
+  }
+
+  Future<ModelRuntimeConfig> getModelRuntimeConfig() async =>
+      ModelRuntimeConfig.parse(await _db.setting(_modelRuntimeConfigKey));
+
+  Future<void> setModelRuntimeConfig(ModelRuntimeConfig config) =>
+      _db.setSetting(_modelRuntimeConfigKey, config.encode());
+
+  Future<void> applyModelPerformancePreset(
+    TranslationPerformancePreset preset, {
+    bool syncQueueSize = true,
+  }) async {
+    final current = await getModelRuntimeConfig();
+    final next = current.applyPreset(preset);
+    await setModelRuntimeConfig(next);
+    if (syncQueueSize) {
+      await setTranslationQueueSize(next.recommendedQueueSize);
+    }
   }
 
   Stream<ReaderPreferences> watchReaderPreferences() =>

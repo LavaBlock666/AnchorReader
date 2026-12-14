@@ -73,18 +73,27 @@ final modelManagerProvider = Provider<ModelManager>((ref) {
 
 final llamaEngineProvider = Provider<LlamaTranslationEngine>((ref) {
   final engine = LlamaTranslationEngine();
-  ref.onDispose(engine.dispose);
+  ref.onDispose(engine.shutdown);
   return engine;
 });
 
 final translationServiceProvider = Provider<TranslationService>((ref) {
+  final bookRepo = ref.watch(bookRepositoryProvider);
+  final initialPrefs = ref.read(initialReaderPreferencesProvider);
   final service = TranslationService(
     modelManager: ref.watch(modelManagerProvider),
     glossary: ref.watch(glossaryRepositoryProvider),
     translations: ref.watch(translationRepositoryProvider),
     engine: ref.watch(llamaEngineProvider),
+    initialRuntimeConfig: initialPrefs.modelRuntimeConfig,
   );
-  ref.onDispose(service.dispose);
+  final sub = bookRepo.watchReaderPreferences().listen((prefs) {
+    service.updateRuntimeConfig(prefs.modelRuntimeConfig);
+  });
+  ref.onDispose(() {
+    sub.cancel();
+    service.dispose();
+  });
   return service;
 });
 
