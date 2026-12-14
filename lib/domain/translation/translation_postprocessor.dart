@@ -106,34 +106,52 @@ class TranslationPostprocessor {
       ).hasMatch(trimmed)) {
         continue;
       }
+      if (RegExp(r'^.+\s*=>\s*.+$').hasMatch(trimmed)) {
+        continue;
+      }
       if (RegExp(
         r'^.+\s+翻译成\s+.+$',
       ).hasMatch(trimmed)) {
         continue;
       }
       if (RegExp(
-        r'^(?:词汇表|术语表|参考下面的翻译|参考术语|GLOSSARY|SOURCE|PASSAGE|来源|原文|译文)[:：]?$',
+        r'^(?:背景设定|前文参考|词汇表|术语表|参考下面的翻译|参考术语|GLOSSARY|SOURCE|PASSAGE|来源|原文|译文)[:：]?$',
+        caseSensitive: false,
+      ).hasMatch(trimmed)) {
+        continue;
+      }
+      if (RegExp(
+        r'^(?:背景设定|前文参考|参考术语|参考下面的翻译)[:：]',
         caseSensitive: false,
       ).hasMatch(trimmed)) {
         continue;
       }
       kept.add(line);
     }
-    text = kept.join('\n').trim();
+    final cleanedLines = kept.join('\n').trim();
+    if (cleanedLines.isNotEmpty) {
+      text = cleanedLines;
+    }
 
     final firstBreak = text.indexOf('\n');
     if (firstBreak > 0) {
       final first = text.substring(0, firstBreak).trim();
       if (first.length <= 40 &&
-          RegExp(r'^(?:这段|以下|翻译|译文|中文|根据|参考).*(?:如下|：|:)$')
+          RegExp(r'^(?:这段|以下|翻译|译文|中文|根据|参考|背景设定|前文参考).*(?:如下|：|:)$')
               .hasMatch(first)) {
-        text = text.substring(firstBreak + 1).trim();
+        final rest = text.substring(firstBreak + 1).trim();
+        if (rest.isNotEmpty) {
+          text = rest;
+        }
       }
     }
-    text = text.replaceFirst(
-      RegExp(r'^(?:这段文字|以下内容).*?如下[:：]\s*'),
+    final withoutInlinePrefix = text.replaceFirst(
+      RegExp(r'^(?:这段文字|以下内容).*?如下[:：]\s*|^(?:背景设定|前文参考|参考术语|参考下面的翻译|译文)[:：]\s*'),
       '',
-    );
+    ).trim();
+    if (withoutInlinePrefix.isNotEmpty) {
+      text = withoutInlinePrefix;
+    }
     text = text.replaceAll(
       RegExp(
         r'\[(?:character|location|organization|term|人名|地名|组织|专名)\][^\n]*=>[^\n]*\n?',

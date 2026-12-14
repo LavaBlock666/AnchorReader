@@ -23,6 +23,7 @@ import '../models/shelf_book.dart';
 import '../services/book_import_service.dart';
 import '../services/epub_document_cache.dart';
 import '../services/epub_parser_service.dart';
+import 'worldbook_repository.dart';
 
 class BookRepository {
   BookRepository(
@@ -165,6 +166,7 @@ class BookRepository {
     await (_db.delete(_db.collections)
           ..where((collection) => collection.id.equals(id)))
         .go();
+    await WorldbookRepository(_db).deleteForCollection(id);
   }
 
   Future<void> moveBook(String bookId, String? collectionId) async {
@@ -223,7 +225,9 @@ class BookRepository {
                 s.key.equals(_coverCustomKey(bookId)) |
                 s.key.equals(_coverSyncedKey(bookId)) |
                 s.key.equals('translation.mode.$bookId') |
-                s.key.equals(_paragraphRepairKey(bookId)),
+                s.key.equals(_paragraphRepairKey(bookId)) |
+                s.key.equals(WorldbookRepository.bookKey(bookId)) |
+                s.key.equals(WorldbookRepository.enabledKey(bookId)),
           ))
         .go();
 

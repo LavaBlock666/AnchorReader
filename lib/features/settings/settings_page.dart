@@ -330,103 +330,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             icon: const Icon(Icons.refresh_rounded),
           ),
         ),
-        _Section(
-          title: '词典设置',
-          children: [
-            const _KeyValueRow('内置词典', 'ECDICT 迷你库'),
-            const _KeyValueRow('词条数', '57,841'),
-            const Divider(height: 20),
-            FutureBuilder<LookupTokenRulesStatus>(
-              future: _tokenRulesStatus,
-              builder: (context, snapshot) {
-                final rulesStatus = snapshot.data;
-                final parseError = rulesStatus?.parseError;
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _KeyValueRow(
-                      'Token 规则',
-                      snapshot.connectionState == ConnectionState.waiting
-                          ? '加载中…'
-                          : parseError != null
-                          ? '格式错误（已回退默认）'
-                          : rulesStatus != null
-                          ? '已加载 · ${rulesStatus.rules.totalRuleCount} 条'
-                          : '默认规则',
-                    ),
-                    if (rulesStatus != null) ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        rulesStatus.file.path,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 11,
-                        ),
-                      ),
-                      if (parseError != null) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          parseError,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          FilledButton.icon(
-                            onPressed:
-                                _updatingRules ? null : _openTokenRulesEditor,
-                            icon: const Icon(Icons.edit_outlined),
-                            label: const Text('编辑模板'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: _updatingRules
-                                ? null
-                                : () => _reloadTokenRules(showFeedback: true),
-                            icon: const Icon(Icons.refresh_rounded),
-                            label: const Text('重新加载'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed:
-                                _updatingRules ? null : _importTokenRules,
-                            icon: const Icon(Icons.file_open_rounded),
-                            label: const Text('导入替换'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () {
-                              Clipboard.setData(
-                                ClipboardData(text: rulesStatus.file.path),
-                              );
-                              showAppToast(context, '路径已复制');
-                            },
-                            icon: const Icon(Icons.copy_rounded),
-                            label: const Text('复制路径'),
-                          ),
-                          TextButton.icon(
-                            onPressed:
-                                _updatingRules ? null : _resetTokenRules,
-                            icon: const Icon(Icons.restore_rounded),
-                            label: const Text('恢复默认'),
-                          ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 8),
-                    Text(
-                      '控制查词弹窗内词性、缩写（如 i.e.）与单字母（a 不可点、r/s 可点）匹配规则；可直接用文件管理器编辑本地 JSON 文件或在上方编辑。',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                );
-              },
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
         _ModelRuntimeSection(
           config: prefs.modelRuntimeConfig,
           onChanged: (next) => repo.setModelRuntimeConfig(next),
@@ -578,14 +481,122 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
         const SizedBox(height: 16),
         _Section(
+          title: '词典与查词规则',
+          children: [
+            const _KeyValueRow('内置词典', 'ECDICT 迷你库'),
+            const _KeyValueRow('词条数', '57,841'),
+            const Divider(height: 20),
+            FutureBuilder<LookupTokenRulesStatus>(
+              future: _tokenRulesStatus,
+              builder: (context, snapshot) {
+                final rulesStatus = snapshot.data;
+                final parseError = rulesStatus?.parseError;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _KeyValueRow(
+                      'Token 规则',
+                      snapshot.connectionState == ConnectionState.waiting
+                          ? '加载中…'
+                          : parseError != null
+                          ? '格式错误（已回退默认）'
+                          : rulesStatus != null
+                          ? '已加载 · ${rulesStatus.rules.totalRuleCount} 条'
+                          : '默认规则',
+                    ),
+                    if (rulesStatus != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        rulesStatus.file.path,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                        ),
+                      ),
+                      if (parseError != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          parseError,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
+                            onPressed:
+                                _updatingRules ? null : _openTokenRulesEditor,
+                            icon: const Icon(Icons.edit_outlined),
+                            label: const Text('编辑模板'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _updatingRules
+                                ? null
+                                : () => _reloadTokenRules(showFeedback: true),
+                            icon: const Icon(Icons.refresh_rounded),
+                            label: const Text('重新加载'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed:
+                                _updatingRules ? null : _importTokenRules,
+                            icon: const Icon(Icons.file_open_rounded),
+                            label: const Text('导入替换'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              Clipboard.setData(
+                                ClipboardData(text: rulesStatus.file.path),
+                              );
+                              showAppToast(context, '路径已复制');
+                            },
+                            icon: const Icon(Icons.copy_rounded),
+                            label: const Text('复制路径'),
+                          ),
+                          TextButton.icon(
+                            onPressed:
+                                _updatingRules ? null : _resetTokenRules,
+                            icon: const Icon(Icons.restore_rounded),
+                            label: const Text('恢复默认'),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Text(
+                      '控制查词弹窗内词性、缩写（如 i.e.）与单字母（a 不可点、r/s 可点）匹配规则；可直接用文件管理器编辑本地 JSON 文件或在上方编辑。',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        _Section(
           title: '注入预算（硬限制）',
-          children: const [
-            _KeyValueRow('世界书摘要', '≤ 1000 字符'),
-            _KeyValueRow('章节上下文', '≤ 2000 字符'),
-            _KeyValueRow('本段术语', '≤ 10 条'),
-            _KeyValueRow('单条术语', '≤ 150 字符'),
-            SizedBox(height: 8),
-            Text('当前只启用术语注入；世界书与章节上下文后续接入。'),
+          children: [
+            _KeyValueRow(
+              '世界书上限',
+              '≤ ${prefs.translationOptions.worldbookMaxChars} 字符',
+            ),
+            _KeyValueRow(
+              '滑动上下文',
+              prefs.translationOptions.slidingContextEnabled
+                  ? '≤ 400 字符（${prefs.translationOptions.slidingContextSentences} 句）'
+                  : '已关闭',
+            ),
+            _KeyValueRow(
+              '单句术语上限',
+              '≤ ${prefs.translationOptions.maxTermsPerSentence} 条',
+            ),
+            const _KeyValueRow('单条术语', '≤ 220 字符'),
+            const SizedBox(height: 8),
+            const Text('按需注入世界书、匹配术语与前文参考；世界书固定置于提示词顶部以复用本地 KV Prefix Cache。'),
           ],
         ),
         const SizedBox(height: 16),

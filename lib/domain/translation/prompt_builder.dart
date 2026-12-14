@@ -5,7 +5,18 @@ import 'package:characters/characters.dart';
 import '../glossary/term_matcher.dart';
 import '../glossary/term_type.dart';
 import 'prompt_budget.dart';
+import 'prompt_template.dart';
 import 'translation_style.dart';
+
+class ContextSentenceEntry {
+  const ContextSentenceEntry({
+    required this.source,
+    this.target,
+  });
+
+  final String source;
+  final String? target;
+}
 
 class PromptBuildResult {
   const PromptBuildResult({
@@ -44,6 +55,11 @@ class PromptBuilder {
     bool injectTermNotes = false,
     bool hasItalicTags = false,
     bool hasBoldTags = false,
+    String worldbookText = '',
+    int worldbookMaxChars = PromptBudget.worldbookMaxChars,
+    List<ContextSentenceEntry> contextEntries = const <ContextSentenceEntry>[],
+    int contextMaxChars = PromptBudget.slidingContextMaxChars,
+    String customPromptTemplate = '',
   }) {
     var truncated = false;
     final source = PromptBudget.truncate(
@@ -127,24 +143,69 @@ class PromptBuilder {
       (false, true) => '保留原文中的<b></b>标签包裹对应的中文译词，',
       (false, false) => '',
     };
-    final styleSuffix = style.instruction.trim().isEmpty
+
+    final rawWorldbook = worldbookText.trim();
+    final clippedWorldbook = rawWorldbook.isEmpty
         ? ''
-        : ' ${style.instruction.trim()}';
-    final instruction =
-        '将以下文本翻译为中文，$tagClause注意只需要输出翻译后的结果，不要额外解释：'
-        '$styleSuffix';
-    final user = selected.isEmpty
-        ? '$instruction\n\n$source'
-        : '参考下面的翻译：\n'
-              '${glossaryLines.join('\n')}\n\n'
-              '$instruction\n\n'
-              '$source';
+        : PromptBudget.truncate(rawWorldbook, worldbookMaxChars);
+    if (clippedWorldbook.characters.length < rawWorldbook.characters.length) {
+      truncated = true;
+    }
+    final worldbookBlock =
+        clippedWorldbook.isEmpty ? '' : '背景设定：\n$clippedWorldbook';
+
+    final glossaryBlock = selected.isEmpty
+        ? ''
+        : '参考下面的翻译：\n${glossaryLines.join('\n')}';
+
+    final contextLines = <String>[];
+    var usedContextChars = 0;
+    for (final entry in contextEntries) {
+      final s = _collapseSingleLine(entry.source);
+      if (s.isEmpty) continue;
+      final t = _collapseSingleLine(entry.target ?? '');
+      final line = t.isEmpty ? s : '$s => $t';
+      final addedLen = line.characters.length + (contextLines.isEmpty ? 0 : 1);
+      if (usedContextChars + addedLen > contextMaxChars) {
+        if (contextLines.isEmpty) {
+          contextLines.add(PromptBudget.truncate(line, contextMaxChars));
+          truncated = true;
+        } else {
+          truncated = true;
+        }
+        break;
+      }
+      contextLines.add(line);
+      usedContextChars += addedLen;
+    }
+    final contextBlock =
+        contextLines.isEmpty ? '' : '前文参考：\n${contextLines.join('\n')}';
+
+    final trimmedTemplate = customPromptTemplate.trim();
+    final validation = validatePromptTemplate(trimmedTemplate);
+    final effectiveTemplate =
+        (trimmedTemplate.isNotEmpty && validation.isValid)
+            ? trimmedTemplate
+            : '';
+
+    final user = renderPromptTemplate(
+      template: effectiveTemplate,
+      worldbookBlock: worldbookBlock,
+      glossaryBlock: glossaryBlock,
+      contextBlock: contextBlock,
+      styleInstruction: style.instruction,
+      sourceText: source,
+      tagClause: tagClause,
+    );
 
     final fingerprintSource = jsonEncode(<String, Object?>{
       'terms': selected.map((m) => m.term.fingerprintJson()).toList(),
       'lines': glossaryLines,
       'hasItalicTags': hasItalicTags,
       'hasBoldTags': hasBoldTags,
+      if (clippedWorldbook.isNotEmpty) 'worldbook': clippedWorldbook,
+      if (contextLines.isNotEmpty) 'context': contextLines,
+      if (effectiveTemplate.isNotEmpty) 'template': effectiveTemplate,
     });
     final report = PromptBudgetReport(
       systemChars: 0,
@@ -153,6 +214,9 @@ class PromptBuilder {
       termCount: selected.length,
       promptChars: user.characters.length,
       truncated: truncated,
+      worldbookChars: clippedWorldbook.characters.length,
+      contextChars: contextLines.join('\n').characters.length,
+      usedCustomTemplate: effectiveTemplate.isNotEmpty,
     );
     if (report.promptChars > PromptBudget.promptMaxChars) {
       throw StateError('Prompt exceeds hard cap: ${report.promptChars}');

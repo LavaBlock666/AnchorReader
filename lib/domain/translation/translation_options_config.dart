@@ -2,9 +2,13 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
-/// P2.6 翻译策略与显示格式配置：
+import 'worldbook_config.dart';
+
+/// P2.6/P2.7 翻译策略与显示格式配置：
 /// - `sentenceSplitEnabled` / `maxTermsPerSentence` / `injectTermAttributes` /
-///   `injectTermNotes` / `preserveInlineFormatTags` 影响提示词构造与缓存指纹；
+///   `injectTermNotes` / `preserveInlineFormatTags` / `worldbookMaxChars` /
+///   `slidingContextEnabled` / `slidingContextSentences` /
+///   `customPromptTemplate` 影响提示词构造与缓存指纹；
 /// - `sentenceInterleaveDisplay` 仅控制阅读器渲染形态，不进入翻译缓存键。
 @immutable
 class TranslationOptionsConfig {
@@ -15,6 +19,10 @@ class TranslationOptionsConfig {
     this.injectTermAttributes = true,
     this.injectTermNotes = false,
     this.preserveInlineFormatTags = true,
+    this.worldbookMaxChars = defaultWorldbookMaxCharsLimit,
+    this.slidingContextEnabled = true,
+    this.slidingContextSentences = defaultSlidingContextSentences,
+    this.customPromptTemplate = '',
   });
 
   static const defaults = TranslationOptionsConfig();
@@ -22,12 +30,24 @@ class TranslationOptionsConfig {
   static const minMaxTermsPerSentence = 5;
   static const maxMaxTermsPerSentence = 30;
 
+  static const defaultWorldbookMaxCharsLimit = defaultWorldbookMaxChars;
+  static const minWorldbookMaxCharsLimit = minWorldbookMaxChars;
+  static const maxWorldbookMaxCharsLimit = maxWorldbookMaxChars;
+
+  static const defaultSlidingContextSentences = 2;
+  static const minSlidingContextSentences = 1;
+  static const maxSlidingContextSentences = 3;
+
   final bool sentenceSplitEnabled;
   final bool sentenceInterleaveDisplay;
   final int maxTermsPerSentence;
   final bool injectTermAttributes;
   final bool injectTermNotes;
   final bool preserveInlineFormatTags;
+  final int worldbookMaxChars;
+  final bool slidingContextEnabled;
+  final int slidingContextSentences;
+  final String customPromptTemplate;
 
   factory TranslationOptionsConfig.parse(String? raw) {
     if (raw == null || raw.trim().isEmpty) return defaults;
@@ -41,6 +61,21 @@ class TranslationOptionsConfig {
                 maxMaxTermsPerSentence,
               )
           : defaultMaxTermsPerSentence;
+      final rawWorldbookMax = decoded['worldbookMaxChars'];
+      final worldbookMax = rawWorldbookMax is num
+          ? rawWorldbookMax.toInt().clamp(
+                minWorldbookMaxCharsLimit,
+                maxWorldbookMaxCharsLimit,
+              )
+          : defaultWorldbookMaxCharsLimit;
+      final rawCtx = decoded['slidingContextSentences'];
+      final ctxSentences = rawCtx is num
+          ? rawCtx.toInt().clamp(
+                minSlidingContextSentences,
+                maxSlidingContextSentences,
+              )
+          : defaultSlidingContextSentences;
+      final rawTemplate = decoded['customPromptTemplate'];
       return TranslationOptionsConfig(
         sentenceSplitEnabled: decoded['sentenceSplitEnabled'] != false,
         sentenceInterleaveDisplay: decoded['sentenceInterleaveDisplay'] == true,
@@ -48,6 +83,10 @@ class TranslationOptionsConfig {
         injectTermAttributes: decoded['injectTermAttributes'] != false,
         injectTermNotes: decoded['injectTermNotes'] == true,
         preserveInlineFormatTags: decoded['preserveInlineFormatTags'] != false,
+        worldbookMaxChars: worldbookMax,
+        slidingContextEnabled: decoded['slidingContextEnabled'] != false,
+        slidingContextSentences: ctxSentences,
+        customPromptTemplate: rawTemplate is String ? rawTemplate : '',
       );
     } catch (_) {
       return defaults;
@@ -64,6 +103,16 @@ class TranslationOptionsConfig {
         'injectTermAttributes': injectTermAttributes,
         'injectTermNotes': injectTermNotes,
         'preserveInlineFormatTags': preserveInlineFormatTags,
+        'worldbookMaxChars': worldbookMaxChars.clamp(
+          minWorldbookMaxCharsLimit,
+          maxWorldbookMaxCharsLimit,
+        ),
+        'slidingContextEnabled': slidingContextEnabled,
+        'slidingContextSentences': slidingContextSentences.clamp(
+          minSlidingContextSentences,
+          maxSlidingContextSentences,
+        ),
+        'customPromptTemplate': customPromptTemplate,
       });
 
   TranslationOptionsConfig copyWith({
@@ -73,6 +122,10 @@ class TranslationOptionsConfig {
     bool? injectTermAttributes,
     bool? injectTermNotes,
     bool? preserveInlineFormatTags,
+    int? worldbookMaxChars,
+    bool? slidingContextEnabled,
+    int? slidingContextSentences,
+    String? customPromptTemplate,
   }) {
     return TranslationOptionsConfig(
       sentenceSplitEnabled: sentenceSplitEnabled ?? this.sentenceSplitEnabled,
@@ -84,6 +137,18 @@ class TranslationOptionsConfig {
       injectTermNotes: injectTermNotes ?? this.injectTermNotes,
       preserveInlineFormatTags:
           preserveInlineFormatTags ?? this.preserveInlineFormatTags,
+      worldbookMaxChars: (worldbookMaxChars ?? this.worldbookMaxChars).clamp(
+        minWorldbookMaxCharsLimit,
+        maxWorldbookMaxCharsLimit,
+      ),
+      slidingContextEnabled:
+          slidingContextEnabled ?? this.slidingContextEnabled,
+      slidingContextSentences:
+          (slidingContextSentences ?? this.slidingContextSentences).clamp(
+            minSlidingContextSentences,
+            maxSlidingContextSentences,
+          ),
+      customPromptTemplate: customPromptTemplate ?? this.customPromptTemplate,
     );
   }
 
@@ -96,7 +161,11 @@ class TranslationOptionsConfig {
         other.maxTermsPerSentence == maxTermsPerSentence &&
         other.injectTermAttributes == injectTermAttributes &&
         other.injectTermNotes == injectTermNotes &&
-        other.preserveInlineFormatTags == preserveInlineFormatTags;
+        other.preserveInlineFormatTags == preserveInlineFormatTags &&
+        other.worldbookMaxChars == worldbookMaxChars &&
+        other.slidingContextEnabled == slidingContextEnabled &&
+        other.slidingContextSentences == slidingContextSentences &&
+        other.customPromptTemplate == customPromptTemplate;
   }
 
   @override
@@ -107,5 +176,9 @@ class TranslationOptionsConfig {
         injectTermAttributes,
         injectTermNotes,
         preserveInlineFormatTags,
+        worldbookMaxChars,
+        slidingContextEnabled,
+        slidingContextSentences,
+        customPromptTemplate,
       );
 }

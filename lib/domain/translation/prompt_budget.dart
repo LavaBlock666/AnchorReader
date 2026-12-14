@@ -3,8 +3,9 @@ import 'package:characters/characters.dart';
 class PromptBudget {
   const PromptBudget._();
 
-  static const int worldbookMaxChars = 1000;
+  static const int worldbookMaxChars = 600;
   static const int contextMaxChars = 2000;
+  static const int slidingContextMaxChars = 400;
   static const int maxTerms = 10;
   static const int defaultMaxTerms = 12;
   static const int minMaxTerms = 5;
@@ -28,6 +29,9 @@ class PromptBudgetReport {
     required this.termCount,
     required this.promptChars,
     required this.truncated,
+    this.worldbookChars = 0,
+    this.contextChars = 0,
+    this.usedCustomTemplate = false,
   });
 
   final int systemChars;
@@ -36,6 +40,9 @@ class PromptBudgetReport {
   final int termCount;
   final int promptChars;
   final bool truncated;
+  final int worldbookChars;
+  final int contextChars;
+  final bool usedCustomTemplate;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'systemChars': systemChars,
@@ -44,5 +51,8 @@ class PromptBudgetReport {
     'termCount': termCount,
     'promptChars': promptChars,
     'truncated': truncated,
+    'worldbookChars': worldbookChars,
+    'contextChars': contextChars,
+    'usedCustomTemplate': usedCustomTemplate,
   };
 }

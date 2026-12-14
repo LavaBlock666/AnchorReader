@@ -15,8 +15,10 @@ import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/glossary_view_filter.dart';
 import '../../domain/glossary/glossary_xlsx_codec.dart';
 import '../../domain/glossary/term_type.dart';
+import '../../domain/translation/worldbook_config.dart';
 import 'glossary_settings_page.dart';
 import 'glossary_term_editor_dialog.dart';
+import 'worldbook_editor_sheet.dart';
 
 class GlossaryPage extends ConsumerStatefulWidget {
   const GlossaryPage({
@@ -107,6 +109,21 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
           repository: repository,
         ),
       ),
+    );
+  }
+
+  Future<void> _openWorldbook() async {
+    final col = _effectiveCollection();
+    final maxChars =
+        ref.read(readerPreferencesProvider).asData?.value.translationOptions.worldbookMaxChars ??
+            defaultWorldbookMaxChars;
+    await showWorldbookEditorSheet(
+      context,
+      bookId: widget.bookId,
+      bookTitle: widget.bookTitle,
+      collectionId: col.id,
+      collectionName: col.name,
+      maxChars: maxChars,
     );
   }
 
@@ -884,6 +901,11 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
                   ],
                 ),
                 actions: [
+                  IconButton(
+                    tooltip: '世界书',
+                    onPressed: _openWorldbook,
+                    icon: const Icon(Icons.auto_stories_outlined),
+                  ),
                   IconButton(
                     tooltip: '添加术语',
                     onPressed: () => _edit(),

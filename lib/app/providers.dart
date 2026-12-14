@@ -8,6 +8,7 @@ import '../data/repositories/note_repository.dart';
 import '../data/repositories/reader_annotation_repository.dart';
 import '../data/repositories/translation_repository.dart';
 import '../data/repositories/word_favorites_repository.dart';
+import '../data/repositories/worldbook_repository.dart';
 import '../data/services/llama_translation_engine.dart';
 import '../data/services/lookup_token_rules_store.dart';
 import '../data/services/model_manager.dart';
@@ -55,6 +56,10 @@ final wordFavoritesRepositoryProvider = Provider<WordFavoritesRepository>((ref) 
   );
 });
 
+final worldbookRepositoryProvider = Provider<WorldbookRepository>((ref) {
+  return WorldbookRepository(ref.watch(databaseProvider));
+});
+
 final dictionaryServiceProvider = Provider<DictionaryService>((ref) {
   final service = DictionaryService();
   ref.onDispose(service.dispose);
@@ -84,6 +89,7 @@ final translationServiceProvider = Provider<TranslationService>((ref) {
     modelManager: ref.watch(modelManagerProvider),
     glossary: ref.watch(glossaryRepositoryProvider),
     translations: ref.watch(translationRepositoryProvider),
+    worldbook: ref.watch(worldbookRepositoryProvider),
     engine: ref.watch(llamaEngineProvider),
     initialRuntimeConfig: initialPrefs.modelRuntimeConfig,
     initialOptionsConfig: initialPrefs.translationOptions,

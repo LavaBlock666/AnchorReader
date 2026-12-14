@@ -825,7 +825,7 @@ void main() {
 
       expect(find.text('译文块按句展开'), findsOneWidget);
       expect(find.text('句内局部斜体/粗体保留'), findsOneWidget);
-      expect(find.text('分句与术语策略'), findsOneWidget);
+      expect(find.text('上下文与世界书'), findsOneWidget);
       expect(find.text('按句拆分与渐进翻译'), findsOneWidget);
       expect(find.text('单句术语上限：12 条'), findsOneWidget);
       expect(find.text('注入术语属性'), findsOneWidget);

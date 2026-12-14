@@ -51,6 +51,8 @@ import '../../domain/reader/reader_tap_hit.dart';
 import '../../domain/reader/lookup_menu.dart';
 import '../../domain/reader/lookup_token_rules.dart';
 import '../../domain/translation/model_runtime_config.dart';
+import '../../domain/translation/prompt_builder.dart';
+import '../../domain/translation/sentence_splitter.dart';
 import '../../domain/translation/translation_options_config.dart';
 import '../../domain/reader/non_paragraph_lookup.dart';
 import '../../domain/reader/reader_annotations.dart';
@@ -68,6 +70,7 @@ import '../../domain/reader/typography_settings.dart';
 import '../../domain/reader/visible_hyphenation.dart';
 import '../../domain/theme/app_theme_config.dart';
 import '../glossary/glossary_page.dart';
+import '../glossary/worldbook_editor_sheet.dart';
 import '../glossary/glossary_term_editor_dialog.dart';
 import 'chapter_paginator.dart';
 import 'selection_action_bar.dart';
@@ -2696,6 +2699,75 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   bool _isTranslatableBlock(EpubBlock block) => isAutoTranslatableBlock(block);
 
+  List<ContextSentenceEntry> _collectPrecedingContext(
+    int chapterIndex,
+    int blockIndex,
+  ) {
+    if (!_translationOptions.slidingContextEnabled) {
+      return const <ContextSentenceEntry>[];
+    }
+    final doc = _doc;
+    if (doc == null ||
+        chapterIndex < 0 ||
+        chapterIndex >= doc.chapters.length) {
+      return const <ContextSentenceEntry>[];
+    }
+    final maxSentences = _translationOptions.slidingContextSentences.clamp(
+      TranslationOptionsConfig.minSlidingContextSentences,
+      TranslationOptionsConfig.maxSlidingContextSentences,
+    );
+    final chapter = doc.chapters[chapterIndex];
+    final collectedReversed = <ContextSentenceEntry>[];
+    var scannedBlocks = 0;
+
+    for (var idx = blockIndex - 1;
+        idx >= 0 && collectedReversed.length < maxSentences && scannedBlocks < 3;
+        idx--) {
+      final prevBlock = chapter.blocks[idx];
+      if (!isAutoTranslatableBlock(prevBlock)) continue;
+      final sourceText = prevBlock.text.trim();
+      if (sourceText.isEmpty) continue;
+      scannedBlocks++;
+
+      final prevKey = 'canvas:$chapterIndex:$idx';
+      final cachedTarget =
+          _translations[prevKey] ?? _deferredTranslations[prevKey];
+      final cachedSents =
+          _sentenceTranslations[prevKey] ??
+          _deferredSentenceTranslations[prevKey];
+      final slices = SentenceSplitter.split(sourceText);
+
+      if (slices.length > 1) {
+        for (var s = slices.length - 1;
+            s >= 0 && collectedReversed.length < maxSentences;
+            s--) {
+          final target = (cachedSents != null && s < cachedSents.length)
+              ? cachedSents[s]
+              : null;
+          collectedReversed.add(
+            ContextSentenceEntry(
+              source: slices[s].text,
+              target: (target != null && target.trim().isNotEmpty)
+                  ? target
+                  : null,
+            ),
+          );
+        }
+      } else {
+        collectedReversed.add(
+          ContextSentenceEntry(
+            source: sourceText,
+            target: (cachedTarget != null && cachedTarget.trim().isNotEmpty)
+                ? cachedTarget
+                : null,
+          ),
+        );
+      }
+    }
+
+    return collectedReversed.reversed.toList(growable: false);
+  }
+
   ({int chapter, int block})? _parseCanvasTargetKey(String key) {
     final loc = EpubLocator.parse(key);
     if (loc != null) return (chapter: loc.chapter, block: loc.paragraph);
@@ -3058,6 +3130,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           bookId: widget.book.id,
           blocks: [target.text],
           blockInlines: [target.inlines],
+          precedingContext:
+              _collectPrecedingContext(target.chapter, target.block),
           cfiStart: key,
           taskKey: key,
           manual: false,
@@ -3192,6 +3266,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         bookId: widget.book.id,
         blocks: [text],
         blockInlines: inlines == null ? null : [inlines],
+        precedingContext:
+            _collectPrecedingContext(locator.chapter, locator.paragraph),
         cfiStart: key,
         force: true,
         taskKey: key,
@@ -3354,6 +3430,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         bookId: widget.book.id,
         blocks: [text],
         blockInlines: inlines == null ? null : [inlines],
+        precedingContext:
+            _collectPrecedingContext(locator.chapter, locator.paragraph),
         cfiStart: key,
         taskKey: key,
         manual: true,
@@ -4975,6 +5053,20 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                       FirstLineIndentMode.custom
                                   ? _typography.firstLineIndentEm
                                   : _typography.firstLineIndentFallbackEm,
+                              onOpenWorldbook: () async {
+                                final shelfBook = await widget.repository
+                                    .findBook(widget.book.id);
+                                if (!context.mounted) return;
+                                await showWorldbookEditorSheet(
+                                  context,
+                                  bookId: widget.book.id,
+                                  bookTitle: widget.book.title,
+                                  collectionId: shelfBook?.collectionId,
+                                  collectionName: shelfBook?.collectionName,
+                                  maxChars:
+                                      _translationOptions.worldbookMaxChars,
+                                );
+                              },
                               onClearBookCache: () async {
                                 await widget.translationService
                                     .clearBookCache(widget.book.id);
