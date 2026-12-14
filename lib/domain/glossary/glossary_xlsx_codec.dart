@@ -7,6 +7,8 @@ import 'package:xml/xml.dart';
 import 'glossary_codec.dart';
 import 'glossary_term.dart';
 
+const int _maxXlsxColumns = 256;
+
 /// Encodes [terms] (with optional leading `#SETTING` rows from [settings])
 /// into an OOXML `.xlsx` workbook readable by Excel/WPS/Sheets.
 Uint8List encodeGlossaryXlsx(
@@ -158,6 +160,7 @@ GlossaryParseResult parseGlossaryXlsx(
         final ref = cellEl.getAttribute('r');
         final colIndex =
             ref == null ? fallbackCol : (_parseColumnIndex(ref) ?? fallbackCol);
+        if (colIndex < 0 || colIndex >= _maxXlsxColumns) continue;
         fallbackCol = colIndex + 1;
         if (colIndex > maxCol) maxCol = colIndex;
         cellsByIndex[colIndex] = _extractCellText(cellEl, sharedStrings);
@@ -271,6 +274,7 @@ int? _parseColumnIndex(String ref) {
     if (upper >= 65 && upper <= 90) {
       hasLetter = true;
       result = result * 26 + (upper - 64);
+      if (result > _maxXlsxColumns) return _maxXlsxColumns;
     } else {
       break;
     }

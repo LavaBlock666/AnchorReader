@@ -190,7 +190,8 @@ class BookRepository {
           .replaceAll('%', '\\%')
           .replaceAll('_', '\\_');
       await _db.customStatement(
-        "DELETE FROM app_settings WHERE key LIKE 'word.note.%.$escaped' ESCAPE '\\'",
+        "DELETE FROM app_settings WHERE key LIKE ? ESCAPE '\\'",
+        ['word.note.%.$escaped'],
       );
     }
 
@@ -206,7 +207,8 @@ class BookRepository {
                 s.key.equals(_customTitleKey(bookId)) |
                 s.key.equals(_metadataSyncedKey(bookId)) |
                 s.key.equals(_coverCustomKey(bookId)) |
-                s.key.equals(_coverSyncedKey(bookId)),
+                s.key.equals(_coverSyncedKey(bookId)) |
+                s.key.equals('translation.mode.$bookId'),
           ))
         .go();
 

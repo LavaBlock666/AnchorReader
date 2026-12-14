@@ -81,7 +81,8 @@ class TranslationService {
     );
     _modelFile = file;
     final modified = file.lastModifiedSync().millisecondsSinceEpoch;
-    _modelId = '${file.path}|$modified|${file.length()}';
+    final sizeBytes = await file.length();
+    _modelId = '${file.path}|$modified|$sizeBytes';
     return file;
   }
 
@@ -141,7 +142,7 @@ class TranslationService {
       onStatus: (status, _) => onProgress?.call(0, blocks.length, status),
     );
     if (isCancelled()) throw const TranslationCancelled();
-    final modelId = _modelId ?? '${model.length}';
+    final modelId = _modelId ?? '${await model.length()}';
     final terms = await _glossary.termsForBook(bookId);
     final results = <TranslationBlockResult>[];
 

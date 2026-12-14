@@ -206,30 +206,34 @@ class ChapterPaginator {
             text: TextSpan(style: style, children: spanChildren),
             textDirection: TextDirection.ltr,
             maxLines: null,
-          )..layout(maxWidth: cellWidth);
-
-          final metrics = painter.computeLineMetrics();
+          );
           final lines = <({int start, int end, double height})>[];
-          var y = 0.0;
           var cellHeight = 0.0;
-          for (final metric in metrics) {
-            final pos = painter.getPositionForOffset(
-              Offset(0, y + metric.height / 2),
-            );
-            final range = painter.getLineBoundary(pos);
-            final dStart = range.start.clamp(0, displayCell.length);
-            final dEnd = range.end.clamp(dStart, displayCell.length);
-            final start = displayCell == plain
-                ? dStart
-                : displayOffsetToOriginal(displayCell, dStart);
-            final end = displayCell == plain
-                ? dEnd
-                : displayOffsetToOriginal(displayCell, dEnd);
-            y += metric.height;
-            if (end > start) {
-              lines.add((start: start, end: end, height: metric.height));
-              cellHeight += metric.height;
+          try {
+            painter.layout(maxWidth: cellWidth);
+            final metrics = painter.computeLineMetrics();
+            var y = 0.0;
+            for (final metric in metrics) {
+              final pos = painter.getPositionForOffset(
+                Offset(0, y + metric.height / 2),
+              );
+              final range = painter.getLineBoundary(pos);
+              final dStart = range.start.clamp(0, displayCell.length);
+              final dEnd = range.end.clamp(dStart, displayCell.length);
+              final start = displayCell == plain
+                  ? dStart
+                  : displayOffsetToOriginal(displayCell, dStart);
+              final end = displayCell == plain
+                  ? dEnd
+                  : displayOffsetToOriginal(displayCell, dEnd);
+              y += metric.height;
+              if (end > start) {
+                lines.add((start: start, end: end, height: metric.height));
+                cellHeight += metric.height;
+              }
             }
+          } finally {
+            painter.dispose();
           }
           cellLines.add(lines);
           cellHeights.add(cellHeight);
@@ -260,23 +264,28 @@ class ChapterPaginator {
               text: TextSpan(text: rawTr, style: translationStyle),
               textDirection: TextDirection.ltr,
               maxLines: null,
-            )..layout(maxWidth: innerCellWidth);
-            final tMetrics = tPainter.computeLineMetrics();
+            );
             final tLines = <({int start, int end, double height})>[];
-            var ty = 0.0;
             var tColHeight = 0.0;
-            for (final metric in tMetrics) {
-              final pos = tPainter.getPositionForOffset(
-                Offset(0, ty + metric.height / 2),
-              );
-              final range = tPainter.getLineBoundary(pos);
-              final start = range.start.clamp(0, rawTr.length);
-              final end = range.end.clamp(start, rawTr.length);
-              ty += metric.height;
-              if (end > start) {
-                tLines.add((start: start, end: end, height: metric.height));
-                tColHeight += metric.height;
+            try {
+              tPainter.layout(maxWidth: innerCellWidth);
+              final tMetrics = tPainter.computeLineMetrics();
+              var ty = 0.0;
+              for (final metric in tMetrics) {
+                final pos = tPainter.getPositionForOffset(
+                  Offset(0, ty + metric.height / 2),
+                );
+                final range = tPainter.getLineBoundary(pos);
+                final start = range.start.clamp(0, rawTr.length);
+                final end = range.end.clamp(start, rawTr.length);
+                ty += metric.height;
+                if (end > start) {
+                  tLines.add((start: start, end: end, height: metric.height));
+                  tColHeight += metric.height;
+                }
               }
+            } finally {
+              tPainter.dispose();
             }
             if (tLines.isNotEmpty) {
               cellTransLines[c] = tLines;
@@ -525,115 +534,119 @@ class ChapterPaginator {
         textDirection: TextDirection.ltr,
         maxLines: null,
       );
-      if (placeholders.isNotEmpty) {
-        painter.setPlaceholderDimensions(placeholders);
-      }
-      painter.layout(maxWidth: effectiveWidth);
-      final metrics = painter.computeLineMetrics();
-      if (metrics.isEmpty) continue;
-
-      final translated = translations[index];
-      final tHeight = translated == null
-          ? 0.0
-          : measureTextHeight(translated, translationStyle, width - 30) + 30;
-      if (keepTranslationTogether && translated != null && entries.isNotEmpty) {
-        final blockTotalHeight =
-            preVerticalPadding +
-            metrics.fold<double>(0.0, (sum, m) => sum + m.height);
-        if (blockTotalHeight + tHeight <= height &&
-            used + paragraphSpacing + blockTotalHeight + tHeight > height) {
-          flush(index);
+      try {
+        if (placeholders.isNotEmpty) {
+          painter.setPlaceholderDimensions(placeholders);
         }
-      }
+        painter.layout(maxWidth: effectiveWidth);
+        final metrics = painter.computeLineMetrics();
+        if (metrics.isEmpty) continue;
 
-      if (entries.isNotEmpty) {
-        if (used + paragraphSpacing + preVerticalPadding + metrics.first.height >
-            height) {
-          flush(index);
-        } else {
-          used += paragraphSpacing;
+        final translated = translations[index];
+        final tHeight = translated == null
+            ? 0.0
+            : measureTextHeight(translated, translationStyle, width - 30) + 30;
+        if (keepTranslationTogether && translated != null && entries.isNotEmpty) {
+          final blockTotalHeight =
+              preVerticalPadding +
+              metrics.fold<double>(0.0, (sum, m) => sum + m.height);
+          if (blockTotalHeight + tHeight <= height &&
+              used + paragraphSpacing + blockTotalHeight + tHeight > height) {
+            flush(index);
+          }
         }
-      }
 
-      var y = 0.0;
-      var lineIndex = 0;
-      int? chunkStart;
-      var chunkEnd = 0;
-      var chunkStartsParagraph = false;
-      var chunkSpacingBefore = 0.0;
-
-      void emitChunk() {
-        final start = chunkStart;
-        if (start == null || chunkEnd <= start) return;
-        final trailingHyphen = chunkEnd < origText.length &&
-            hasSyntheticHyphenAtOriginalOffset(measuredDisplayText, chunkEnd);
-        entries.add(
-          PagedEntry(
-            block: block,
-            index: index,
-            text: origText.substring(start, chunkEnd),
-            startsParagraph: chunkStartsParagraph,
-            startOffset: start,
-            spacingBefore: chunkSpacingBefore,
-            trailingHyphen: trailingHyphen,
-          ),
-        );
-        chunkStart = null;
-        chunkEnd = 0;
-        chunkStartsParagraph = false;
-        chunkSpacingBefore = 0;
-      }
-
-      for (final metric in metrics) {
-        final position =
-            painter.getPositionForOffset(Offset(0, y + metric.height / 2));
-        final range = painter.getLineBoundary(position);
-        final displayLineStart =
-            (range.start - indentChars).clamp(0, measuredDisplayText.length);
-        final displayLineEnd = (range.end - indentChars)
-            .clamp(displayLineStart, measuredDisplayText.length);
-        final origLineStart =
-            displayOffsetToOriginal(measuredDisplayText, displayLineStart)
-                .clamp(0, origText.length);
-        final origLineEnd =
-            displayOffsetToOriginal(measuredDisplayText, displayLineEnd)
-                .clamp(origLineStart, origText.length);
-        y += metric.height;
-        lineIndex++;
-        if (origLineEnd <= origLineStart) continue;
-        final chunkExtra = chunkStart == null ? preVerticalPadding : 0.0;
-        if ((entries.isNotEmpty || chunkStart != null) &&
-            used + chunkExtra + metric.height > height) {
-          emitChunk();
-          flush(index);
+        if (entries.isNotEmpty) {
+          if (used + paragraphSpacing + preVerticalPadding + metrics.first.height >
+              height) {
+            flush(index);
+          } else {
+            used += paragraphSpacing;
+          }
         }
-        if (chunkStart == null) {
-          chunkStart = origLineStart;
-          chunkEnd = origLineEnd;
-          chunkStartsParagraph = lineIndex == 1;
-          chunkSpacingBefore =
-              lineIndex == 1 ? (entries.isEmpty ? 0 : paragraphSpacing) : 0;
-          used += preVerticalPadding;
-        } else {
-          chunkEnd = origLineEnd;
-        }
-        used += metric.height;
-      }
-      emitChunk();
 
-      if (translated != null) {
-        if (entries.isNotEmpty && used + tHeight > height) {
-          flush(index);
+        var y = 0.0;
+        var lineIndex = 0;
+        int? chunkStart;
+        var chunkEnd = 0;
+        var chunkStartsParagraph = false;
+        var chunkSpacingBefore = 0.0;
+
+        void emitChunk() {
+          final start = chunkStart;
+          if (start == null || chunkEnd <= start) return;
+          final trailingHyphen = chunkEnd < origText.length &&
+              hasSyntheticHyphenAtOriginalOffset(measuredDisplayText, chunkEnd);
+          entries.add(
+            PagedEntry(
+              block: block,
+              index: index,
+              text: origText.substring(start, chunkEnd),
+              startsParagraph: chunkStartsParagraph,
+              startOffset: start,
+              spacingBefore: chunkSpacingBefore,
+              trailingHyphen: trailingHyphen,
+            ),
+          );
+          chunkStart = null;
+          chunkEnd = 0;
+          chunkStartsParagraph = false;
+          chunkSpacingBefore = 0;
         }
-        entries.add(
-          PagedEntry(
-            block: block,
-            index: index,
-            text: translated,
-            translation: true,
-          ),
-        );
-        used += tHeight;
+
+        for (final metric in metrics) {
+          final position =
+              painter.getPositionForOffset(Offset(0, y + metric.height / 2));
+          final range = painter.getLineBoundary(position);
+          final displayLineStart =
+              (range.start - indentChars).clamp(0, measuredDisplayText.length);
+          final displayLineEnd = (range.end - indentChars)
+              .clamp(displayLineStart, measuredDisplayText.length);
+          final origLineStart =
+              displayOffsetToOriginal(measuredDisplayText, displayLineStart)
+                  .clamp(0, origText.length);
+          final origLineEnd =
+              displayOffsetToOriginal(measuredDisplayText, displayLineEnd)
+                  .clamp(origLineStart, origText.length);
+          y += metric.height;
+          lineIndex++;
+          if (origLineEnd <= origLineStart) continue;
+          final chunkExtra = chunkStart == null ? preVerticalPadding : 0.0;
+          if ((entries.isNotEmpty || chunkStart != null) &&
+              used + chunkExtra + metric.height > height) {
+            emitChunk();
+            flush(index);
+          }
+          if (chunkStart == null) {
+            chunkStart = origLineStart;
+            chunkEnd = origLineEnd;
+            chunkStartsParagraph = lineIndex == 1;
+            chunkSpacingBefore =
+                lineIndex == 1 ? (entries.isEmpty ? 0 : paragraphSpacing) : 0;
+            used += preVerticalPadding;
+          } else {
+            chunkEnd = origLineEnd;
+          }
+          used += metric.height;
+        }
+        emitChunk();
+
+        if (translated != null) {
+          if (entries.isNotEmpty && used + tHeight > height) {
+            flush(index);
+          }
+          entries.add(
+            PagedEntry(
+              block: block,
+              index: index,
+              text: translated,
+              translation: true,
+            ),
+          );
+          used += tHeight;
+        }
+      } finally {
+        painter.dispose();
       }
     }
     flush(blocks.length - 1);
@@ -657,9 +670,16 @@ class ChapterPaginator {
         final bulletPainter = TextPainter(
           text: TextSpan(text: '• ', style: style),
           textDirection: TextDirection.ltr,
-        )..layout();
+        );
+        final double bulletWidth;
+        try {
+          bulletPainter.layout();
+          bulletWidth = bulletPainter.width;
+        } finally {
+          bulletPainter.dispose();
+        }
         final bulletReserve =
-            math.max(bulletPainter.width, (style.fontSize ?? 18) * 0.8);
+            math.max(bulletWidth, (style.fontSize ?? 18) * 0.8);
         return (width - bulletReserve).clamp(40.0, width).toDouble();
       default:
         return width;
@@ -756,7 +776,12 @@ class ChapterPaginator {
       text: TextSpan(text: text, style: style),
       textDirection: TextDirection.ltr,
       maxLines: null,
-    )..layout(maxWidth: width);
-    return painter.height;
+    );
+    try {
+      painter.layout(maxWidth: width);
+      return painter.height;
+    } finally {
+      painter.dispose();
+    }
   }
 }

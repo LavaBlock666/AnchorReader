@@ -18,8 +18,13 @@ bool _exceedsWidth(String text, TextStyle style, double maxWidth) {
     text: TextSpan(text: text, style: style),
     textDirection: TextDirection.ltr,
     maxLines: 1,
-  )..layout();
-  return painter.width > maxWidth - 0.5;
+  );
+  try {
+    painter.layout();
+    return painter.width > maxWidth - 0.5;
+  } finally {
+    painter.dispose();
+  }
 }
 
 String _insertBetweenEveryChar(String text) {

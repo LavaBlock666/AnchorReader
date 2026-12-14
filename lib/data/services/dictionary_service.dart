@@ -163,10 +163,11 @@ class DictionaryService {
     await ensureReady();
     final clean = _normalize(prefix);
     if (clean.isEmpty) return const [];
+    final escaped = _escapeLike(clean);
     final rows = _db!.select(
-      'SELECT word, phonetic, translation, definition, exchange, tag, bnc, frq '
-      'FROM entries WHERE word LIKE ? COLLATE NOCASE ORDER BY word LIMIT ?',
-      ['$clean%', limit],
+      "SELECT word, phonetic, translation, definition, exchange, tag, bnc, frq "
+      "FROM entries WHERE word LIKE ? ESCAPE '\\' COLLATE NOCASE ORDER BY word LIMIT ?",
+      ['$escaped%', limit],
     );
     return rows
         .map(
@@ -207,11 +208,12 @@ class DictionaryService {
   DictionaryEntry? _queryInflected(String word) {
     // exchange 格式为 type:word/type:word，必须按完整 token 匹配，
     // 否则 had 会命中 haddock、has 会命中 hash。
+    final escaped = _escapeLike(word);
     final rows = _db!.select(
-      'SELECT word, phonetic, translation, definition, exchange, tag, bnc, frq '
-      'FROM entries WHERE exchange LIKE ? COLLATE NOCASE '
-      'OR exchange LIKE ? COLLATE NOCASE LIMIT 1',
-      ['%:$word/%', '%:$word'],
+      "SELECT word, phonetic, translation, definition, exchange, tag, bnc, frq "
+      "FROM entries WHERE exchange LIKE ? ESCAPE '\\' COLLATE NOCASE "
+      "OR exchange LIKE ? ESCAPE '\\' COLLATE NOCASE LIMIT 1",
+      ['%:$escaped/%', '%:$escaped'],
     );
     if (rows.isEmpty) return null;
     final row = rows.first;
@@ -273,6 +275,11 @@ class DictionaryService {
       .replaceAll('\r', '\n');
 
   String _fixNewlines(String value) => normalizeDictionaryText(value);
+
+  static String _escapeLike(String value) => value
+      .replaceAll('\\', '\\\\')
+      .replaceAll('%', '\\%')
+      .replaceAll('_', '\\_');
 
   String _normalize(String value) => value
       .trim()

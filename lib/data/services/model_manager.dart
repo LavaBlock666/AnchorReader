@@ -78,33 +78,38 @@ class ModelManager {
     final temp = File('${target.path}.part');
     if (temp.existsSync()) await temp.delete();
 
-    if (picked.path != null) {
-      final source = File(picked.path!);
-      await source.copy(temp.path);
-    } else {
-      final sink = temp.openWrite();
-      try {
-        await for (final chunk in picked.readAsByteStream()) {
-          sink.add(chunk);
+    try {
+      if (picked.path != null) {
+        final source = File(picked.path!);
+        await source.copy(temp.path);
+      } else {
+        final sink = temp.openWrite();
+        try {
+          await for (final chunk in picked.readAsByteStream()) {
+            sink.add(chunk);
+          }
+        } finally {
+          await sink.flush();
+          await sink.close();
         }
-      } finally {
-        await sink.flush();
-        await sink.close();
       }
-    }
 
-    final size = await temp.length();
-    if (size < minModelBytes) {
-      await temp.delete();
-      throw const FormatException('模型文件小于 1GB，可能不是 Hy-MT3 Q8_0。');
+      final size = await temp.length();
+      if (size < minModelBytes) {
+        throw const FormatException('模型文件小于 1GB，可能不是 Hy-MT3 Q8_0。');
+      }
+      final header = await _readHeader(temp);
+      if (header != 'GGUF') {
+        throw const FormatException('模型文件不是 GGUF 格式。');
+      }
+      if (target.existsSync()) await target.delete();
+      await temp.rename(target.path);
+    } catch (_) {
+      try {
+        if (await temp.exists()) await temp.delete();
+      } catch (_) {}
+      rethrow;
     }
-    final header = await _readHeader(temp);
-    if (header != 'GGUF') {
-      await temp.delete();
-      throw const FormatException('模型文件不是 GGUF 格式。');
-    }
-    if (target.existsSync()) await target.delete();
-    await temp.rename(target.path);
     await _db.setSetting(_modelPathKey, target.path);
     return target;
   }

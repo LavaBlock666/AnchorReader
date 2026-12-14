@@ -262,8 +262,13 @@ ReadingLocator captureVisiblePagedLocator({
           text: span,
           textDirection: TextDirection.ltr,
           maxLines: null,
-        )..layout(maxWidth: cellWidth);
-        rowHeight = math.max(rowHeight, painter.height);
+        );
+        try {
+          painter.layout(maxWidth: cellWidth);
+          rowHeight = math.max(rowHeight, painter.height);
+        } finally {
+          painter.dispose();
+        }
       }
       rowHeight += tableRowVerticalPadding;
       if (y + rowHeight > top + 1 && y < bottom) {
@@ -305,35 +310,39 @@ ReadingLocator captureVisiblePagedLocator({
       textDirection: TextDirection.ltr,
       maxLines: null,
     );
-    if (placeholders.isNotEmpty) {
-      painter.setPlaceholderDimensions(placeholders);
-    }
-    painter.layout(maxWidth: effectiveWidth);
-
-    final metrics = painter.computeLineMetrics();
-    var localY = 0.0;
-    for (final metric in metrics) {
-      final lineTop = y + prePad + localY;
-      final lineMid = lineTop + metric.height * 0.5;
-      if (lineMid >= top && lineTop < bottom) {
-        final pos = painter.getPositionForOffset(
-          Offset(0, localY + metric.height * 0.5),
-        );
-        final range = painter.getLineBoundary(pos);
-        final displayStart =
-            (range.start - indentChars).clamp(0, built.sliceDisplay.length);
-        final origInSlice =
-            displayOffsetToOriginal(built.sliceDisplay, displayStart)
-                .clamp(0, entry.text.length);
-        return ReadingLocator(
-          chapter: chapterIndex,
-          block: entry.index,
-          offset: entry.startOffset + origInSlice,
-        );
+    try {
+      if (placeholders.isNotEmpty) {
+        painter.setPlaceholderDimensions(placeholders);
       }
-      localY += metric.height;
+      painter.layout(maxWidth: effectiveWidth);
+
+      final metrics = painter.computeLineMetrics();
+      var localY = 0.0;
+      for (final metric in metrics) {
+        final lineTop = y + prePad + localY;
+        final lineMid = lineTop + metric.height * 0.5;
+        if (lineMid >= top && lineTop < bottom) {
+          final pos = painter.getPositionForOffset(
+            Offset(0, localY + metric.height * 0.5),
+          );
+          final range = painter.getLineBoundary(pos);
+          final displayStart =
+              (range.start - indentChars).clamp(0, built.sliceDisplay.length);
+          final origInSlice =
+              displayOffsetToOriginal(built.sliceDisplay, displayStart)
+                  .clamp(0, entry.text.length);
+          return ReadingLocator(
+            chapter: chapterIndex,
+            block: entry.index,
+            offset: entry.startOffset + origInSlice,
+          );
+        }
+        localY += metric.height;
+      }
+      y += prePad * 2 + painter.height;
+    } finally {
+      painter.dispose();
     }
-    y += prePad * 2 + painter.height;
   }
 
   for (final entry in page.entries) {
@@ -497,50 +506,54 @@ ScrollIntraBlockOffset measureScrollOffset({
     textDirection: TextDirection.ltr,
     maxLines: null,
   );
-  if (placeholders.isNotEmpty) {
-    painter.setPlaceholderDimensions(placeholders);
-  }
-  painter.layout(maxWidth: maxWidth);
-  final metrics = painter.computeLineMetrics();
-  if (metrics.isEmpty) {
-    return ScrollIntraBlockOffset(
-      offset: 0,
-      pixel: scrolledPixelsInText.round().clamp(0, 1 << 30),
-    );
-  }
-
-  var y = 0.0;
-  var selectedTop = 0.0;
-  var selectedHeight = metrics.first.height;
-  var found = false;
-  for (final metric in metrics) {
-    if (y + metric.height > scrolledPixelsInText) {
-      selectedTop = y;
-      selectedHeight = metric.height;
-      found = true;
-      break;
+  try {
+    if (placeholders.isNotEmpty) {
+      painter.setPlaceholderDimensions(placeholders);
     }
-    y += metric.height;
-  }
-  if (!found) {
-    final last = metrics.last;
-    selectedTop = (y - last.height).clamp(0.0, y);
-    selectedHeight = last.height;
-  }
+    painter.layout(maxWidth: maxWidth);
+    final metrics = painter.computeLineMetrics();
+    if (metrics.isEmpty) {
+      return ScrollIntraBlockOffset(
+        offset: 0,
+        pixel: scrolledPixelsInText.round().clamp(0, 1 << 30),
+      );
+    }
 
-  final position = painter.getPositionForOffset(
-    Offset(0, selectedTop + selectedHeight / 2),
-  );
-  final range = painter.getLineBoundary(position);
-  final displayOffset = (range.start - indentChars).clamp(0, rendered.length);
-  final charOffset = displayText == null
-      ? displayOffset
-      : displayOffsetToOriginal(displayText, displayOffset)
-          .clamp(0, text.length);
-  final clampedPixel = scrolledPixelsInText
-      .round()
-      .clamp(0, painter.height.ceil().clamp(0, 1 << 30));
-  return ScrollIntraBlockOffset(offset: charOffset, pixel: clampedPixel);
+    var y = 0.0;
+    var selectedTop = 0.0;
+    var selectedHeight = metrics.first.height;
+    var found = false;
+    for (final metric in metrics) {
+      if (y + metric.height > scrolledPixelsInText) {
+        selectedTop = y;
+        selectedHeight = metric.height;
+        found = true;
+        break;
+      }
+      y += metric.height;
+    }
+    if (!found) {
+      final last = metrics.last;
+      selectedTop = (y - last.height).clamp(0.0, y);
+      selectedHeight = last.height;
+    }
+
+    final position = painter.getPositionForOffset(
+      Offset(0, selectedTop + selectedHeight / 2),
+    );
+    final range = painter.getLineBoundary(position);
+    final displayOffset = (range.start - indentChars).clamp(0, rendered.length);
+    final charOffset = displayText == null
+        ? displayOffset
+        : displayOffsetToOriginal(displayText, displayOffset)
+            .clamp(0, text.length);
+    final clampedPixel = scrolledPixelsInText
+        .round()
+        .clamp(0, painter.height.ceil().clamp(0, 1 << 30));
+    return ScrollIntraBlockOffset(offset: charOffset, pixel: clampedPixel);
+  } finally {
+    painter.dispose();
+  }
 }
 
 /// Computes the vertical pixel top offset inside [text] for [charOffset] under
@@ -572,35 +585,39 @@ double measurePixelForOffset({
     textDirection: TextDirection.ltr,
     maxLines: null,
   );
-  if (placeholders.isNotEmpty) {
-    painter.setPlaceholderDimensions(placeholders);
-  }
-  painter.layout(maxWidth: maxWidth);
-  final metrics = painter.computeLineMetrics();
-  if (metrics.isEmpty) return 0;
-
-  final displayCharOffset = displayText == null
-      ? charOffset
-      : originalOffsetToDisplay(
-          displayText,
-          charOffset,
-          preferAfterSoftHyphen: true,
-        );
-  final target =
-      (displayCharOffset + indentChars).clamp(0, indentChars + rendered.length);
-  var y = 0.0;
-  for (var i = 0; i < metrics.length; i++) {
-    final metric = metrics[i];
-    final position = painter.getPositionForOffset(
-      Offset(0, y + metric.height / 2),
-    );
-    final range = painter.getLineBoundary(position);
-    if (target < range.end || i == metrics.length - 1) {
-      return y;
+  try {
+    if (placeholders.isNotEmpty) {
+      painter.setPlaceholderDimensions(placeholders);
     }
-    y += metric.height;
+    painter.layout(maxWidth: maxWidth);
+    final metrics = painter.computeLineMetrics();
+    if (metrics.isEmpty) return 0;
+
+    final displayCharOffset = displayText == null
+        ? charOffset
+        : originalOffsetToDisplay(
+            displayText,
+            charOffset,
+            preferAfterSoftHyphen: true,
+          );
+    final target =
+        (displayCharOffset + indentChars).clamp(0, indentChars + rendered.length);
+    var y = 0.0;
+    for (var i = 0; i < metrics.length; i++) {
+      final metric = metrics[i];
+      final position = painter.getPositionForOffset(
+        Offset(0, y + metric.height / 2),
+      );
+      final range = painter.getLineBoundary(position);
+      if (target < range.end || i == metrics.length - 1) {
+        return y;
+      }
+      y += metric.height;
+    }
+    return 0;
+  } finally {
+    painter.dispose();
   }
-  return 0;
 }
 
 /// Converts a pixel offset inside a scrolled list item into the `alignment`
