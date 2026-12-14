@@ -8,6 +8,9 @@ enum TypographyAlignMode { followBook, start, justify }
 /// 章节标题对齐方式。
 enum HeadingAlignMode { followBook, center }
 
+/// 章首首字母样式。
+enum FirstLetterMode { followBook, normal }
+
 enum ReaderFontFamily {
   system(
     label: '系统默认',
@@ -65,6 +68,7 @@ class TypographySettings {
     this.hyphenation = false,
     this.alignMode = TypographyAlignMode.followBook,
     this.headingAlignMode = HeadingAlignMode.center,
+    this.firstLetterMode = FirstLetterMode.followBook,
     this.fontFamily = ReaderFontFamily.system,
   });
 
@@ -85,6 +89,7 @@ class TypographySettings {
   final bool hyphenation;
   final TypographyAlignMode alignMode;
   final HeadingAlignMode headingAlignMode;
+  final FirstLetterMode firstLetterMode;
   final ReaderFontFamily fontFamily;
 
   static const defaults = TypographySettings();
@@ -185,6 +190,7 @@ class TypographySettings {
     bool? hyphenation,
     TypographyAlignMode? alignMode,
     HeadingAlignMode? headingAlignMode,
+    FirstLetterMode? firstLetterMode,
     ReaderFontFamily? fontFamily,
   }) {
     return TypographySettings(
@@ -209,6 +215,7 @@ class TypographySettings {
       hyphenation: hyphenation ?? this.hyphenation,
       alignMode: alignMode ?? this.alignMode,
       headingAlignMode: headingAlignMode ?? this.headingAlignMode,
+      firstLetterMode: firstLetterMode ?? this.firstLetterMode,
       fontFamily: fontFamily ?? this.fontFamily,
     );
   }
@@ -231,6 +238,7 @@ class TypographySettings {
         'hyphenation': hyphenation,
         'alignMode': alignMode.name,
         'headingAlignMode': headingAlignMode.name,
+        'firstLetterMode': firstLetterMode.name,
         'fontFamily': fontFamily.name,
       };
 
@@ -308,6 +316,11 @@ class TypographySettings {
               HeadingAlignMode.values,
             ) ??
             defaults.headingAlignMode,
+        firstLetterMode: enumValue(
+              'firstLetterMode',
+              FirstLetterMode.values,
+            ) ??
+            defaults.firstLetterMode,
         fontFamily: enumValue(
               'fontFamily',
               ReaderFontFamily.values,
@@ -340,6 +353,7 @@ class TypographySettings {
         other.hyphenation == hyphenation &&
         other.alignMode == alignMode &&
         other.headingAlignMode == headingAlignMode &&
+        other.firstLetterMode == firstLetterMode &&
         other.fontFamily == fontFamily;
   }
 
@@ -362,6 +376,7 @@ class TypographySettings {
         hyphenation,
         alignMode,
         headingAlignMode,
+        firstLetterMode,
         fontFamily,
       );
 }

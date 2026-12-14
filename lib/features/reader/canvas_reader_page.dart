@@ -29,6 +29,7 @@ import '../settings/reader_settings_widgets.dart';
 import '../settings/typography_controls.dart';
 import '../../data/services/translation_queue.dart';
 import '../../domain/glossary/glossary_term.dart';
+import '../../domain/glossary/term_type.dart';
 import '../../domain/reader/block_typography.dart';
 import '../../domain/reader/bookmark_target.dart';
 import '../../domain/reader/epub_document.dart';
@@ -53,6 +54,8 @@ import '../../domain/reader/scroll_stability.dart';
 import '../../domain/reader/text_selection_range.dart';
 import '../../domain/reader/toc_helper.dart';
 import '../../domain/reader/translation_block_style.dart';
+import '../../domain/reader/translation_rich_text.dart';
+import '../../domain/reader/translation_typography.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../../domain/reader/visible_hyphenation.dart';
 import '../../domain/theme/app_theme_config.dart';
@@ -138,14 +141,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   int? _pendingScrollVerifyIndex;
   double _pendingScrollVerifyAlignment = 0.0;
   ScrollProgressIndex? _scrollProgressIndex;
-  final Set<EpubBlock> _tocHeadingBlocks = Set<EpubBlock>.identity();
   final Map<String, bool> _tocLikeChapterByHref = <String, bool>{};
   double _lastScrollViewportWidth = 0;
   double _lastScrollViewportHeight = 0;
   String _themeId = defaultThemeId;
   CustomThemeConfig _customTheme = CustomThemeConfig.defaults;
   TranslationBlockStyle _translationBlockStyle = TranslationBlockStyle.quote;
+  TranslationTypographyConfig _translationTypography =
+      TranslationTypographyConfig.defaults;
+  List<GlossaryTerm> _bookGlossaryTerms = const <GlossaryTerm>[];
   StreamSubscription<ReaderPreferences>? _prefsSub;
+  StreamSubscription<List<GlossaryTerm>>? _glossarySub;
   String _doubleTapAction = 'translate';
   StatusBarMode _statusBarMode = StatusBarMode.native;
   TopInfoPlacement _topInfoPlacement = TopInfoPlacement.pageTop;
@@ -301,6 +307,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       final linksChanged = prefs.suppressShortLinks != _suppressShortLinks;
       if (!themeChanged &&
           prefs.translationBlockStyle == _translationBlockStyle &&
+          prefs.translationTypography == _translationTypography &&
           !statusChanged &&
           !linksChanged &&
           prefs.topInfoPlacement == _topInfoPlacement &&
@@ -312,6 +319,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _themeId = prefs.themeId;
         _customTheme = prefs.customTheme;
         _translationBlockStyle = prefs.translationBlockStyle;
+        _translationTypography = prefs.translationTypography;
         _statusBarMode = prefs.statusBarMode;
         _topInfoPlacement = prefs.topInfoPlacement;
         _bottomInfoLayout = prefs.bottomInfoLayout;
@@ -337,6 +345,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         .listen((items) {
       if (!mounted) return;
       setState(() => _bookmarks = items);
+    });
+    _glossarySub = widget.glossaryRepository
+        .watchForBook(widget.book.id)
+        .listen((items) {
+      if (!mounted) return;
+      setState(() => _bookGlossaryTerms = items);
     });
   }
 
@@ -387,6 +401,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _prefsSub?.cancel();
     _highlightsSub?.cancel();
     _bookmarksSub?.cancel();
+    _glossarySub?.cancel();
     _systemStatusTimer?.cancel();
     _systemStatus.dispose();
     _scrollProgress.dispose();
@@ -497,16 +512,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _chapterStart = starts;
       _totalBlocks = acc;
       _scrollProgressIndex = ScrollProgressIndex.fromDocument(doc, starts);
-      _tocHeadingBlocks.clear();
-      for (final globalIdx in collectTocHeadingGlobalBlocks(doc, starts)) {
-        final (chIdx, blkIdx) = _factorizeIndex(globalIdx);
-        if (chIdx >= 0 &&
-            chIdx < doc.chapters.length &&
-            blkIdx >= 0 &&
-            blkIdx < doc.chapters[chIdx].blocks.length) {
-          _tocHeadingBlocks.add(doc.chapters[chIdx].blocks[blkIdx]);
-        }
-      }
       _tocLikeChapterByHref.clear();
       for (final chapter in doc.chapters) {
         _tocLikeChapterByHref[chapter.href] = isTocLikeChapter(chapter);
@@ -1013,10 +1018,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           .clamp(visibleTopInPage, _lastPagingHeight);
     }
     final theme = Theme.of(context);
-    final translationStyle = theme.textTheme.bodyMedium!.copyWith(
-      height: 1.6,
-      fontFamily: _readerFontFamily,
-    );
+    final translationStyle = _translationBaseStyle(theme);
     return captureVisiblePagedLocator(
       page: page,
       chapterIndex: _chapterIndex,
@@ -3613,6 +3615,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getBottomInfoLayout(),
         widget.repository.getScrollInfoMode(),
         widget.repository.getSuppressShortLinks(),
+        widget.repository.getTranslationTypography(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -3638,6 +3641,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _bottomInfoLayout = values[21] as BottomInfoLayout;
         _scrollInfoMode = values[22] as ScrollInfoMode;
         _suppressShortLinks = values[23] as bool;
+        _translationTypography = values[24] as TranslationTypographyConfig;
         _interactionLoaded = true;
       });
       _applySystemUiMode();
@@ -4139,6 +4143,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         context: context,
         isScrollControlled: true,
         isDismissible: true,
+        showDragHandle: true,
         builder: (context) => StatefulBuilder(
           builder: (context, setSheetState) {
             return SizedBox(
@@ -4146,16 +4151,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               child: SafeArea(
                 child: Column(
                   children: [
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: IconButton(
-                        tooltip: '返回',
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
                       child: ReaderSettingsSegmentedBar(
                         selected: settingsSection,
                         onChanged: (section) =>
@@ -4366,6 +4363,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                 await widget.repository
                                     .setTranslationBlockStyle(style);
                               },
+                              translationTypography: _translationTypography,
+                              onTranslationTypographyChanged: (config) async {
+                                setState(
+                                  () => _translationTypography = config,
+                                );
+                                setSheetState(() {});
+                                await widget.repository
+                                    .setTranslationTypography(config);
+                              },
+                              bodyFontSize: _fontSize,
+                              bodyFontFamily: _readerFontFamily,
+                              bodyIndentEm: _typography.firstLineIndentMode ==
+                                      FirstLineIndentMode.custom
+                                  ? _typography.firstLineIndentEm
+                                  : _typography.firstLineIndentFallbackEm,
                               onClearBookCache: () async {
                                 await widget.translationService
                                     .clearBookCache(widget.book.id);
@@ -5332,6 +5344,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                               theme: theme,
                               translation: cellTr,
                               translationKey: cellKey,
+                              sourceBlock: block,
                               topMargin: hasSliceText ? 6.0 : 0.0,
                               onRetranslate: () => unawaited(
                                 _retranslate(
@@ -5450,8 +5463,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               theme: theme,
               text: translation,
               translationKey: locator.encode(),
-              margin: const EdgeInsets.only(top: 6),
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              sourceBlock: block,
+              margin: _translationTypography.scrollMargin,
+              padding: _translationTypography.boxPadding(),
               onRetranslate: () => unawaited(_retranslate(locator, block.text)),
             ),
           if (busy && showBusy && translation == null)
@@ -5534,6 +5548,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             inlines: block.inlines,
             boldFontWeight: _typography.effectiveBoldFontWeight,
             boldFontVariations: _typography.effectiveBoldFontVariations,
+            preserveFirstLetterStyle: _preserveFirstLetterStyle,
           )
         : candidateJoined;
     final hasHyphens = displayJoined != rawJoined;
@@ -5570,6 +5585,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final spans = <InlineSpan>[
       ?indentSpan,
     ];
+    final isHeading = block.type == EpubBlockType.heading;
     for (final entry in visibleRuns) {
       final inline = entry.inline;
       final runText = entry.text;
@@ -5579,19 +5595,30 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       )
           ? inline.href
           : null;
+      final runBold = !isHeading &&
+          inline.effectiveBold(
+            preserveFirstLetter: _preserveFirstLetterStyle,
+          );
+      final runScale = isHeading
+          ? 1.0
+          : inline.effectiveFontScale(
+              preserveFirstLetter: _preserveFirstLetterStyle,
+            );
       if (href == null) {
         spans.add(
           TextSpan(
             text: runText,
             style: TextStyle(
               fontWeight:
-                  inline.bold ? _typography.effectiveBoldFontWeight : null,
+                  runBold ? _typography.effectiveBoldFontWeight : null,
               fontVariations:
-                  inline.bold ? _typography.effectiveBoldFontVariations : null,
+                  runBold ? _typography.effectiveBoldFontVariations : null,
               fontStyle: inline.italic ? FontStyle.italic : null,
               decoration:
                   inline.underline ? TextDecoration.underline : null,
-              fontSize: (base?.fontSize ?? _fontSize) * inline.fontScale,
+              fontSize: isHeading
+                  ? base?.fontSize
+                  : (base?.fontSize ?? _fontSize) * runScale,
             ),
           ),
         );
@@ -5618,11 +5645,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             color: theme.colorScheme.primary,
             decoration: TextDecoration.underline,
             fontWeight:
-                inline.bold ? _typography.effectiveBoldFontWeight : null,
+                runBold ? _typography.effectiveBoldFontWeight : null,
             fontVariations:
-                inline.bold ? _typography.effectiveBoldFontVariations : null,
+                runBold ? _typography.effectiveBoldFontVariations : null,
             fontStyle: inline.italic ? FontStyle.italic : null,
-            fontSize: (base?.fontSize ?? _fontSize) * inline.fontScale,
+            fontSize: isHeading
+                ? base?.fontSize
+                : (base?.fontSize ?? _fontSize) * runScale,
           ),
         ),
       );
@@ -5780,6 +5809,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           height.round(),
           _keepTogether,
           _typography.hashCode,
+          _translationTypography.hashCode,
           _hyphenator != null,
           doc.chapters.length,
           identityHashCode(_scrollProgressIndex),
@@ -6101,7 +6131,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         block,
         _typography.alignMode,
         headingAlignMode: _typography.headingAlignMode,
-        isTocHeadingBlock: _tocHeadingBlocks.contains(block),
       );
 
   bool _shouldHyphenateBlock(EpubBlock block) {
@@ -6138,16 +6167,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       firstLineIndentEm: _indentEmForBlock(block),
       boldFontWeight: _typography.effectiveBoldFontWeight,
       boldFontVariations: _typography.effectiveBoldFontVariations,
+      preserveFirstLetterStyle: _preserveFirstLetterStyle,
     );
   }
 
   String? get _readerFontFamily => _typography.fontFamily.fontFamily;
 
-  double _indentEmForBlock(EpubBlock block) => resolveBlockIndentEm(
-        block,
-        _typography,
-        isTocHeadingBlock: _tocHeadingBlocks.contains(block),
-      );
+  bool get _preserveFirstLetterStyle =>
+      _typography.firstLetterMode == FirstLetterMode.followBook;
+
+  double _indentEmForBlock(EpubBlock block) =>
+      resolveBlockIndentEm(block, _typography);
 
   double _paragraphSpacingForBlock(EpubBlock block) {
     if (block.type == EpubBlockType.paragraph) {
@@ -6202,6 +6232,156 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return scaled;
   }
 
+  TextStyle _translationBaseStyle(
+    ThemeData theme, {
+    EpubBlock? sourceBlock,
+  }) {
+    final base = (theme.textTheme.bodyMedium ?? const TextStyle()).copyWith(
+      fontSize: _translationTypography.resolveFontSize(_fontSize),
+      height: _translationTypography.lineHeight,
+      fontFamily: _translationTypography.resolveFontFamily(_readerFontFamily),
+      fontWeight: _typography.effectiveTextFontWeight,
+      fontVariations: _typography.effectiveTextFontVariations,
+    );
+    if (!_translationTypography.inheritSourceFormat || sourceBlock == null) {
+      return base;
+    }
+    final inherited = detectWholeBlockStyle(sourceBlock);
+    return base.copyWith(
+      fontStyle: inherited.italic ? FontStyle.italic : null,
+      fontWeight: inherited.bold ? _typography.effectiveBoldFontWeight : null,
+      fontVariations:
+          inherited.bold ? _typography.effectiveBoldFontVariations : null,
+      decoration: inherited.underline ? TextDecoration.underline : null,
+    );
+  }
+
+  double _translationIndentEm({EpubBlock? sourceBlock}) {
+    final bodyIndent = sourceBlock != null
+        ? _indentEmForBlock(sourceBlock)
+        : (_typography.firstLineIndentMode == FirstLineIndentMode.custom
+            ? _typography.firstLineIndentEm
+            : _typography.firstLineIndentFallbackEm);
+    return _translationTypography.resolveIndentEm(bodyIndent);
+  }
+
+  Future<void> _showTranslationTermCard(GlossaryTerm term) async {
+    await _withToolbarPinned(
+      () => showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (sheetContext) {
+          final sheetTheme = Theme.of(sheetContext);
+          final attrs = term.visibleAttributes;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${term.source} → ${term.target}',
+                          style: sheetTheme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                        ),
+                        onPressed: () {
+                          Navigator.of(sheetContext).pop();
+                          unawaited(
+                            _addGlossaryEntry(term.source, term, term.target),
+                          );
+                        },
+                        icon: const Icon(Icons.edit_outlined, size: 16),
+                        label: const Text('快捷编辑'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: sheetTheme.colorScheme.secondaryContainer,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          term.typeLabel,
+                          style: sheetTheme.textTheme.labelSmall?.copyWith(
+                            color: sheetTheme.colorScheme.onSecondaryContainer,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '作用域：${term.scopeLabel}${term.caseSensitive ? ' · 区分大小写' : ''}',
+                        style: sheetTheme.textTheme.bodySmall?.copyWith(
+                          color: sheetTheme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (attrs.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final attr in attrs)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: sheetTheme
+                                  .colorScheme.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              '${attributeLabelFor(attr.key)}：${attr.value}',
+                              style: sheetTheme.textTheme.bodySmall,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (term.note.trim().isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      term.note.trim(),
+                      style: sheetTheme.textTheme.bodyMedium,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   List<ChapterPage> _paginateChapter(
     EpubChapter chapter,
     ThemeData theme,
@@ -6224,12 +6404,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         }
       }
     }
-    final translationStyle = theme.textTheme.bodyMedium!.copyWith(
-      height: 1.6,
-      fontFamily: _readerFontFamily,
-      fontWeight: _typography.effectiveTextFontWeight,
-      fontVariations: _typography.effectiveTextFontVariations,
-    );
+    final translationStyle = _translationBaseStyle(theme);
     final pageBreakBlocks = _scrollProgressIndex
             ?.localPageBreakBlocksForChapter(chapter.index, _chapterStart) ??
         const <int>{};
@@ -6250,6 +6425,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       boldFontVariations: _typography.effectiveBoldFontVariations,
       keepTranslationTogether: _keepTogether,
       pageBreakBeforeBlocks: pageBreakBlocks,
+      preserveFirstLetterStyle: _preserveFirstLetterStyle,
+      translationHorizontalOverhead:
+          _translationTypography.pagedHorizontalOverhead,
+      translationVerticalOverhead:
+          _translationTypography.pagedVerticalOverhead,
+      translationIndentEm: _translationIndentEm(),
+      translationStyleForBlock: (b, _) =>
+          _translationBaseStyle(theme, sourceBlock: b),
     );
   }
 
@@ -6372,6 +6555,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     required ThemeData theme,
     required String text,
     required String translationKey,
+    EpubBlock? sourceBlock,
     required EdgeInsetsGeometry margin,
     required EdgeInsetsGeometry padding,
     required VoidCallback onRetranslate,
@@ -6379,9 +6563,36 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }) {
     final colors =
         theme.extension<AnchorColors>() ?? _effectiveAnchorColors(context);
-    final baseStyle = (theme.textTheme.bodyMedium ?? const TextStyle()).copyWith(
-      height: 1.6,
-      fontFamily: _readerFontFamily,
+    final baseStyle = _translationBaseStyle(theme);
+    final resolvedStyle = buildTranslationTextStyle(
+      style: _translationBlockStyle,
+      baseStyle: baseStyle,
+      colors: colors,
+    );
+    final indentEm = compact
+        ? 0.0
+        : _translationIndentEm(sourceBlock: sourceBlock);
+    final formatSpans =
+        (_translationTypography.inheritSourceFormat && sourceBlock != null)
+            ? resolveTranslationFormatSpans(
+                sourceBlock: sourceBlock,
+                translationText: text,
+                activeTerms: _bookGlossaryTerms,
+              )
+            : const <TranslationFormatSpan>[];
+    final matches =
+        _translationTypography.glossaryHighlightStyle ==
+                GlossaryHighlightStyle.off
+            ? const <TranslationTermMatch>[]
+            : findTranslationTermMatches(
+                translationText: text,
+                sourceText: sourceBlock?.text ?? '',
+                activeTerms: _bookGlossaryTerms,
+              );
+    final segments = mergeTranslationSegments(
+      translationText: text,
+      formatSpans: formatSpans,
+      termMatches: matches,
     );
     return Container(
       width: double.infinity,
@@ -6398,11 +6609,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         children: [
           _TranslationText(
             text: text,
-            style: buildTranslationTextStyle(
-              style: _translationBlockStyle,
-              baseStyle: baseStyle,
-              colors: colors,
-            ),
+            style: resolvedStyle,
+            indentEm: indentEm,
+            segments: segments,
+            highlightStyle: _translationTypography.glossaryHighlightStyle,
+            brandColor: colors.brand,
+            isDark: colors.isDark,
+            boldFontWeight: _typography.effectiveBoldFontWeight,
+            boldFontVariations: _typography.effectiveBoldFontVariations,
             onTap: () {
               if (_activeLookupSnapshot != null) {
                 _closeLookupPopup();
@@ -6417,6 +6631,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               }
               onRetranslate();
             },
+            onTermTap: (term) => unawaited(_showTranslationTermCard(term)),
           ),
           if (_retranslateBusy.contains(translationKey))
             const Padding(
@@ -6432,6 +6647,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     required ThemeData theme,
     required String translation,
     required String translationKey,
+    EpubBlock? sourceBlock,
     required VoidCallback onRetranslate,
     double topMargin = 6.0,
   }) {
@@ -6439,8 +6655,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       theme: theme,
       text: translation,
       translationKey: translationKey,
+      sourceBlock: sourceBlock,
       margin: EdgeInsets.only(top: topMargin),
-      padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
+      padding: _translationTypography.boxPadding(compact: true),
       onRetranslate: onRetranslate,
       compact: true,
     );
@@ -6453,8 +6670,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         theme: theme,
         text: entry.text,
         translationKey: 'canvas:${chapter.index}:${entry.index}',
-        margin: const EdgeInsets.only(top: 4, bottom: 10),
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        sourceBlock: entry.block,
+        margin: _translationTypography.pagedMargin,
+        padding: _translationTypography.boxPadding(),
         onRetranslate: () => unawaited(
           _retranslate(
             EpubLocator(chapter: chapter.index, paragraph: entry.index),
@@ -6561,29 +6779,153 @@ class _EntryOverlay extends StatelessWidget {
 }
 
 
-class _TranslationText extends StatelessWidget {
+class _TranslationText extends StatefulWidget {
   const _TranslationText({
     required this.text,
     required this.style,
     required this.onTap,
+    this.indentEm = 0.0,
+    this.segments = const <TranslationRenderSegment>[],
+    this.highlightStyle = GlossaryHighlightStyle.off,
+    this.brandColor = const Color(0xFF4F6D7A),
+    this.isDark = false,
+    this.boldFontWeight = FontWeight.bold,
+    this.boldFontVariations,
+    this.onTermTap,
   });
 
   final String text;
-  final TextStyle? style;
+  final TextStyle style;
+  final double indentEm;
+  final List<TranslationRenderSegment> segments;
+  final GlossaryHighlightStyle highlightStyle;
+  final Color brandColor;
+  final bool isDark;
+  final FontWeight boldFontWeight;
+  final List<FontVariation>? boldFontVariations;
   final VoidCallback onTap;
+  final ValueChanged<GlossaryTerm>? onTermTap;
+
+  @override
+  State<_TranslationText> createState() => _TranslationTextState();
+}
+
+class _TranslationTextState extends State<_TranslationText> {
+  final Map<int, TapGestureRecognizer> _recognizers =
+      <int, TapGestureRecognizer>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _syncRecognizers();
+  }
+
+  @override
+  void didUpdateWidget(_TranslationText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text ||
+        !listEquals(oldWidget.segments, widget.segments) ||
+        oldWidget.highlightStyle != widget.highlightStyle ||
+        (oldWidget.onTermTap == null) != (widget.onTermTap == null)) {
+      _syncRecognizers();
+    }
+  }
+
+  void _disposeRecognizers() {
+    for (final recognizer in _recognizers.values) {
+      recognizer.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  void _syncRecognizers() {
+    _disposeRecognizers();
+    if (widget.onTermTap == null ||
+        widget.highlightStyle == GlossaryHighlightStyle.off) {
+      return;
+    }
+    for (var i = 0; i < widget.segments.length; i++) {
+      final term = widget.segments[i].term;
+      if (term == null) continue;
+      _recognizers[i] = TapGestureRecognizer()
+        ..onTap = () => widget.onTermTap?.call(term);
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final fontSize = widget.style.fontSize ?? 14.0;
+    final indentSpan = buildFirstLineIndentSpan(widget.indentEm, fontSize);
+    final hasRichSegments = widget.segments.any(
+      (s) =>
+          !s.flags.isEmpty ||
+          (s.term != null &&
+              widget.highlightStyle != GlossaryHighlightStyle.off),
+    );
+
+    Widget child;
+    if (!hasRichSegments && indentSpan == null) {
+      child = Text(widget.text, style: widget.style);
+    } else if (!hasRichSegments) {
+      child = Text.rich(
+        TextSpan(
+          style: widget.style,
+          children: [indentSpan!, TextSpan(text: widget.text)],
+        ),
+      );
+    } else {
+      final spans = <InlineSpan>[?indentSpan];
+      for (var i = 0; i < widget.segments.length; i++) {
+        final seg = widget.segments[i];
+        if (seg.start >= seg.end || seg.end > widget.text.length) continue;
+        final segText = widget.text.substring(seg.start, seg.end);
+        var segStyle = widget.style;
+        if (!seg.flags.isEmpty) {
+          segStyle = segStyle.copyWith(
+            fontStyle: seg.flags.italic ? FontStyle.italic : null,
+            fontWeight: seg.flags.bold ? widget.boldFontWeight : null,
+            fontVariations: seg.flags.bold ? widget.boldFontVariations : null,
+            decoration: seg.flags.underline ? TextDecoration.underline : null,
+          );
+        }
+        final hasTermHighlight = seg.term != null &&
+            widget.highlightStyle != GlossaryHighlightStyle.off;
+        if (hasTermHighlight) {
+          segStyle = buildGlossaryHighlightTextStyle(
+            highlightStyle: widget.highlightStyle,
+            baseStyle: segStyle,
+            brandColor: widget.brandColor,
+            isDark: widget.isDark,
+          );
+        }
+        final recognizer = hasTermHighlight ? _recognizers[i] : null;
+        spans.add(
+          TextSpan(
+            text: segText,
+            style: segStyle,
+            recognizer: recognizer,
+          ),
+        );
+      }
+      child = Text.rich(TextSpan(style: widget.style, children: spans));
+    }
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: onTap,
+      onTap: widget.onTap,
       onLongPress: () {
-        if (text.trim().isEmpty) return;
-        unawaited(Clipboard.setData(ClipboardData(text: text)));
+        if (widget.text.trim().isEmpty) return;
+        unawaited(Clipboard.setData(ClipboardData(text: widget.text)));
         HapticFeedback.selectionClick();
         showAppToast(context, '译文已复制');
       },
-      child: Text(text, style: style),
+      child: child,
     );
   }
 }

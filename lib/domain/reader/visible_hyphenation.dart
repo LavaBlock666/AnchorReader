@@ -28,6 +28,7 @@ String materializeVisibleHyphens({
   List<EpubInline> inlines = const <EpubInline>[],
   FontWeight boldFontWeight = FontWeight.bold,
   List<FontVariation>? boldFontVariations,
+  bool preserveFirstLetterStyle = true,
 }) {
   if (!candidateText.contains(softHyphen) ||
       !maxWidth.isFinite ||
@@ -39,7 +40,14 @@ String materializeVisibleHyphens({
       ? 0
       : Object.hashAll(
           inlines.map(
-            (i) => Object.hash(i.text.length, i.bold, i.italic, i.fontScale),
+            (i) => Object.hash(
+              i.text.length,
+              i.effectiveBold(preserveFirstLetter: preserveFirstLetterStyle),
+              i.italic,
+              i.effectiveFontScale(
+                preserveFirstLetter: preserveFirstLetterStyle,
+              ),
+            ),
           ),
         );
   final cacheKey = Object.hash(
@@ -54,6 +62,7 @@ String materializeVisibleHyphens({
     textAlign,
     firstLineIndentEm,
     boldFontWeight,
+    preserveFirstLetterStyle,
     inlineSig,
   ).toString();
   final cached = _visibleHyphenCache.remove(cacheKey);
@@ -86,6 +95,7 @@ String materializeVisibleHyphens({
           inlines: inlines,
           boldFontWeight: boldFontWeight,
           boldFontVariations: boldFontVariations,
+          preserveFirstLetterStyle: preserveFirstLetterStyle,
         );
         painter = TextPainter(
           text: built,
@@ -135,6 +145,7 @@ String materializeVisibleHyphens({
         boldFontWeight: boldFontWeight,
         boldFontVariations: boldFontVariations,
         indentPlaceholder: lineIdx == 0 ? placeholders : const [],
+        preserveFirstLetterStyle: preserveFirstLetterStyle,
       )) {
         var prev = _findPreviousSoftHyphenInWord(working, dStart, chosenIdx);
         while (prev != null) {
@@ -149,6 +160,7 @@ String materializeVisibleHyphens({
             boldFontWeight: boldFontWeight,
             boldFontVariations: boldFontVariations,
             indentPlaceholder: lineIdx == 0 ? placeholders : const [],
+            preserveFirstLetterStyle: preserveFirstLetterStyle,
           )) {
             chosenIdx = prev;
             break;
@@ -226,6 +238,7 @@ bool _lineWithHyphenFits({
   required FontWeight boldFontWeight,
   required List<FontVariation>? boldFontVariations,
   required List<PlaceholderDimensions> indentPlaceholder,
+  required bool preserveFirstLetterStyle,
 }) {
   final origLineStart = displayOffsetToOriginal(working, lineStart);
   final origBreakEnd = displayOffsetToOriginal(working, breakIdx);
@@ -261,15 +274,21 @@ bool _lineWithHyphenFits({
       if (origBreakEnd <= cursor) {
         runText = '$runText-';
       }
+      final runBold = inline.effectiveBold(
+        preserveFirstLetter: preserveFirstLetterStyle,
+      );
+      final runScale = inline.effectiveFontScale(
+        preserveFirstLetter: preserveFirstLetterStyle,
+      );
       children.add(
         TextSpan(
           text: runText,
           style: TextStyle(
-            fontWeight: inline.bold ? boldFontWeight : null,
-            fontVariations: inline.bold ? boldFontVariations : null,
+            fontWeight: runBold ? boldFontWeight : null,
+            fontVariations: runBold ? boldFontVariations : null,
             fontStyle: inline.italic ? FontStyle.italic : null,
             decoration: inline.underline ? TextDecoration.underline : null,
-            fontSize: (style.fontSize ?? 18) * inline.fontScale,
+            fontSize: (style.fontSize ?? 18) * runScale,
           ),
         ),
       );
@@ -299,6 +318,7 @@ TextSpan _buildSpan({
   required List<EpubInline> inlines,
   required FontWeight boldFontWeight,
   required List<FontVariation>? boldFontVariations,
+  required bool preserveFirstLetterStyle,
 }) {
   final fontSize = style.fontSize ?? 18.0;
   final indentSpan = buildFirstLineIndentSpan(firstLineIndentEm, fontSize);
@@ -321,15 +341,21 @@ TextSpan _buildSpan({
     final runText = hasMarkers
         ? sliceDisplayByOriginalRange(displayText, runStart, cursor)
         : inline.text;
+    final runBold = inline.effectiveBold(
+      preserveFirstLetter: preserveFirstLetterStyle,
+    );
+    final runScale = inline.effectiveFontScale(
+      preserveFirstLetter: preserveFirstLetterStyle,
+    );
     children.add(
       TextSpan(
         text: runText,
         style: TextStyle(
-          fontWeight: inline.bold ? boldFontWeight : null,
-          fontVariations: inline.bold ? boldFontVariations : null,
+          fontWeight: runBold ? boldFontWeight : null,
+          fontVariations: runBold ? boldFontVariations : null,
           fontStyle: inline.italic ? FontStyle.italic : null,
           decoration: inline.underline ? TextDecoration.underline : null,
-          fontSize: fontSize * inline.fontScale,
+          fontSize: fontSize * runScale,
         ),
       ),
     );

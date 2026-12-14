@@ -147,6 +147,23 @@ class _TypographyControlsState extends State<TypographyControls> {
           onChanged: (value) =>
               _commit(_draft.copyWith(headingAlignMode: value)),
         ),
+        const SizedBox(height: 6),
+        SettingDropdownRow<FirstLetterMode>(
+          label: '章首首字母样式',
+          value: _draft.firstLetterMode,
+          items: const [
+            DropdownMenuItem(
+              value: FirstLetterMode.followBook,
+              child: Text('跟随原书'),
+            ),
+            DropdownMenuItem(
+              value: FirstLetterMode.normal,
+              child: Text('还原普通首字'),
+            ),
+          ],
+          onChanged: (value) =>
+              _commit(_draft.copyWith(firstLetterMode: value)),
+        ),
         const SizedBox(height: 8),
         _slider(
           context,

@@ -8,6 +8,7 @@ import '../../data/services/lookup_token_rules_store.dart';
 import '../../data/services/model_manager.dart';
 import '../../domain/notes/unified_note.dart';
 import '../../domain/reader/reader_preferences.dart';
+import '../../domain/reader/typography_settings.dart';
 import '../../domain/theme/app_theme_config.dart';
 import 'custom_theme_editor_page.dart';
 import 'lookup_token_rules_editor_page.dart';
@@ -261,6 +262,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           onDoubleTapActionChanged: repo.setDoubleTapAction,
           translationBlockStyle: prefs.translationBlockStyle,
           onTranslationBlockStyleChanged: repo.setTranslationBlockStyle,
+          translationTypography: prefs.translationTypography,
+          onTranslationTypographyChanged: repo.setTranslationTypography,
+          bodyFontSize: prefs.fontSize,
+          bodyFontFamily: prefs.typography.fontFamily.fontFamily,
+          bodyIndentEm:
+              prefs.typography.firstLineIndentMode == FirstLineIndentMode.custom
+                  ? prefs.typography.firstLineIndentEm
+                  : prefs.typography.firstLineIndentFallbackEm,
         ),
         const SizedBox(height: 12),
         Align(

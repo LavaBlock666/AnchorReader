@@ -8,6 +8,7 @@ import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
 
 import '../../domain/reader/epub_document.dart';
+import '../../domain/reader/scroll_chapter_progress.dart';
 
 class EpubMetadata {
   const EpubMetadata({required this.title, required this.author});
@@ -707,7 +708,8 @@ class EpubParserService {
     if (toc.isEmpty && ncxPath.isNotEmpty) {
       _parseNcx(readText(ncxPath), ncxPath, chapterByPath, aliases, toc);
     }
-    if (toc.isEmpty) {
+    final hasExplicitToc = toc.isNotEmpty;
+    if (!hasExplicitToc) {
       for (final chapter in chapters) {
         toc.add(EpubTocEntry(title: chapter.title, chapter: chapter.index));
       }
@@ -783,13 +785,24 @@ class EpubParserService {
       ..clear()
       ..addAll(collapsed);
 
-    return EpubDocument(
+    final rawDoc = EpubDocument(
       title: title.isEmpty ? '未命名' : title,
       author: author,
       chapters: chapters,
       toc: toc,
       aliases: aliases,
     );
+    final promotedChapters =
+        hasExplicitToc ? promoteTocHeadingBlocks(rawDoc) : chapters;
+    return identical(promotedChapters, chapters)
+        ? rawDoc
+        : EpubDocument(
+            title: rawDoc.title,
+            author: rawDoc.author,
+            chapters: promotedChapters,
+            toc: rawDoc.toc,
+            aliases: rawDoc.aliases,
+          );
   }
 
   List<EpubBlock> _extractBlocks(
@@ -1267,6 +1280,11 @@ class EpubParserService {
       inlines,
       preserveWhitespace: preserveWhitespace,
     );
+    if (type == EpubBlockType.paragraph &&
+        !preserveWhitespace &&
+        inlines.isNotEmpty) {
+      _applyFirstLetterStyle(element, inlines, css);
+    }
     final text = inlines.map((i) => i.text).join();
     final align = (style['text-align'] ?? element.getAttribute('align') ?? '')
         .toLowerCase();
@@ -1313,6 +1331,9 @@ class EpubParserService {
           italic: first.italic,
           underline: first.underline,
           fontScale: first.fontScale,
+          isFirstLetter: first.isFirstLetter,
+          firstLetterBold: first.firstLetterBold,
+          firstLetterScale: first.firstLetterScale,
         );
       }
       break;
@@ -1333,9 +1354,162 @@ class EpubParserService {
           italic: last.italic,
           underline: last.underline,
           fontScale: last.fontScale,
+          isFirstLetter: last.isFirstLetter,
+          firstLetterBold: last.firstLetterBold,
+          firstLetterScale: last.firstLetterScale,
         );
       }
       break;
+    }
+  }
+
+  static const Set<String> _firstLetterSpanClasses = {
+    'dropcap',
+    'drop-cap',
+    'drop_cap',
+    'stickupcap',
+    'stickup-cap',
+    'first-letter',
+    'first_letter',
+    'firstletter',
+    'initial',
+    'lettrine',
+    'cap',
+  };
+
+  bool _hasFirstLetterClass(XmlElement element) {
+    final cls = (element.getAttribute('class') ?? '').trim().toLowerCase();
+    if (cls.isEmpty) return false;
+    for (final token in cls.split(RegExp(r'\s+'))) {
+      if (_firstLetterSpanClasses.contains(token)) return true;
+    }
+    return false;
+  }
+
+  static const Set<int> _openingQuoteCodePoints = {
+    0x22, // "
+    0x27, // '
+    0x28, // (
+    0x5B, // [
+    0xAB, // «
+    0xA1, // ¡
+    0xBF, // ¿
+    0x2018, // ‘
+    0x201C, // “
+    0x300A, // 《
+    0x300C, // 「
+    0x300E, // 『
+  };
+
+  int _firstLetterClusterLength(String text) {
+    if (text.isEmpty) return 0;
+    var index = 0;
+    while (index < text.length) {
+      final code = text.codeUnitAt(index);
+      final isHigh = code >= 0xD800 && code <= 0xDBFF && index + 1 < text.length;
+      final step = isHigh ? 2 : 1;
+      final cp = isHigh ? text.substring(index, index + 2).runes.first : code;
+      if (_openingQuoteCodePoints.contains(cp)) {
+        index += step;
+        continue;
+      }
+      // Include one main character (surrogate-pair aware).
+      return (index + step).clamp(1, text.length);
+    }
+    return text.length;
+  }
+
+  void _applyFirstLetterStyle(
+    XmlElement element,
+    List<EpubInline> inlines,
+    List<_CssRule> css,
+  ) {
+    if (inlines.isEmpty) return;
+
+    final fl = _firstLetterStyleOf(element, css);
+    if (fl.isNotEmpty) {
+      final rawSize = fl['font-size']?.trim().toLowerCase();
+      final double scale;
+      if (rawSize == null ||
+          rawSize.isEmpty ||
+          rawSize == 'inherit' ||
+          rawSize == 'initial' ||
+          rawSize == 'normal' ||
+          rawSize == 'unset') {
+        scale = 1.0;
+      } else {
+        scale = _fontScale(rawSize);
+      }
+
+      final rawWeight = fl['font-weight']?.trim().toLowerCase();
+      final bool flBold;
+      if (rawWeight == null ||
+          rawWeight.isEmpty ||
+          rawWeight == 'normal' ||
+          rawWeight == 'inherit' ||
+          rawWeight == 'initial' ||
+          rawWeight == 'unset') {
+        flBold = false;
+      } else {
+        flBold =
+            rawWeight == 'bold' || (int.tryParse(rawWeight) ?? 0) >= 600;
+      }
+      final flItalic = fl['font-style']?.trim().toLowerCase() == 'italic';
+
+      if (scale > 1.05 || flBold) {
+        final first = inlines.first;
+        final clusterLen = _firstLetterClusterLength(first.text);
+        if (clusterLen > 0) {
+          final cluster = first.text.substring(0, clusterLen);
+          final remainder = first.text.substring(clusterLen);
+          final firstRun = EpubInline(
+            text: cluster,
+            href: first.href,
+            bold: first.bold,
+            italic: first.italic || flItalic,
+            underline: first.underline,
+            fontScale: first.fontScale,
+            isFirstLetter: true,
+            firstLetterBold: flBold,
+            firstLetterScale: scale > 1.05 ? scale.clamp(1.0, 2.5) : 1.0,
+          );
+          if (remainder.isEmpty) {
+            inlines[0] = firstRun;
+          } else {
+            inlines[0] = firstRun;
+            inlines.insert(
+              1,
+              EpubInline(
+                text: remainder,
+                href: first.href,
+                bold: first.bold,
+                italic: first.italic,
+                underline: first.underline,
+                fontScale: first.fontScale,
+              ),
+            );
+          }
+          return;
+        }
+      }
+    }
+
+    if (inlines.length >= 2 &&
+        !inlines.first.isFirstLetter &&
+        inlines.first.text.trim().length <= 2 &&
+        inlines.first.fontScale >= 1.25) {
+      final first = inlines.first;
+      inlines[0] = EpubInline(
+        text: first.text,
+        href: first.href,
+        bold: false,
+        italic: first.italic,
+        underline: first.underline,
+        fontScale: 1.0,
+        isFirstLetter: true,
+        firstLetterBold: first.bold,
+        firstLetterScale: first.fontScale.clamp(1.0, 2.5),
+      );
     }
   }
 
@@ -1400,16 +1574,52 @@ class EpubParserService {
             decoration.contains('underline');
         final childScale = scale * _fontScale(style['font-size']);
         final before = out.length;
-        _collectInlines(
-          child,
-          out,
-          css,
-          bold: childBold,
-          italic: childItalic,
-          underline: childUnderline,
-          scale: childScale,
-          preserveWhitespace: childPreserve,
-        );
+        final isInlineDropCapSpan = tag == 'span' &&
+            _hasFirstLetterClass(child) &&
+            out.every((r) => r.text.trim().isEmpty);
+        if (isInlineDropCapSpan &&
+            child.innerText.trim().isNotEmpty &&
+            child.innerText.trim().length <= 2) {
+          _collectInlines(
+            child,
+            out,
+            css,
+            bold: bold,
+            italic: childItalic,
+            underline: childUnderline,
+            scale: scale,
+            preserveWhitespace: childPreserve,
+          );
+          final dropBold = !bold &&
+              (weight == 'bold' || (int.tryParse(weight) ?? 400) >= 600);
+          final dropScale = _fontScale(style['font-size']);
+          for (var i = before; i < out.length; i++) {
+            final run = out[i];
+            out[i] = EpubInline(
+              text: run.text,
+              href: run.href,
+              bold: run.bold,
+              italic: run.italic,
+              underline: run.underline,
+              fontScale: run.fontScale,
+              isFirstLetter: true,
+              firstLetterBold: dropBold || run.firstLetterBold,
+              firstLetterScale:
+                  dropScale > 1.05 ? dropScale.clamp(1.0, 2.5) : run.firstLetterScale,
+            );
+          }
+        } else {
+          _collectInlines(
+            child,
+            out,
+            css,
+            bold: childBold,
+            italic: childItalic,
+            underline: childUnderline,
+            scale: childScale,
+            preserveWhitespace: childPreserve,
+          );
+        }
         final href =
             child.getAttribute('href') ?? child.getAttribute('xlink:href');
         if (href != null) {
@@ -1422,6 +1632,9 @@ class EpubParserService {
               italic: run.italic,
               underline: run.underline,
               fontScale: run.fontScale,
+              isFirstLetter: run.isFirstLetter,
+              firstLetterBold: run.firstLetterBold,
+              firstLetterScale: run.firstLetterScale,
             );
           }
         }
@@ -1514,18 +1727,30 @@ class EpubParserService {
       final declarations = _parseDeclarations(match.group(2)!);
       if (declarations.isEmpty) continue;
       for (final rawSelector in selectors.split(',')) {
-        final steps = _parseSelector(rawSelector.trim());
+        var trimmedSel = rawSelector.trim();
+        String? pseudoElement;
+        final flMatch = RegExp(
+          r'::?first-letter$',
+          caseSensitive: false,
+        ).firstMatch(trimmedSel);
+        if (flMatch != null) {
+          pseudoElement = 'first-letter';
+          trimmedSel = trimmedSel.substring(0, flMatch.start).trim();
+        }
+        final steps = _parseSelector(trimmedSel);
         if (steps == null || steps.isEmpty) continue;
         final specificity = steps.fold<int>(
-          0,
-          (sum, step) => sum + step.compound.specificity,
-        );
+              0,
+              (sum, step) => sum + step.compound.specificity,
+            ) +
+            (pseudoElement != null ? 1 : 0);
         rules.add(
           _CssRule(
             steps: steps,
             declarations: declarations,
             specificity: specificity,
             order: order++,
+            pseudoElement: pseudoElement,
           ),
         );
       }
@@ -1647,6 +1872,7 @@ class EpubParserService {
   ) {
     final matched = <_CssRule>[];
     for (final rule in css) {
+      if (rule.pseudoElement != null) continue;
       if (_matchesSelector(element, rule.steps)) {
         matched.add(rule);
       }
@@ -1662,6 +1888,30 @@ class EpubParserService {
     }
     final inline = element.getAttribute('style');
     if (inline != null) out.addAll(_parseDeclarations(inline));
+    return out;
+  }
+
+  Map<String, String> _firstLetterStyleOf(
+    XmlElement element,
+    List<_CssRule> css,
+  ) {
+    final matched = <_CssRule>[];
+    for (final rule in css) {
+      if (rule.pseudoElement != 'first-letter') continue;
+      if (_matchesSelector(element, rule.steps)) {
+        matched.add(rule);
+      }
+    }
+    if (matched.isEmpty) return const <String, String>{};
+    matched.sort((a, b) {
+      final spec = a.specificity.compareTo(b.specificity);
+      if (spec != 0) return spec;
+      return a.order.compareTo(b.order);
+    });
+    final out = <String, String>{};
+    for (final rule in matched) {
+      out.addAll(rule.declarations);
+    }
     return out;
   }
 
@@ -2295,12 +2545,14 @@ class _CssRule {
     required this.declarations,
     required this.specificity,
     required this.order,
+    this.pseudoElement,
   });
 
   final List<_CssSelectorStep> steps;
   final Map<String, String> declarations;
   final int specificity;
   final int order;
+  final String? pseudoElement;
 }
 
 

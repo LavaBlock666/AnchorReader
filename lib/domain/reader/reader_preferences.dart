@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../theme/app_theme_config.dart';
 import 'reader_display_config.dart';
 import 'translation_block_style.dart';
+import 'translation_typography.dart';
 import 'typography_settings.dart';
 
 /// 阅读器与首页「设置」共享的统一偏好快照。
@@ -12,6 +13,7 @@ class ReaderPreferences {
     this.themeId = defaultThemeId,
     this.customTheme = CustomThemeConfig.defaults,
     this.translationBlockStyle = TranslationBlockStyle.quote,
+    this.translationTypography = TranslationTypographyConfig.defaults,
     this.fontSize = 18.0,
     this.typography = TypographySettings.defaults,
     this.brightness = -1.0,
@@ -43,6 +45,7 @@ class ReaderPreferences {
   static const themeKey = 'reader.theme';
   static const customThemeKey = 'reader.custom_theme.v1';
   static const translationBlockStyleKey = 'reader.translation_block_style';
+  static const translationTypographyKey = 'reader.translation_typography.v1';
   static const fontSizeKey = 'reader.font_size';
   static const typographyKey = 'reader.typography.v1';
   static const brightnessKey = 'reader.brightness';
@@ -68,6 +71,7 @@ class ReaderPreferences {
   final String themeId;
   final CustomThemeConfig customTheme;
   final TranslationBlockStyle translationBlockStyle;
+  final TranslationTypographyConfig translationTypography;
   final double fontSize;
   final TypographySettings typography;
   final double brightness;
@@ -123,6 +127,9 @@ class ReaderPreferences {
       translationBlockStyle: TranslationBlockStyle.fromId(
         map[translationBlockStyleKey],
       ),
+      translationTypography: TranslationTypographyConfig.parse(
+        map[translationTypographyKey],
+      ),
       fontSize: fontSize,
       typography: TypographySettings.parse(map[typographyKey]),
       brightness: brightness,
@@ -151,6 +158,7 @@ class ReaderPreferences {
     String? themeId,
     CustomThemeConfig? customTheme,
     TranslationBlockStyle? translationBlockStyle,
+    TranslationTypographyConfig? translationTypography,
     double? fontSize,
     TypographySettings? typography,
     double? brightness,
@@ -178,6 +186,8 @@ class ReaderPreferences {
       customTheme: customTheme ?? this.customTheme,
       translationBlockStyle:
           translationBlockStyle ?? this.translationBlockStyle,
+      translationTypography:
+          translationTypography ?? this.translationTypography,
       fontSize: (fontSize ?? this.fontSize).clamp(16.0, 40.0).toDouble(),
       typography: typography ?? this.typography,
       brightness: (brightness ?? this.brightness).clamp(-1.0, 1.0).toDouble(),
@@ -217,6 +227,7 @@ class ReaderPreferences {
         other.themeId == themeId &&
         other.customTheme == customTheme &&
         other.translationBlockStyle == translationBlockStyle &&
+        other.translationTypography == translationTypography &&
         other.fontSize == fontSize &&
         other.typography == typography &&
         other.brightness == brightness &&
@@ -245,6 +256,7 @@ class ReaderPreferences {
         themeId,
         customTheme,
         translationBlockStyle,
+        translationTypography,
         fontSize,
         typography,
         brightness,

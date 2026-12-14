@@ -5,9 +5,11 @@ import '../../core/widgets/app_segmented_button.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/compact_option_row.dart';
 import '../../data/repositories/book_repository.dart';
+import '../../domain/reader/first_line_indent.dart';
 import '../../domain/reader/reader_display_config.dart';
 import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/translation_block_style.dart';
+import '../../domain/reader/translation_typography.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../../domain/theme/app_theme_config.dart';
 
@@ -502,6 +504,11 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
     required this.onDoubleTapActionChanged,
     this.translationBlockStyle = TranslationBlockStyle.quote,
     this.onTranslationBlockStyleChanged,
+    this.translationTypography = TranslationTypographyConfig.defaults,
+    this.onTranslationTypographyChanged,
+    this.bodyFontSize = 18.0,
+    this.bodyFontFamily,
+    this.bodyIndentEm = 0.0,
     this.onClearBookCache,
   });
 
@@ -515,6 +522,12 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
   final ValueChanged<String> onDoubleTapActionChanged;
   final TranslationBlockStyle translationBlockStyle;
   final ValueChanged<TranslationBlockStyle>? onTranslationBlockStyleChanged;
+  final TranslationTypographyConfig translationTypography;
+  final ValueChanged<TranslationTypographyConfig>?
+      onTranslationTypographyChanged;
+  final double bodyFontSize;
+  final String? bodyFontFamily;
+  final double bodyIndentEm;
   final VoidCallback? onClearBookCache;
 
   @override
@@ -525,6 +538,8 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
 class _ReaderTranslationSettingsSectionState
     extends State<ReaderTranslationSettingsSection> {
   late int _draftQueueSize;
+  late double _draftFontSizeScale;
+  late double _draftLineHeight;
 
   @override
   void initState() {
@@ -533,6 +548,8 @@ class _ReaderTranslationSettingsSectionState
       ReaderPreferences.minTranslationQueueSize,
       ReaderPreferences.maxTranslationQueueSize,
     );
+    _draftFontSizeScale = widget.translationTypography.fontSizeScale;
+    _draftLineHeight = widget.translationTypography.lineHeight;
   }
 
   @override
@@ -543,6 +560,10 @@ class _ReaderTranslationSettingsSectionState
         ReaderPreferences.minTranslationQueueSize,
         ReaderPreferences.maxTranslationQueueSize,
       );
+    }
+    if (oldWidget.translationTypography != widget.translationTypography) {
+      _draftFontSizeScale = widget.translationTypography.fontSizeScale;
+      _draftLineHeight = widget.translationTypography.lineHeight;
     }
   }
 
@@ -609,26 +630,162 @@ class _ReaderTranslationSettingsSectionState
           builder: (context) {
             final theme = Theme.of(context);
             final colors = AnchorColors.of(context);
+            final previewConfig = widget.translationTypography.copyWith(
+              fontSizeScale: _draftFontSizeScale,
+              lineHeight: _draftLineHeight,
+            );
+            final previewFontSize = previewConfig.resolveFontSize(
+              widget.bodyFontSize,
+            );
+            final previewTextStyle = buildTranslationTextStyle(
+              style: widget.translationBlockStyle,
+              baseStyle: (theme.textTheme.bodyMedium ?? const TextStyle())
+                  .copyWith(
+                    fontSize: previewFontSize,
+                    height: previewConfig.lineHeight,
+                    fontFamily: previewConfig.resolveFontFamily(
+                      widget.bodyFontFamily,
+                    ),
+                  ),
+              colors: colors,
+            );
+            final indentSpan = buildFirstLineIndentSpan(
+              previewConfig.resolveIndentEm(widget.bodyIndentEm),
+              previewFontSize,
+            );
+            final termStyle = buildGlossaryHighlightTextStyle(
+              highlightStyle: previewConfig.glossaryHighlightStyle,
+              baseStyle: previewTextStyle,
+              brandColor: colors.brand,
+              isDark: colors.isDark,
+            );
             return Container(
               width: double.infinity,
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              padding: previewConfig.boxPadding(),
               decoration: buildTranslationBlockDecoration(
                 style: widget.translationBlockStyle,
                 theme: theme,
                 colors: colors,
               ),
-              child: Text(
-                '译文样式预览：叫我以实玛利。',
-                style: buildTranslationTextStyle(
-                  style: widget.translationBlockStyle,
-                  baseStyle: (theme.textTheme.bodyMedium ?? const TextStyle())
-                      .copyWith(height: 1.5),
-                  colors: colors,
+              child: Text.rich(
+                TextSpan(
+                  style: previewTextStyle,
+                  children: [
+                    ?indentSpan,
+                    const TextSpan(text: '译文样式预览：叫我'),
+                    TextSpan(text: '以实玛利', style: termStyle),
+                    const TextSpan(text: '。'),
+                  ],
                 ),
               ),
             );
           },
         ),
+        if (widget.onTranslationTypographyChanged != null) ...[
+          const SettingsSectionHeader('译文排版'),
+          SettingDropdownRow<TranslationFontFamily>(
+            label: '译文字体',
+            value: widget.translationTypography.fontFamily,
+            items: [
+              for (final family in TranslationFontFamily.values)
+                DropdownMenuItem(
+                  value: family,
+                  child: Text(family.label),
+                ),
+            ],
+            onChanged: (value) => widget.onTranslationTypographyChanged?.call(
+              widget.translationTypography.copyWith(fontFamily: value),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text('译文字号比例：${(_draftFontSizeScale * 100).round()}%'),
+          Slider(
+            value: _draftFontSizeScale.clamp(0.80, 1.20),
+            min: 0.80,
+            max: 1.20,
+            divisions: 8,
+            onChanged: (value) => setState(
+              () => _draftFontSizeScale = (value * 20).round() / 20.0,
+            ),
+            onChangeEnd: (value) {
+              final snapped = (value * 20).round() / 20.0;
+              setState(() => _draftFontSizeScale = snapped);
+              widget.onTranslationTypographyChanged?.call(
+                widget.translationTypography.copyWith(fontSizeScale: snapped),
+              );
+            },
+          ),
+          Text('译文行距：${_draftLineHeight.toStringAsFixed(2)}'),
+          Slider(
+            value: _draftLineHeight.clamp(1.2, 2.2),
+            min: 1.2,
+            max: 2.2,
+            divisions: 20,
+            onChanged: (value) => setState(
+              () => _draftLineHeight = (value * 20).round() / 20.0,
+            ),
+            onChangeEnd: (value) {
+              final snapped = (value * 20).round() / 20.0;
+              setState(() => _draftLineHeight = snapped);
+              widget.onTranslationTypographyChanged?.call(
+                widget.translationTypography.copyWith(lineHeight: snapped),
+              );
+            },
+          ),
+          SettingDropdownRow<TranslationIndentMode>(
+            label: '译文首行缩进',
+            value: widget.translationTypography.indentMode,
+            items: [
+              for (final mode in TranslationIndentMode.values)
+                DropdownMenuItem(
+                  value: mode,
+                  child: Text(mode.label),
+                ),
+            ],
+            onChanged: (value) => widget.onTranslationTypographyChanged?.call(
+              widget.translationTypography.copyWith(indentMode: value),
+            ),
+          ),
+          const SizedBox(height: 10),
+          const Text('译文块内边距'),
+          const SizedBox(height: 6),
+          CompactOptionRow<TranslationPaddingPreset>(
+            items: [
+              for (final preset in TranslationPaddingPreset.values)
+                CompactOptionItem(value: preset, label: preset.label),
+            ],
+            selectedValue: widget.translationTypography.paddingPreset,
+            onSelected: (preset) => widget.onTranslationTypographyChanged?.call(
+              widget.translationTypography.copyWith(paddingPreset: preset),
+            ),
+          ),
+          const SettingsSectionHeader('译文增强'),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('继承原文样式'),
+            subtitle: const Text('原文整段、整句及斜体/粗体术语同步到译文'),
+            value: widget.translationTypography.inheritSourceFormat,
+            onChanged: (value) => widget.onTranslationTypographyChanged?.call(
+              widget.translationTypography.copyWith(inheritSourceFormat: value),
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text('译文术语高亮'),
+          const SizedBox(height: 6),
+          CompactOptionRow<GlossaryHighlightStyle>(
+            items: [
+              for (final highlight in GlossaryHighlightStyle.values)
+                CompactOptionItem(value: highlight, label: highlight.label),
+            ],
+            selectedValue: widget.translationTypography.glossaryHighlightStyle,
+            onSelected: (highlight) =>
+                widget.onTranslationTypographyChanged?.call(
+              widget.translationTypography.copyWith(
+                glossaryHighlightStyle: highlight,
+              ),
+            ),
+          ),
+        ],
         if (widget.onClearBookCache != null) ...[
           const Divider(),
           ListTile(

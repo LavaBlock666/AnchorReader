@@ -303,25 +303,41 @@ Set<int> collectTocHeadingGlobalBlocks(
   final result = <int>{};
   final total = chapterStarts.isEmpty ? 0 : chapterStarts.last;
   if (doc.chapters.isEmpty || total <= 0) return result;
+
+  ({int ch, int blk})? resolveGlobal(int g) {
+    if (g < 0 || g >= total) return null;
+    for (var ch = 0; ch < doc.chapters.length; ch++) {
+      final start = chapterStarts[ch];
+      final end = chapterStarts[ch + 1];
+      if (g >= start && g < end) {
+        return (ch: ch, blk: g - start);
+      }
+    }
+    return null;
+  }
+
   for (final entry in doc.toc) {
     if (entry.chapter < 0 || entry.chapter >= doc.chapters.length) continue;
     final chapter = doc.chapters[entry.chapter];
     if (chapter.blocks.isEmpty) continue;
     final localBlk = resolveTocBlockIndex(chapter, entry.anchor);
-    var candidateBlk = localBlk;
+    var candidateGlobal = chapterStarts[entry.chapter] + localBlk;
     var skippedImages = 0;
-    while (candidateBlk < chapter.blocks.length &&
-        chapter.blocks[candidateBlk].type == EpubBlockType.image &&
-        skippedImages < 4) {
-      candidateBlk++;
+    while (candidateGlobal < total && skippedImages < 4) {
+      final loc = resolveGlobal(candidateGlobal);
+      if (loc == null) break;
+      if (doc.chapters[loc.ch].blocks[loc.blk].type != EpubBlockType.image) {
+        break;
+      }
+      candidateGlobal++;
       skippedImages++;
     }
-    if (candidateBlk >= chapter.blocks.length) continue;
+    final loc = resolveGlobal(candidateGlobal);
+    if (loc == null) continue;
 
-    final block = chapter.blocks[candidateBlk];
-    final globalIdx = chapterStarts[entry.chapter] + candidateBlk;
+    final block = doc.chapters[loc.ch].blocks[loc.blk];
     if (block.type == EpubBlockType.heading) {
-      result.add(globalIdx);
+      result.add(candidateGlobal);
       continue;
     }
     if (block.type != EpubBlockType.paragraph) continue;
@@ -333,11 +349,90 @@ Set<int> collectTocHeadingGlobalBlocks(
         (normBlock == normEntry ||
             normBlock.startsWith(normEntry) ||
             normEntry.startsWith(normBlock));
+    if (loc.ch != entry.chapter) {
+      if (matchesTitle) {
+        result.add(candidateGlobal);
+      }
+      continue;
+    }
     final looksLikeMultiSentenceProse =
         RegExp(r'[.!?][”"\x27)]?\s+[A-Z“"]').hasMatch(trimmed);
-    if (matchesTitle || (skippedImages == 0 && !looksLikeMultiSentenceProse)) {
-      result.add(globalIdx);
+    final looksLikeSentenceEnd = RegExp(r'[.!?][”"\x27)]?$').hasMatch(trimmed);
+    final nonEmptyRuns = <EpubInline>[
+      for (final run in block.inlines)
+        if (run.text.trim().isNotEmpty) run,
+    ];
+    final looksLikeHeadingStyle = block.centered ||
+        (nonEmptyRuns.isNotEmpty && nonEmptyRuns.every((r) => r.bold));
+    if (matchesTitle ||
+        (skippedImages == 0 &&
+            trimmed.length <= 60 &&
+            looksLikeHeadingStyle &&
+            !looksLikeMultiSentenceProse &&
+            !looksLikeSentenceEnd)) {
+      result.add(candidateGlobal);
     }
   }
   return result;
+}
+
+/// 将由 TOC 明确指向的逻辑章标题段落统一提升为 [EpubBlockType.heading]，
+/// 保证全书标题在样式、间距、居中与缩进上与原生标题分段完全一致。
+List<EpubChapter> promoteTocHeadingBlocks(EpubDocument doc) {
+  if (doc.chapters.isEmpty || doc.toc.isEmpty) return doc.chapters;
+  final starts = <int>[0];
+  var acc = 0;
+  for (final chapter in doc.chapters) {
+    acc += chapter.blocks.length;
+    starts.add(acc);
+  }
+  final headingGlobals = collectTocHeadingGlobalBlocks(doc, starts);
+  if (headingGlobals.isEmpty) return doc.chapters;
+
+  List<EpubChapter>? updated;
+  for (var chIdx = 0; chIdx < doc.chapters.length; chIdx++) {
+    final chapter = doc.chapters[chIdx];
+    final chStart = starts[chIdx];
+    final chEnd = starts[chIdx + 1];
+    List<EpubBlock>? nextBlocks;
+    for (var blkIdx = 0; blkIdx < chapter.blocks.length; blkIdx++) {
+      final globalIdx = chStart + blkIdx;
+      if (globalIdx >= chEnd || !headingGlobals.contains(globalIdx)) continue;
+      final block = chapter.blocks[blkIdx];
+      if (block.type != EpubBlockType.paragraph) continue;
+      nextBlocks ??= List<EpubBlock>.of(chapter.blocks);
+      nextBlocks[blkIdx] = EpubBlock(
+        type: EpubBlockType.heading,
+        text: block.text,
+        inlines: block.inlines,
+        level: 2,
+        anchor: block.anchor,
+        anchors: block.anchors,
+        image: block.image,
+        imageHref: block.imageHref,
+        imageWidth: block.imageWidth,
+        imageHeight: block.imageHeight,
+        centered: block.centered,
+        align: block.align,
+        indentEm: block.indentEm,
+        hasExplicitIndent: block.hasExplicitIndent,
+        marginTopEm: block.marginTopEm,
+        fontScale: block.fontScale,
+        cells: block.cells,
+        lineHeight: block.lineHeight,
+        fontFamily: block.fontFamily,
+        colorValue: block.colorValue,
+      );
+    }
+    if (nextBlocks != null) {
+      updated ??= List<EpubChapter>.of(doc.chapters);
+      updated[chIdx] = EpubChapter(
+        index: chapter.index,
+        href: chapter.href,
+        title: chapter.title,
+        blocks: List<EpubBlock>.unmodifiable(nextBlocks),
+      );
+    }
+  }
+  return updated == null ? doc.chapters : List<EpubChapter>.unmodifiable(updated);
 }

@@ -12,6 +12,7 @@ import '../../core/db/app_database.dart';
 import '../../domain/reader/reader_display_config.dart';
 import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/translation_block_style.dart';
+import '../../domain/reader/translation_typography.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../../domain/theme/app_theme_config.dart';
 import '../models/shelf_book.dart';
@@ -58,6 +59,8 @@ class BookRepository {
   static const _customThemeKey = ReaderPreferences.customThemeKey;
   static const _translationBlockStyleKey =
       ReaderPreferences.translationBlockStyleKey;
+  static const _translationTypographyKey =
+      ReaderPreferences.translationTypographyKey;
   static const _lookupMenusKey = 'reader.lookup_menus';
   static const _lookupSizeKey = 'reader.lookup_size';
   static const _brightnessKey = ReaderPreferences.brightnessKey;
@@ -723,6 +726,14 @@ class BookRepository {
 
   Future<void> setTranslationBlockStyle(TranslationBlockStyle style) =>
       _db.setSetting(_translationBlockStyleKey, style.id);
+
+  Future<TranslationTypographyConfig> getTranslationTypography() async =>
+      TranslationTypographyConfig.parse(
+        await _db.setting(_translationTypographyKey),
+      );
+
+  Future<void> setTranslationTypography(TranslationTypographyConfig config) =>
+      _db.setSetting(_translationTypographyKey, config.encode());
 
   Future<String?> getLookupMenusRaw() => _db.setting(_lookupMenusKey);
 

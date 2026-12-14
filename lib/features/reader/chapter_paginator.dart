@@ -67,10 +67,17 @@ class ChapterPaginator {
     List<FontVariation>? boldFontVariations,
     bool keepTranslationTogether = true,
     Set<int> pageBreakBeforeBlocks = const <int>{},
+    bool preserveFirstLetterStyle = true,
+    double translationHorizontalOverhead = 30.0,
+    double translationVerticalOverhead = 30.0,
+    double translationIndentEm = 0.0,
+    TextStyle Function(EpubBlock, TextStyle)? translationStyleForBlock,
   }) {
     if (width <= 40 || height <= 40) {
       return const [ChapterPage(entries: [], firstBlock: 0)];
     }
+    final translationWidth =
+        (width - translationHorizontalOverhead).clamp(40.0, width).toDouble();
     final pages = <ChapterPage>[];
     var entries = <PagedEntry>[];
     var used = 0.0;
@@ -103,14 +110,18 @@ class ChapterPaginator {
             ) +
             16;
         final translated = translations[index];
+        final blockTStyle =
+            translationStyleForBlock?.call(block, translationStyle) ??
+                translationStyle;
         final tHeight = translated == null
             ? 0.0
             : ChapterPaginator.measureTextHeight(
                   translated,
-                  translationStyle,
-                  width - 30,
+                  blockTStyle,
+                  translationWidth,
+                  indentEm: translationIndentEm,
                 ) +
-                30;
+                translationVerticalOverhead;
         if (keepTranslationTogether &&
             translated != null &&
             entries.isNotEmpty &&
@@ -306,10 +317,12 @@ class ChapterPaginator {
         final legacyRowTHeight = (!hasCellTrans && translated != null)
             ? ChapterPaginator.measureTextHeight(
                   translated,
-                  translationStyle,
-                  width - 30,
+                  translationStyleForBlock?.call(block, translationStyle) ??
+                      translationStyle,
+                  translationWidth,
+                  indentEm: translationIndentEm,
                 ) +
-                30
+                translationVerticalOverhead
             : 0.0;
         final hasAnyRowTrans =
             hasCellTrans || (!hasCellTrans && translated != null);
@@ -516,6 +529,7 @@ class ChapterPaginator {
                   : const <EpubInline>[],
               boldFontWeight: boldFontWeight ?? FontWeight.bold,
               boldFontVariations: boldFontVariations,
+              preserveFirstLetterStyle: preserveFirstLetterStyle,
             );
       final indentChars = firstLineIndentCodeUnits(indentEm);
       final fontSize = style.fontSize ?? 18;
@@ -531,6 +545,7 @@ class ChapterPaginator {
         indentEm: indentEm,
         boldFontWeight: boldFontWeight ?? FontWeight.bold,
         boldFontVariations: boldFontVariations,
+        preserveFirstLetterStyle: preserveFirstLetterStyle,
       );
       final measuredDisplayText = builtSpan.measuredDisplayText;
 
@@ -549,9 +564,18 @@ class ChapterPaginator {
         if (metrics.isEmpty) continue;
 
         final translated = translations[index];
+        final blockTStyle =
+            translationStyleForBlock?.call(block, translationStyle) ??
+                translationStyle;
         final tHeight = translated == null
             ? 0.0
-            : measureTextHeight(translated, translationStyle, width - 30) + 30;
+            : measureTextHeight(
+                  translated,
+                  blockTStyle,
+                  translationWidth,
+                  indentEm: translationIndentEm,
+                ) +
+                translationVerticalOverhead;
         if (keepTranslationTogether && translated != null && entries.isNotEmpty) {
           final blockTotalHeight =
               preVerticalPadding +
@@ -700,6 +724,7 @@ class ChapterPaginator {
     required double indentEm,
     required FontWeight boldFontWeight,
     List<FontVariation>? boldFontVariations,
+    bool preserveFirstLetterStyle = true,
   }) {
     final baseFontSize = style.fontSize ?? 18;
     final indentSpan = buildFirstLineIndentSpan(indentEm, baseFontSize);
@@ -745,15 +770,21 @@ class ChapterPaginator {
           ? inline.text
           : sliceDisplayByOriginalRange(displayText, runStart, cursor);
       buffer.write(runText);
+      final runBold = inline.effectiveBold(
+        preserveFirstLetter: preserveFirstLetterStyle,
+      );
+      final runScale = inline.effectiveFontScale(
+        preserveFirstLetter: preserveFirstLetterStyle,
+      );
       children.add(
         TextSpan(
           text: runText,
           style: TextStyle(
-            fontWeight: inline.bold ? boldFontWeight : null,
-            fontVariations: inline.bold ? boldFontVariations : null,
+            fontWeight: runBold ? boldFontWeight : null,
+            fontVariations: runBold ? boldFontVariations : null,
             fontStyle: inline.italic ? FontStyle.italic : null,
             decoration: inline.underline ? TextDecoration.underline : null,
-            fontSize: baseFontSize * inline.fontScale,
+            fontSize: baseFontSize * runScale,
           ),
         ),
       );
@@ -777,13 +808,30 @@ class ChapterPaginator {
     ).height;
   }
 
-  static double measureTextHeight(String text, TextStyle style, double width) {
+  static double measureTextHeight(
+    String text,
+    TextStyle style,
+    double width, {
+    double indentEm = 0.0,
+  }) {
+    final fontSize = style.fontSize ?? 14.0;
+    final indentSpan = buildFirstLineIndentSpan(indentEm, fontSize);
+    final placeholders =
+        firstLineIndentPlaceholderDimensions(indentEm, fontSize);
     final painter = TextPainter(
-      text: TextSpan(text: text, style: style),
+      text: indentSpan == null
+          ? TextSpan(text: text, style: style)
+          : TextSpan(
+              style: style,
+              children: [indentSpan, TextSpan(text: text)],
+            ),
       textDirection: TextDirection.ltr,
       maxLines: null,
     );
     try {
+      if (placeholders.isNotEmpty) {
+        painter.setPlaceholderDimensions(placeholders);
+      }
       painter.layout(maxWidth: width);
       return painter.height;
     } finally {

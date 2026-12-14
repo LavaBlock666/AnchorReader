@@ -10,6 +10,9 @@ class EpubInline {
     this.italic = false,
     this.underline = false,
     this.fontScale = 1,
+    this.isFirstLetter = false,
+    this.firstLetterBold = false,
+    this.firstLetterScale = 1.0,
   });
 
   final String text;
@@ -18,6 +21,16 @@ class EpubInline {
   final bool italic;
   final bool underline;
   final double fontScale;
+  final bool isFirstLetter;
+  final bool firstLetterBold;
+  final double firstLetterScale;
+
+  bool effectiveBold({required bool preserveFirstLetter}) =>
+      bold || (preserveFirstLetter && firstLetterBold);
+
+  double effectiveFontScale({required bool preserveFirstLetter}) =>
+      (fontScale * (preserveFirstLetter ? firstLetterScale : 1.0))
+          .clamp(0.5, 2.5);
 }
 
 class EpubBlock {
