@@ -118,6 +118,19 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  Future<void> updateBookFileMetadata({
+    required String bookId,
+    required String fileSha256,
+    required int fileSize,
+  }) async {
+    await (update(books)..where((b) => b.id.equals(bookId))).write(
+      BooksCompanion(
+        fileSha256: Value(fileSha256),
+        fileSize: Value(fileSize),
+      ),
+    );
+  }
+
   Future<void> touchBook(String bookId, DateTime openedAt) async {
     await (update(books)..where((b) => b.id.equals(bookId))).write(
       BooksCompanion(lastOpenedAt: Value(openedAt)),

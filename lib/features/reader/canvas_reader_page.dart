@@ -14,6 +14,7 @@ import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/compact_option_row.dart';
 import '../../core/widgets/fixed_viewport.dart';
 import '../../data/models/shelf_book.dart';
+import '../../data/repositories/book_edit_overlay_store.dart';
 import '../../data/repositories/book_repository.dart';
 import '../../data/repositories/reader_annotation_repository.dart';
 import '../../data/services/epub_parser_service.dart';
@@ -31,6 +32,7 @@ import '../../data/services/translation_queue.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/term_type.dart';
 import '../../domain/reader/block_typography.dart';
+import '../../domain/reader/book_edit_overlay.dart';
 import '../../domain/reader/bookmark_target.dart';
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/first_line_indent.dart';
@@ -38,8 +40,10 @@ import '../../domain/reader/forced_hyphenation.dart';
 import '../../domain/reader/hyphenator.dart';
 import '../../domain/reader/image_layout.dart';
 import '../../domain/reader/inline_link_filter.dart';
+import '../../domain/reader/paragraph_repair.dart';
 import '../../domain/reader/reader_interaction.dart';
 import 'image_preview_page.dart';
+import 'paragraph_editor_page.dart';
 import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/reader_tap_hit.dart';
 import '../../domain/reader/lookup_menu.dart';
@@ -124,6 +128,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _edgeLeftNext = false;
   bool _quickLookup = true;
   bool _suppressShortLinks = true;
+  bool _advancedMode = false;
+  bool _paragraphRepairEnabled = false;
+  int _paragraphRepairMergedCount = 0;
+  EpubDocument? _rawDoc;
+  BookEditOverlay? _activeOverlay;
+  final BookEditOverlayStore _overlayStore = BookEditOverlayStore();
   bool _readyToSave = false;
   bool _interactionLoaded = false;
   bool _progressLoaded = false;
@@ -305,11 +315,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       final themeChanged =
           prefs.themeId != _themeId || prefs.customTheme != _customTheme;
       final linksChanged = prefs.suppressShortLinks != _suppressShortLinks;
+      final advChanged = prefs.advancedMode != _advancedMode;
       if (!themeChanged &&
           prefs.translationBlockStyle == _translationBlockStyle &&
           prefs.translationTypography == _translationTypography &&
           !statusChanged &&
           !linksChanged &&
+          !advChanged &&
           prefs.topInfoPlacement == _topInfoPlacement &&
           prefs.bottomInfoLayout == _bottomInfoLayout &&
           prefs.scrollInfoMode == _scrollInfoMode) {
@@ -325,6 +337,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _bottomInfoLayout = prefs.bottomInfoLayout;
         _scrollInfoMode = prefs.scrollInfoMode;
         _suppressShortLinks = prefs.suppressShortLinks;
+        _advancedMode = prefs.advancedMode;
       });
       if (themeChanged) {
         _syncPersistentHighlights();
@@ -474,22 +487,131 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return activeTocIndex(doc: doc, currentChapter: ch, currentBlock: blk);
   }
 
+  EpubDocument _rebuildEffectiveDocument(
+    EpubDocument rawDoc, {
+    ReadingLocator? preserveLocator,
+  }) {
+    var effectiveDoc = rawDoc;
+    var mergedCount = 0;
+    if (_paragraphRepairEnabled) {
+      final repaired = EpubParagraphRepairPass.repairDocument(rawDoc);
+      mergedCount = repaired.mergedCount;
+      if (repaired.chapters != rawDoc.chapters) {
+        effectiveDoc = EpubDocument(
+          title: rawDoc.title,
+          author: rawDoc.author,
+          chapters: repaired.chapters,
+          toc: rawDoc.toc,
+          aliases: rawDoc.aliases,
+        );
+      }
+    }
+    final overlay = _activeOverlay;
+    if (overlay != null && !overlay.isEmpty) {
+      effectiveDoc = overlay.applyToDocument(effectiveDoc);
+    }
+
+    final starts = <int>[0];
+    var acc = 0;
+    for (final chapter in effectiveDoc.chapters) {
+      acc += chapter.blocks.length;
+      starts.add(acc);
+    }
+    _chapterStart = starts;
+    _totalBlocks = acc;
+    _scrollProgressIndex = ScrollProgressIndex.fromDocument(effectiveDoc, starts);
+    _tocLikeChapterByHref.clear();
+    for (final chapter in effectiveDoc.chapters) {
+      _tocLikeChapterByHref[chapter.href] = isTocLikeChapter(chapter);
+    }
+    _rawDoc = rawDoc;
+    _paragraphRepairMergedCount = mergedCount;
+    _pageCache = {};
+    _chapterPageCounts.clear();
+    _chapterChars = {};
+    _prefetching.clear();
+    setState(() {
+      _doc = effectiveDoc;
+      _pagingRevision = -1;
+    });
+    if (preserveLocator != null && effectiveDoc.chapters.isNotEmpty) {
+      final ch = preserveLocator.chapter.clamp(
+        0,
+        effectiveDoc.chapters.length - 1,
+      );
+      final maxBlk =
+          (effectiveDoc.chapters[ch].blocks.length - 1).clamp(0, 1 << 20);
+      final blk = preserveLocator.block.clamp(0, maxBlk);
+      final nextLoc = ReadingLocator(
+        chapter: ch,
+        block: blk,
+        offset: preserveLocator.offset,
+      );
+      _chapterTitle = _resolveChapterTitle(effectiveDoc, ch, blk);
+      _settingsAnchorLocator = null;
+      _jumpToLocator(nextLoc);
+    }
+    return effectiveDoc;
+  }
+
+  Future<void> _openParagraphEditor() async {
+    final raw = _rawDoc;
+    final working = _doc;
+    if (raw == null || working == null) return;
+    final loc = _captureLocator();
+    final outcome = await Navigator.of(context).push<ParagraphEditOutcome>(
+      MaterialPageRoute<ParagraphEditOutcome>(
+        builder: (_) => ParagraphEditorPage(
+          book: widget.book,
+          rawDoc: raw,
+          workingDoc: working,
+          initialChapterIndex: loc.chapter,
+          initialBlockIndex: loc.block,
+          hasExistingOverlay: _activeOverlay != null,
+          bookRepository: widget.repository,
+          overlayStore: _overlayStore,
+        ),
+      ),
+    );
+    if (!mounted || outcome == null) return;
+    switch (outcome.kind) {
+      case ParagraphEditActionKind.savedOverlay:
+        _activeOverlay = outcome.overlay;
+        _rebuildEffectiveDocument(raw, preserveLocator: loc);
+        showAppToast(context, '已保存书内修订');
+      case ParagraphEditActionKind.overwrittenBook:
+        _activeOverlay = null;
+        if (_paragraphRepairEnabled) {
+          _paragraphRepairEnabled = false;
+          await widget.repository.setBookParagraphRepair(widget.book.id, false);
+        }
+        await _load();
+        if (mounted) {
+          showAppToast(context, '已覆盖书架 EPUB 副本并重新载入');
+        }
+      case ParagraphEditActionKind.restoredOriginal:
+        _activeOverlay = null;
+        _rebuildEffectiveDocument(raw, preserveLocator: loc);
+        showAppToast(context, '已恢复原书排版');
+    }
+  }
+
   Future<void> _load() async {
     _settingsAnchorLocator = null;
     try {
       final parsed =
           await _parser.parseFileWithBytesInIsolate(widget.book.filePath);
       if (!mounted) return;
-      final doc = parsed.document;
+      final rawDoc = parsed.document;
       final customTitle =
           await widget.repository.hasCustomTitle(widget.book.id);
       if (!mounted) return;
       final nextTitle = (!customTitle &&
-              doc.title.isNotEmpty &&
-              doc.title != '未命名')
-          ? doc.title
+              rawDoc.title.isNotEmpty &&
+              rawDoc.title != '未命名')
+          ? rawDoc.title
           : _bookTitle;
-      final nextAuthor = doc.author.isNotEmpty ? doc.author : _bookAuthor;
+      final nextAuthor = rawDoc.author.isNotEmpty ? rawDoc.author : _bookAuthor;
       if (nextTitle != widget.book.title || nextAuthor != widget.book.author) {
         unawaited(
           widget.repository.updateMetadata(
@@ -502,22 +624,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           ),
         );
       }
+      _paragraphRepairEnabled =
+          await widget.repository.getBookParagraphRepair(widget.book.id);
+      _activeOverlay = await _overlayStore.load(widget.book.id);
+      if (!mounted) return;
       _imageSource = EpubImageSource.fromBytes(parsed.bytes);
-      final starts = <int>[0];
-      var acc = 0;
-      for (final chapter in doc.chapters) {
-        acc += chapter.blocks.length;
-        starts.add(acc);
-      }
-      _chapterStart = starts;
-      _totalBlocks = acc;
-      _scrollProgressIndex = ScrollProgressIndex.fromDocument(doc, starts);
-      _tocLikeChapterByHref.clear();
-      for (final chapter in doc.chapters) {
-        _tocLikeChapterByHref[chapter.href] = isTocLikeChapter(chapter);
-      }
+      final doc = _rebuildEffectiveDocument(rawDoc);
       setState(() {
-        _doc = doc;
         _bookTitle = nextTitle;
         _bookAuthor = nextAuthor;
       });
@@ -3017,6 +3130,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           icon: const Icon(Icons.arrow_back),
         ),
         actions: [
+          if (_advancedMode)
+            IconButton(
+              tooltip: '段落编辑模式',
+              onPressed: doc == null
+                  ? null
+                  : () => unawaited(_openParagraphEditor()),
+              icon: const Icon(Icons.edit_note_rounded),
+            ),
           IconButton(
             tooltip: '术语库',
             onPressed: _openGlossary,
@@ -3616,6 +3737,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getScrollInfoMode(),
         widget.repository.getSuppressShortLinks(),
         widget.repository.getTranslationTypography(),
+        widget.repository.getAdvancedMode(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -3642,6 +3764,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _scrollInfoMode = values[22] as ScrollInfoMode;
         _suppressShortLinks = values[23] as bool;
         _translationTypography = values[24] as TranslationTypographyConfig;
+        _advancedMode = values[25] as bool;
         _interactionLoaded = true;
       });
       _applySystemUiMode();
@@ -4301,7 +4424,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                     .setSuppressShortLinks(value);
                               },
                             ),
-                          if (settingsSection == 1)
+                          if (settingsSection == 1) ...[
                             TypographyControls(
                               settings: _typography,
                               verticalScroll: _verticalScroll,
@@ -4317,6 +4440,72 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                     .setKeepTranslationTogether(value);
                               },
                             ),
+                            if (_advancedMode) ...[
+                              const SettingsSectionHeader('高级排版修复（仅本书）'),
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('智能修复断段'),
+                                subtitle: Text(
+                                  _paragraphRepairEnabled
+                                      ? '已智能合并 $_paragraphRepairMergedCount 处断段（关闭可立即恢复对比）'
+                                      : '自动修复 PDF 转换等句中非终结断段与未闭合引号，默认关闭',
+                                ),
+                                value: _paragraphRepairEnabled,
+                                onChanged: (value) async {
+                                  final raw = _rawDoc;
+                                  final currentLoc = _captureLocator();
+                                  setState(
+                                    () => _paragraphRepairEnabled = value,
+                                  );
+                                  setSheetState(() {});
+                                  await widget.repository
+                                      .setBookParagraphRepair(
+                                    widget.book.id,
+                                    value,
+                                  );
+                                  if (raw != null && mounted) {
+                                    _rebuildEffectiveDocument(
+                                      raw,
+                                      preserveLocator: currentLoc,
+                                    );
+                                    setSheetState(() {});
+                                    showAppToast(
+                                      this.context,
+                                      value
+                                          ? '已智能合并 $_paragraphRepairMergedCount 处断段'
+                                          : '已关闭智能断段修复',
+                                    );
+                                  }
+                                },
+                              ),
+                              if (_activeOverlay != null)
+                                ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('恢复原书排版'),
+                                  subtitle: Text(
+                                    '当前有 ${_activeOverlay!.chapterBlocks.length} 章书内修订，点击清除并还原',
+                                  ),
+                                  trailing: const Icon(Icons.restore),
+                                  onTap: () async {
+                                    await _overlayStore.delete(widget.book.id);
+                                    final raw = _rawDoc;
+                                    final currentLoc = _captureLocator();
+                                    if (!mounted) return;
+                                    setState(() => _activeOverlay = null);
+                                    setSheetState(() {});
+                                    if (raw != null) {
+                                      _rebuildEffectiveDocument(
+                                        raw,
+                                        preserveLocator: currentLoc,
+                                      );
+                                    }
+                                    if (mounted) {
+                                      showAppToast(this.context, '已恢复原书排版');
+                                    }
+                                  },
+                                ),
+                            ],
+                          ],
                           if (settingsSection == 2)
                             ReaderTranslationSettingsSection(
                               translationMode: _translationMode,

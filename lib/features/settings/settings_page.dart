@@ -226,6 +226,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
           ),
         ),
+        const SizedBox(height: 8),
+        Card(
+          child: SwitchListTile(
+            title: const Text('高级模式'),
+            subtitle: const Text('开启后在阅读器中显示段落编辑与智能断段修复等高级功能'),
+            value: prefs.advancedMode,
+            onChanged: repo.setAdvancedMode,
+          ),
+        ),
       ],
     );
   }

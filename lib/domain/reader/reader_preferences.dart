@@ -35,6 +35,7 @@ class ReaderPreferences {
     this.translationQueueSize = defaultTranslationQueueSize,
     this.quickLookup = true,
     this.suppressShortLinks = true,
+    this.advancedMode = false,
   });
 
   static const defaults = ReaderPreferences();
@@ -67,6 +68,7 @@ class ReaderPreferences {
   static const translationQueueSizeKey = 'reader.translation_queue_size';
   static const quickLookupKey = 'reader.quick_lookup';
   static const suppressShortLinksKey = 'reader.suppress_short_links';
+  static const advancedModeKey = 'reader.advanced_mode';
 
   final String themeId;
   final CustomThemeConfig customTheme;
@@ -93,6 +95,7 @@ class ReaderPreferences {
   final int translationQueueSize;
   final bool quickLookup;
   final bool suppressShortLinks;
+  final bool advancedMode;
 
   factory ReaderPreferences.fromSettingsMap(Map<String, String> map) {
     final fontSize = (double.tryParse(map[fontSizeKey] ?? '') ?? 18.0)
@@ -151,6 +154,7 @@ class ReaderPreferences {
       translationQueueSize: queueSize,
       quickLookup: map[quickLookupKey] != '0',
       suppressShortLinks: map[suppressShortLinksKey] != '0',
+      advancedMode: map[advancedModeKey] == '1',
     );
   }
 
@@ -180,6 +184,7 @@ class ReaderPreferences {
     int? translationQueueSize,
     bool? quickLookup,
     bool? suppressShortLinks,
+    bool? advancedMode,
   }) {
     return ReaderPreferences(
       themeId: themeId == null ? this.themeId : normalizeThemeId(themeId),
@@ -217,6 +222,7 @@ class ReaderPreferences {
               .clamp(minTranslationQueueSize, maxTranslationQueueSize),
       quickLookup: quickLookup ?? this.quickLookup,
       suppressShortLinks: suppressShortLinks ?? this.suppressShortLinks,
+      advancedMode: advancedMode ?? this.advancedMode,
     );
   }
 
@@ -248,7 +254,8 @@ class ReaderPreferences {
         other.doubleTapAction == doubleTapAction &&
         other.translationQueueSize == translationQueueSize &&
         other.quickLookup == quickLookup &&
-        other.suppressShortLinks == suppressShortLinks;
+        other.suppressShortLinks == suppressShortLinks &&
+        other.advancedMode == advancedMode;
   }
 
   @override
@@ -278,5 +285,6 @@ class ReaderPreferences {
         translationQueueSize,
         quickLookup,
         suppressShortLinks,
+        advancedMode,
       ]);
 }

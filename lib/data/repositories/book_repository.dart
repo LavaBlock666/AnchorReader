@@ -71,6 +71,9 @@ class BookRepository {
       ReaderPreferences.translationQueueSizeKey;
   static const _quickLookupKey = ReaderPreferences.quickLookupKey;
   static const _suppressShortLinksKey = ReaderPreferences.suppressShortLinksKey;
+  static const _advancedModeKey = ReaderPreferences.advancedModeKey;
+  static String _paragraphRepairKey(String bookId) =>
+      'book.paragraph_repair.$bookId';
 
   Stream<List<ShelfBook>> watchShelf() {
     final query = _db.select(_db.books).join([
@@ -212,11 +215,20 @@ class BookRepository {
                 s.key.equals(_metadataSyncedKey(bookId)) |
                 s.key.equals(_coverCustomKey(bookId)) |
                 s.key.equals(_coverSyncedKey(bookId)) |
-                s.key.equals('translation.mode.$bookId'),
+                s.key.equals('translation.mode.$bookId') |
+                s.key.equals(_paragraphRepairKey(bookId)),
           ))
         .go();
 
     await _deletePrivateCoverFile(book.coverPath);
+
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final overlayFile = File('${docs.path}/book_overlays/$bookId.json');
+      if (await overlayFile.exists()) {
+        await overlayFile.delete();
+      }
+    } catch (_) {}
 
     // Only delete the app's private copy. Never touch an imported original.
     try {
@@ -795,6 +807,42 @@ class BookRepository {
 
   Future<void> setVerticalScroll(bool value) {
     return _db.setSetting(_flowKey, value ? 'scrolled' : 'paginated');
+  }
+
+  Future<bool> getAdvancedMode() async =>
+      (await _db.setting(_advancedModeKey)) == '1';
+
+  Future<void> setAdvancedMode(bool value) =>
+      _db.setSetting(_advancedModeKey, value ? '1' : '0');
+
+  Future<bool> getBookParagraphRepair(String bookId) async =>
+      (await _db.setting(_paragraphRepairKey(bookId))) == '1';
+
+  Future<void> setBookParagraphRepair(String bookId, bool value) =>
+      _db.setSetting(_paragraphRepairKey(bookId), value ? '1' : '0');
+
+  /// 使用修补后的 EPUB 字节原子覆盖应用内书架副本并更新 SHA-256 与体积记录。
+  Future<ShelfBook?> overwriteBookFile(
+    String bookId,
+    Uint8List patchedBytes,
+  ) async {
+    final row = await _db.bookById(bookId);
+    if (row == null) return null;
+    final targetFile = File(row.filePath);
+    await targetFile.parent.create(recursive: true);
+    final tmpFile = File('${row.filePath}.tmp');
+    await tmpFile.writeAsBytes(patchedBytes, flush: true);
+    if (await targetFile.exists()) {
+      await targetFile.delete();
+    }
+    await tmpFile.rename(targetFile.path);
+    final digest = sha256.convert(patchedBytes).toString();
+    await _db.updateBookFileMetadata(
+      bookId: bookId,
+      fileSha256: digest,
+      fileSize: patchedBytes.length,
+    );
+    return findBook(bookId);
   }
 
   Future<String?> getTranslationStyleId() {
