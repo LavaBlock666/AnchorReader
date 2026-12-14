@@ -208,6 +208,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           onToolbarHideSecondsChanged: repo.setToolbarHideSeconds,
           quickLookup: prefs.quickLookup,
           onQuickLookupChanged: repo.setQuickLookup,
+          suppressShortLinks: prefs.suppressShortLinks,
+          onSuppressShortLinksChanged: repo.setSuppressShortLinks,
         ),
         const SizedBox(height: 16),
         Card(

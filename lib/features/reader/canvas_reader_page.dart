@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -37,6 +36,7 @@ import '../../domain/reader/first_line_indent.dart';
 import '../../domain/reader/forced_hyphenation.dart';
 import '../../domain/reader/hyphenator.dart';
 import '../../domain/reader/image_layout.dart';
+import '../../domain/reader/inline_link_filter.dart';
 import '../../domain/reader/reader_interaction.dart';
 import 'image_preview_page.dart';
 import '../../domain/reader/reader_preferences.dart';
@@ -47,6 +47,7 @@ import '../../domain/reader/non_paragraph_lookup.dart';
 import '../../domain/reader/reader_annotations.dart';
 import '../../domain/reader/reader_display_config.dart';
 import '../../domain/reader/reading_locator.dart';
+import '../../domain/reader/scroll_chapter_progress.dart';
 import '../../domain/reader/scroll_jitter_filter.dart';
 import '../../domain/reader/scroll_stability.dart';
 import '../../domain/reader/text_selection_range.dart';
@@ -119,6 +120,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _edgePaging = true;
   bool _edgeLeftNext = false;
   bool _quickLookup = true;
+  bool _suppressShortLinks = true;
   bool _readyToSave = false;
   bool _interactionLoaded = false;
   bool _progressLoaded = false;
@@ -131,6 +133,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   int _totalBlocks = 0;
   int? _jumpIndex;
   double _jumpAlignment = 0.0;
+  int _jumpToken = 0;
+  int? _pendingScrollVerifyToken;
+  int? _pendingScrollVerifyIndex;
+  double _pendingScrollVerifyAlignment = 0.0;
+  ScrollProgressIndex? _scrollProgressIndex;
+  final Set<EpubBlock> _tocHeadingBlocks = Set<EpubBlock>.identity();
+  final Map<String, bool> _tocLikeChapterByHref = <String, bool>{};
   double _lastScrollViewportWidth = 0;
   double _lastScrollViewportHeight = 0;
   String _themeId = defaultThemeId;
@@ -289,9 +298,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       final statusChanged = prefs.statusBarMode != _statusBarMode;
       final themeChanged =
           prefs.themeId != _themeId || prefs.customTheme != _customTheme;
+      final linksChanged = prefs.suppressShortLinks != _suppressShortLinks;
       if (!themeChanged &&
           prefs.translationBlockStyle == _translationBlockStyle &&
           !statusChanged &&
+          !linksChanged &&
           prefs.topInfoPlacement == _topInfoPlacement &&
           prefs.bottomInfoLayout == _bottomInfoLayout &&
           prefs.scrollInfoMode == _scrollInfoMode) {
@@ -305,6 +316,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _topInfoPlacement = prefs.topInfoPlacement;
         _bottomInfoLayout = prefs.bottomInfoLayout;
         _scrollInfoMode = prefs.scrollInfoMode;
+        _suppressShortLinks = prefs.suppressShortLinks;
       });
       if (themeChanged) {
         _syncPersistentHighlights();
@@ -450,8 +462,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Future<void> _load() async {
     _settingsAnchorLocator = null;
     try {
-      final doc = await _parser.parseFile(File(widget.book.filePath));
+      final parsed =
+          await _parser.parseFileWithBytesInIsolate(widget.book.filePath);
       if (!mounted) return;
+      final doc = parsed.document;
       final customTitle =
           await widget.repository.hasCustomTitle(widget.book.id);
       if (!mounted) return;
@@ -473,15 +487,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           ),
         );
       }
-      setState(() {
-        _doc = doc;
-        _bookTitle = nextTitle;
-        _bookAuthor = nextAuthor;
-      });
-      try {
-        final bytes = await File(widget.book.filePath).readAsBytes();
-        _imageSource = EpubImageSource.fromBytes(bytes);
-      } catch (_) {}
+      _imageSource = EpubImageSource.fromBytes(parsed.bytes);
       final starts = <int>[0];
       var acc = 0;
       for (final chapter in doc.chapters) {
@@ -490,6 +496,26 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       }
       _chapterStart = starts;
       _totalBlocks = acc;
+      _scrollProgressIndex = ScrollProgressIndex.fromDocument(doc, starts);
+      _tocHeadingBlocks.clear();
+      for (final globalIdx in collectTocHeadingGlobalBlocks(doc, starts)) {
+        final (chIdx, blkIdx) = _factorizeIndex(globalIdx);
+        if (chIdx >= 0 &&
+            chIdx < doc.chapters.length &&
+            blkIdx >= 0 &&
+            blkIdx < doc.chapters[chIdx].blocks.length) {
+          _tocHeadingBlocks.add(doc.chapters[chIdx].blocks[blkIdx]);
+        }
+      }
+      _tocLikeChapterByHref.clear();
+      for (final chapter in doc.chapters) {
+        _tocLikeChapterByHref[chapter.href] = isTocLikeChapter(chapter);
+      }
+      setState(() {
+        _doc = doc;
+        _bookTitle = nextTitle;
+        _bookAuthor = nextAuthor;
+      });
       _syncPersistentHighlights();
       final progress = await widget.repository.getProgressCfi(widget.book.id);
       final locator = ReadingLocator.parse(progress);
@@ -556,6 +582,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _settingsAnchorLocator = null;
     final doc = _doc;
     if (doc == null || doc.chapters.isEmpty) return;
+    final token = ++_jumpToken;
     final target = locator.chapter.clamp(0, doc.chapters.length - 1);
     final maxBlock =
         (doc.chapters[target].blocks.length - 1).clamp(0, 1 << 30);
@@ -568,11 +595,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     }
     if (!_verticalScroll) {
       _deferredPrefetch.clear();
+      _prefetching.clear();
       final theme = Theme.of(context);
+      _ensureChapter(doc, theme, target);
       if (target > 0) {
         _ensureChapter(doc, theme, target - 1);
       }
-      _ensureChapter(doc, theme, target);
       final pages = _pageCache[target] ?? const <ChapterPage>[];
       final localPage = pages.isEmpty
           ? 0
@@ -581,6 +609,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               locator.copyWith(chapter: target, block: block),
             ).clamp(0, pages.length - 1);
       final page = _globalIndex(target, localPage).clamp(0, _totalPages - 1);
+      _suppressPageChange = true;
       setState(() {
         _closeHighlightMenu(notify: false);
         _clearHighlights(notify: false);
@@ -590,6 +619,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _pageScrollOffset.value = page.toDouble();
         _pagingEpoch++;
         _createPageController(page);
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _jumpToken == token) {
+          _suppressPageChange = false;
+        }
       });
       _pruneDistantTranslationTasks();
       _flushVisibleDeferredTranslations();
@@ -603,6 +637,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _pageIndex = 0;
     });
     _activeScrollBookmarkTarget.value = null;
+    _pendingScrollVerifyToken = token;
+    _pendingScrollVerifyIndex = _totalBlocks <= 0
+        ? 0
+        : _globalBlockIndex(target, block).clamp(0, _totalBlocks - 1);
+    _pendingScrollVerifyAlignment = 0.0;
     _scrollToLocator(locator.copyWith(chapter: target, block: block));
     _pruneDistantTranslationTasks();
     if (_translationMode) _scheduleQueueRefill();
@@ -3573,6 +3612,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         widget.repository.getTopInfoPlacement(),
         widget.repository.getBottomInfoLayout(),
         widget.repository.getScrollInfoMode(),
+        widget.repository.getSuppressShortLinks(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -3597,6 +3637,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _topInfoPlacement = values[20] as TopInfoPlacement;
         _bottomInfoLayout = values[21] as BottomInfoLayout;
         _scrollInfoMode = values[22] as ScrollInfoMode;
+        _suppressShortLinks = values[23] as bool;
         _interactionLoaded = true;
       });
       _applySystemUiMode();
@@ -3784,23 +3825,37 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (doc == null || _totalBlocks <= 0) return;
     final positions = _itemPositionsListener.itemPositions.value;
     if (positions.isEmpty) return;
-    ItemPosition? topPos;
-    for (final p in positions) {
-      if (p.itemTrailingEdge > 0) {
-        if (topPos == null || p.index < topPos.index) {
-          topPos = p;
+    final index = _scrollProgressIndex;
+    final ({double chapterRemainPct, double totalPct}) next;
+    if (index != null && index.totalBlocks == _totalBlocks) {
+      next = index.compute(
+        positions.map(
+          (p) => ScrollVisibleItem(
+            index: p.index,
+            leadingEdge: p.itemLeadingEdge,
+            trailingEdge: p.itemTrailingEdge,
+          ),
+        ),
+      );
+    } else {
+      ItemPosition? topPos;
+      for (final p in positions) {
+        if (p.itemTrailingEdge > 0) {
+          if (topPos == null || p.index < topPos.index) {
+            topPos = p;
+          }
         }
       }
+      topPos ??= positions.first;
+      final g = topPos.index.clamp(0, _totalBlocks - 1);
+      final (chIdx, blkIdx) = _factorizeIndex(g);
+      final chLen = doc.chapters[chIdx].blocks.length.clamp(1, 1 << 30);
+      next = (
+        chapterRemainPct:
+            (((chLen - blkIdx) / chLen) * 100.0).clamp(0.0, 100.0).toDouble(),
+        totalPct: (((g + 1) / _totalBlocks) * 100.0).clamp(0.0, 100.0).toDouble(),
+      );
     }
-    topPos ??= positions.first;
-    final g = topPos.index.clamp(0, _totalBlocks - 1);
-    final (chIdx, blkIdx) = _factorizeIndex(g);
-    final chLen = doc.chapters[chIdx].blocks.length.clamp(1, 1 << 30);
-    final chapterRemainPct =
-        (((chLen - blkIdx) / chLen) * 100.0).clamp(0.0, 100.0).toDouble();
-    final totalPct =
-        (((g + 1) / _totalBlocks) * 100.0).clamp(0.0, 100.0).toDouble();
-    final next = (chapterRemainPct: chapterRemainPct, totalPct: totalPct);
     if ((_scrollProgress.value.chapterRemainPct - next.chapterRemainPct).abs() >
             0.05 ||
         (_scrollProgress.value.totalPct - next.totalPct).abs() > 0.05) {
@@ -4241,6 +4296,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                 setSheetState(() {});
                                 await widget.repository.setQuickLookup(value);
                               },
+                              suppressShortLinks: _suppressShortLinks,
+                              onSuppressShortLinksChanged: (value) async {
+                                setState(() => _suppressShortLinks = value);
+                                setSheetState(() {});
+                                await widget.repository
+                                    .setSuppressShortLinks(value);
+                              },
                             ),
                           if (settingsSection == 1)
                             TypographyControls(
@@ -4500,13 +4562,39 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
   }
 
+  List<int> _pageFirstBlocks(List<ChapterPage> pages) => [
+        for (final p in pages)
+          p.entries.isNotEmpty ? p.entries.first.index : p.firstBlock,
+      ];
+
   ({String percentText, String remainingText}) _pagedProgressParts() {
     final total = _totalPages <= 0 ? 1 : _totalPages;
     final percent = (_bookIndex + 1) / total * 100;
     final chapterPages = _currentChapterCount;
-    final remaining = chapterPages == 0
-        ? 0
-        : (chapterPages - _pageIndex - 1).clamp(0, chapterPages);
+    final doc = _doc;
+    final progressIndex = _scrollProgressIndex;
+    final currentPages = _pageCache[_chapterIndex];
+    final int remaining;
+    if (doc != null &&
+        progressIndex != null &&
+        currentPages != null &&
+        currentPages.isNotEmpty) {
+      remaining = progressIndex.computePagedRemainingPages(
+        currentChapter: _chapterIndex,
+        currentPage: _pageIndex,
+        chapterStarts: _chapterStart,
+        currentChapterPageBlocks: _pageFirstBlocks(currentPages),
+        pageCountForChapter: (c) => _estimatePages(doc.chapters[c]),
+        cachedPageBlocksForChapter: (c) {
+          final p = _pageCache[c];
+          return p == null ? null : _pageFirstBlocks(p);
+        },
+      );
+    } else {
+      remaining = chapterPages == 0
+          ? 0
+          : (chapterPages - _pageIndex - 1).clamp(0, chapterPages);
+    }
     return (
       percentText: '${percent.toStringAsFixed(1)}%',
       remainingText: '本章剩余 $remaining 页',
@@ -4598,13 +4686,22 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
 
   double _scrollBlockTopPadding(int chapterIndex, int blockIndex, EpubBlock block) {
-    if (chapterIndex == 0 && blockIndex == 0) {
+    final globalIdx = _globalBlockIndex(chapterIndex, blockIndex);
+    final isChapterStart = (chapterIndex == 0 && blockIndex == 0) ||
+        (_scrollProgressIndex?.isLogicalChapterStart(globalIdx) ??
+            (blockIndex == 0));
+    if (isChapterStart) {
       return 8.0 + block.marginTopEm * _fontSize;
     }
-    if (blockIndex == 0 && chapterIndex > 0) {
-      return 32.0 + block.marginTopEm * _fontSize;
-    }
     return _paragraphSpacingForBlock(block);
+  }
+
+  double _scrollBlockBottomPadding(int globalIndex) {
+    final idx = _scrollProgressIndex;
+    if (idx == null || !idx.isLogicalChapterEnd(globalIndex)) {
+      return 0.0;
+    }
+    return _typography.chapterSpacingLines * _fontSize * _typography.lineHeight;
   }
 
   double _scrollTextWidthForBlock(EpubBlock block, double viewportWidth) {
@@ -4692,6 +4789,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               _scrollTextWidthForBlock(prev, viewportWidth),
             );
           }
+          precedingHeight += _scrollBlockBottomPadding(_globalBlockIndex(0, i));
           if (precedingHeight >= alignment * viewportHeight) break;
         }
         final maxAlignment = precedingHeight / viewportHeight;
@@ -4732,6 +4830,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           }
           final jump = _jumpIndex;
           final alignment = _jumpAlignment;
+          final verifyToken = _pendingScrollVerifyToken;
+          final verifyIdx = _pendingScrollVerifyIndex;
+          final verifyAlignment = _pendingScrollVerifyAlignment;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
             _finishEntry();
@@ -4744,6 +4845,37 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 _jumpIndex = null;
                 _jumpAlignment = 0.0;
               }
+              if (verifyToken != null &&
+                  verifyIdx != null &&
+                  verifyToken == _jumpToken) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted ||
+                      !_verticalScroll ||
+                      verifyToken != _jumpToken ||
+                      !_itemScrollController.isAttached) {
+                    return;
+                  }
+                  if (_pendingScrollVerifyToken == verifyToken) {
+                    _pendingScrollVerifyToken = null;
+                    _pendingScrollVerifyIndex = null;
+                  }
+                  final positions = _itemPositionsListener.itemPositions.value;
+                  ItemPosition? hit;
+                  for (final p in positions) {
+                    if (p.index == verifyIdx) {
+                      hit = p;
+                      break;
+                    }
+                  }
+                  if (hit == null ||
+                      (hit.itemLeadingEdge - verifyAlignment).abs() > 0.08) {
+                    _itemScrollController.jumpTo(
+                      index: verifyIdx.clamp(0, _totalBlocks),
+                      alignment: verifyAlignment,
+                    );
+                  }
+                });
+              }
             }
           });
           return NotificationListener<ScrollNotification>(
@@ -4755,6 +4887,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               _onScroll();
               if (notification is UserScrollNotification) {
                 _pinnedTocIndex = null;
+                _pendingScrollVerifyToken = null;
               }
               if (notification is ScrollUpdateNotification &&
                   _activeHighlightMenu != null) {
@@ -4835,12 +4968,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 final block = chapter.blocks[blockIndex];
                 final topSpacing =
                     _scrollBlockTopPadding(chapterIndex, blockIndex, block);
+                final bottomSpacing = _scrollBlockBottomPadding(globalIndex);
                 return _blockView(
                   chapter,
                   block,
                   blockIndex,
                   theme,
                   scrollTopPadding: topSpacing,
+                  scrollBottomPadding: bottomSpacing,
                 );
               },
             ),
@@ -4885,6 +5020,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     bool paged = false,
     double firstLineIndentEm = 0,
     double? scrollTopPadding,
+    double? scrollBottomPadding,
     List<({int start, int end})>? cellRanges,
     Map<int, String>? pagedCellTranslations,
     bool trailingHyphen = false,
@@ -4936,7 +5072,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           headingStyle,
           paged: paged,
         );
-        final headingHasLinks = block.inlines.any((i) => i.href != null);
+        final headingHasLinks = block.inlines.any(
+          (i) => _shouldTreatInlineAsLink(i, sourceChapterHref: chapter.href),
+        );
         if (headingHasLinks) {
           content = SelectableTextRegion(
             registry: _bodyRegistry,
@@ -5037,7 +5175,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               child: Builder(
                 builder: (itemContext) => GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTapUp: block.inlines.any((i) => i.href != null)
+                  onTapUp: block.inlines.any(
+                          (i) => _shouldTreatInlineAsLink(
+                            i,
+                            sourceChapterHref: chapter.href,
+                          ),
+                        )
                       ? null
                       : (details) => _handleBlockTextTap(
                             tapContext: itemContext,
@@ -5123,8 +5266,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                           : cellText.length;
                       final hasSliceText =
                           cellText.isNotEmpty && cellEnd > cellStart;
-                      final cellHasLinks =
-                          block.cells[c].any((r) => r.href != null);
+                      final cellHasLinks = block.cells[c].any(
+                        (r) => _shouldTreatInlineAsLink(
+                          r,
+                          sourceChapterHref: chapter.href,
+                        ),
+                      );
                       final cellChild = hasSliceText
                           ? _tableCellText(
                               block.cells[c],
@@ -5268,6 +5415,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           ? EdgeInsets.zero
           : EdgeInsets.only(
               top: scrollTopPadding ?? _paragraphSpacingForBlock(block),
+              bottom: scrollBottomPadding ?? 0.0,
             ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -5278,7 +5426,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               onTapUp: block.type == EpubBlockType.image ||
                       block.type == EpubBlockType.tableRow ||
                       block.type == EpubBlockType.listItem ||
-                      block.inlines.any((i) => i.href != null)
+                      block.inlines.any(
+                        (i) => _shouldTreatInlineAsLink(
+                          i,
+                          sourceChapterHref: chapter.href,
+                        ),
+                      )
                   ? null
                   : (details) => _handleBlockTextTap(
                         tapContext: tapContext,
@@ -5420,7 +5573,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     for (final entry in visibleRuns) {
       final inline = entry.inline;
       final runText = entry.text;
-      final href = inline.href;
+      final href = _shouldTreatInlineAsLink(
+        inline,
+        sourceChapterHref: sourceChapterHref,
+      )
+          ? inline.href
+          : null;
       if (href == null) {
         spans.add(
           TextSpan(
@@ -5551,7 +5709,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final children = <InlineSpan>[];
     for (final entry in visibleRuns) {
       final run = entry.inline;
-      final href = run.href;
+      final href = _shouldTreatInlineAsLink(
+        run,
+        sourceChapterHref: sourceChapterHref,
+      )
+          ? run.href
+          : null;
       TapGestureRecognizer? recognizer;
       if (href != null) {
         final recKey = '${sourceChapterHref ?? ''}|$href';
@@ -5619,6 +5782,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           _typography.hashCode,
           _hyphenator != null,
           doc.chapters.length,
+          identityHashCode(_scrollProgressIndex),
         );
         if (revision != _pagingRevision) {
           _pagingRevision = revision;
@@ -5877,8 +6041,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     }
     _prefetching.add(chapter);
     final revisionAtStart = _pagingRevision;
+    final tokenAtStart = _jumpToken;
     await Future<void>.delayed(delay);
-    if (!mounted || revisionAtStart != _pagingRevision) {
+    if (!mounted ||
+        revisionAtStart != _pagingRevision ||
+        tokenAtStart != _jumpToken) {
       _prefetching.remove(chapter);
       return;
     }
@@ -5918,8 +6085,24 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     }
   }
 
-  TextAlign _alignForBlock(EpubBlock block) =>
-      resolveBlockTextAlign(block, _typography.alignMode);
+  bool _shouldTreatInlineAsLink(
+    EpubInline inline, {
+    String? sourceChapterHref,
+  }) {
+    final href = inline.href;
+    if (href == null) return false;
+    if (!_suppressShortLinks) return true;
+    final isTocLike = sourceChapterHref != null &&
+        (_tocLikeChapterByHref[sourceChapterHref] ?? false);
+    return !isShortNoiseInlineLink(inline.text, isTocLike: isTocLike);
+  }
+
+  TextAlign _alignForBlock(EpubBlock block) => resolveBlockTextAlign(
+        block,
+        _typography.alignMode,
+        headingAlignMode: _typography.headingAlignMode,
+        isTocHeadingBlock: _tocHeadingBlocks.contains(block),
+      );
 
   bool _shouldHyphenateBlock(EpubBlock block) {
     return _typography.hyphenation &&
@@ -5960,12 +6143,18 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   String? get _readerFontFamily => _typography.fontFamily.fontFamily;
 
-  double _indentEmForBlock(EpubBlock block) =>
-      resolveBlockIndentEm(block, _typography);
+  double _indentEmForBlock(EpubBlock block) => resolveBlockIndentEm(
+        block,
+        _typography,
+        isTocHeadingBlock: _tocHeadingBlocks.contains(block),
+      );
 
   double _paragraphSpacingForBlock(EpubBlock block) {
-    return _typography.paragraphSpacingEm * _fontSize +
-        block.marginTopEm * _fontSize;
+    if (block.type == EpubBlockType.paragraph) {
+      return _typography.paragraphSpacingEm * _fontSize +
+          block.marginTopEm * _fontSize;
+    }
+    return block.marginTopEm * _fontSize;
   }
 
   TextStyle _styleForBlock(EpubBlock block, ThemeData theme) {
@@ -6041,6 +6230,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       fontWeight: _typography.effectiveTextFontWeight,
       fontVariations: _typography.effectiveTextFontVariations,
     );
+    final pageBreakBlocks = _scrollProgressIndex
+            ?.localPageBreakBlocksForChapter(chapter.index, _chapterStart) ??
+        const <int>{};
     return _paginator.paginate(
       blocks: chapter.blocks,
       translations: translations,
@@ -6057,6 +6249,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       boldFontWeight: _typography.effectiveBoldFontWeight,
       boldFontVariations: _typography.effectiveBoldFontVariations,
       keepTranslationTogether: _keepTogether,
+      pageBreakBeforeBlocks: pageBreakBlocks,
     );
   }
 

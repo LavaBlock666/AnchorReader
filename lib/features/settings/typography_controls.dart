@@ -130,6 +130,23 @@ class _TypographyControlsState extends State<TypographyControls> {
           ],
           onChanged: (value) => _commit(_draft.copyWith(alignMode: value)),
         ),
+        const SizedBox(height: 6),
+        SettingDropdownRow<HeadingAlignMode>(
+          label: '章节标题对齐',
+          value: _draft.headingAlignMode,
+          items: const [
+            DropdownMenuItem(
+              value: HeadingAlignMode.center,
+              child: Text('强制居中'),
+            ),
+            DropdownMenuItem(
+              value: HeadingAlignMode.followBook,
+              child: Text('跟随原书'),
+            ),
+          ],
+          onChanged: (value) =>
+              _commit(_draft.copyWith(headingAlignMode: value)),
+        ),
         const SizedBox(height: 8),
         _slider(
           context,
@@ -270,6 +287,29 @@ class _TypographyControlsState extends State<TypographyControls> {
                 _commit(_draft.copyWith(marginBottom: value)),
           ),
         ],
+        if (widget.verticalScroll)
+          _slider(
+            context,
+            label: '章节间距',
+            value: _draft.chapterSpacingLines,
+            min: 0,
+            max: 6,
+            divisions: 12,
+            labelText: _draft.chapterSpacingLines ==
+                    _draft.chapterSpacingLines.roundToDouble()
+                ? '${_draft.chapterSpacingLines.round()} 行'
+                : '${_draft.chapterSpacingLines.toStringAsFixed(1)} 行',
+            onChanged: (value) => _preview(
+              _draft.copyWith(
+                chapterSpacingLines: (value * 2).round() / 2.0,
+              ),
+            ),
+            onChangeEnd: (value) => _commit(
+              _draft.copyWith(
+                chapterSpacingLines: (value * 2).round() / 2.0,
+              ),
+            ),
+          ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('左右边距同步'),

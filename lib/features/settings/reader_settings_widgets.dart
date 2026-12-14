@@ -172,6 +172,8 @@ class ReaderReadingSettingsSection extends StatefulWidget {
     required this.onToolbarHideSecondsChanged,
     this.quickLookup = true,
     this.onQuickLookupChanged,
+    this.suppressShortLinks = true,
+    this.onSuppressShortLinksChanged,
   });
 
   final String themeId;
@@ -205,6 +207,8 @@ class ReaderReadingSettingsSection extends StatefulWidget {
   final ValueChanged<double> onToolbarHideSecondsChanged;
   final bool quickLookup;
   final ValueChanged<bool>? onQuickLookupChanged;
+  final bool suppressShortLinks;
+  final ValueChanged<bool>? onSuppressShortLinksChanged;
 
   @override
   State<ReaderReadingSettingsSection> createState() =>
@@ -425,6 +429,13 @@ class _ReaderReadingSettingsSectionState
           title: const Text('快捷查词'),
           value: widget.quickLookup,
           onChanged: widget.onQuickLookupChanged,
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('屏蔽过短文内链接'),
+          subtitle: const Text('避免正文页码、单符号等噪声链接误触跳转'),
+          value: widget.suppressShortLinks,
+          onChanged: widget.onSuppressShortLinksChanged,
         ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,

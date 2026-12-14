@@ -32,6 +32,7 @@ class ReaderPreferences {
     this.doubleTapAction = 'translate',
     this.translationQueueSize = defaultTranslationQueueSize,
     this.quickLookup = true,
+    this.suppressShortLinks = true,
   });
 
   static const defaults = ReaderPreferences();
@@ -62,6 +63,7 @@ class ReaderPreferences {
   static const doubleTapKey = 'reader.double_tap_action';
   static const translationQueueSizeKey = 'reader.translation_queue_size';
   static const quickLookupKey = 'reader.quick_lookup';
+  static const suppressShortLinksKey = 'reader.suppress_short_links';
 
   final String themeId;
   final CustomThemeConfig customTheme;
@@ -86,6 +88,7 @@ class ReaderPreferences {
   final String doubleTapAction;
   final int translationQueueSize;
   final bool quickLookup;
+  final bool suppressShortLinks;
 
   factory ReaderPreferences.fromSettingsMap(Map<String, String> map) {
     final fontSize = (double.tryParse(map[fontSizeKey] ?? '') ?? 18.0)
@@ -140,6 +143,7 @@ class ReaderPreferences {
       doubleTapAction: map[doubleTapKey] ?? 'translate',
       translationQueueSize: queueSize,
       quickLookup: map[quickLookupKey] != '0',
+      suppressShortLinks: map[suppressShortLinksKey] != '0',
     );
   }
 
@@ -167,6 +171,7 @@ class ReaderPreferences {
     String? doubleTapAction,
     int? translationQueueSize,
     bool? quickLookup,
+    bool? suppressShortLinks,
   }) {
     return ReaderPreferences(
       themeId: themeId == null ? this.themeId : normalizeThemeId(themeId),
@@ -201,6 +206,7 @@ class ReaderPreferences {
           (translationQueueSize ?? this.translationQueueSize)
               .clamp(minTranslationQueueSize, maxTranslationQueueSize),
       quickLookup: quickLookup ?? this.quickLookup,
+      suppressShortLinks: suppressShortLinks ?? this.suppressShortLinks,
     );
   }
 
@@ -230,7 +236,8 @@ class ReaderPreferences {
         other.hideTranslations == hideTranslations &&
         other.doubleTapAction == doubleTapAction &&
         other.translationQueueSize == translationQueueSize &&
-        other.quickLookup == quickLookup;
+        other.quickLookup == quickLookup &&
+        other.suppressShortLinks == suppressShortLinks;
   }
 
   @override
@@ -258,5 +265,6 @@ class ReaderPreferences {
         doubleTapAction,
         translationQueueSize,
         quickLookup,
+        suppressShortLinks,
       ]);
 }

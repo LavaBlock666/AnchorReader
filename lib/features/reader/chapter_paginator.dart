@@ -66,6 +66,7 @@ class ChapterPaginator {
     FontWeight? boldFontWeight,
     List<FontVariation>? boldFontVariations,
     bool keepTranslationTogether = true,
+    Set<int> pageBreakBeforeBlocks = const <int>{},
   }) {
     if (width <= 40 || height <= 40) {
       return const [ChapterPage(entries: [], firstBlock: 0)];
@@ -84,6 +85,11 @@ class ChapterPaginator {
     }
 
     for (var index = 0; index < blocks.length; index++) {
+      if (index > 0 &&
+          entries.isNotEmpty &&
+          pageBreakBeforeBlocks.contains(index)) {
+        flush(index);
+      }
       final block = blocks[index];
       final paragraphSpacing = paragraphSpacingFor(block);
 

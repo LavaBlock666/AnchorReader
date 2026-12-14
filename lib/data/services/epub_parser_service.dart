@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -493,7 +494,32 @@ class EpubParserService {
     return parseBytes(bytes);
   }
 
+  Future<EpubDocument> parseFileInIsolate(String filePath) {
+    return Isolate.run(() {
+      final bytes = File(filePath).readAsBytesSync();
+      return const EpubParserService()._parseBytesSync(bytes);
+    });
+  }
+
+  Future<({EpubDocument document, Uint8List bytes})> parseFileWithBytesInIsolate(
+    String filePath,
+  ) {
+    return Isolate.run(() {
+      final bytes = File(filePath).readAsBytesSync();
+      final doc = const EpubParserService()._parseBytesSync(bytes);
+      return (document: doc, bytes: bytes);
+    });
+  }
+
+  Future<EpubDocument> parseBytesInIsolate(Uint8List bytes) {
+    return Isolate.run(() => const EpubParserService()._parseBytesSync(bytes));
+  }
+
   Future<EpubDocument> parseBytes(List<int> bytes) async {
+    return _parseBytesSync(bytes);
+  }
+
+  EpubDocument _parseBytesSync(List<int> bytes) {
     final archive = ZipDecoder().decodeBytes(bytes);
     final files = _indexArchive(archive);
 
@@ -887,6 +913,10 @@ class EpubParserService {
     for (final child in node.children.whereType<XmlElement>()) {
       final tag = child.name.local.toLowerCase();
       if (tag == 'script' || tag == 'style') continue;
+      if (_isHiddenElement(child, css)) {
+        _collectSubtreeAnchors(child, pendingAnchors);
+        continue;
+      }
       if (tag == 'img' || tag == 'image') {
         final src = child.getAttribute('src') ??
             child.getAttribute('xlink:href') ??
@@ -920,15 +950,22 @@ class EpubParserService {
       if (tag == 'table') {
         _collectElementIds(child, pendingAnchors);
         for (final row in child.findAllElements('tr')) {
+          if (_isHiddenElement(row, css)) {
+            _collectSubtreeAnchors(row, pendingAnchors);
+            continue;
+          }
           final cells = <List<EpubInline>>[];
           for (final cell in row.children.whereType<XmlElement>()) {
             final name = cell.name.local.toLowerCase();
             if (name != 'td' && name != 'th') continue;
+            if (_isHiddenElement(cell, css)) continue;
             final runs = <EpubInline>[];
             _collectInlines(cell, runs, css);
+            _normalizeBlockInlines(runs, preserveWhitespace: false);
             cells.add(runs);
           }
-          if (cells.isEmpty) {
+          if (cells.isEmpty ||
+              cells.every((c) => c.map((r) => r.text).join().trim().isEmpty)) {
             _collectSubtreeAnchors(row, pendingAnchors);
             continue;
           }
@@ -950,8 +987,8 @@ class EpubParserService {
       }
       if (tag == 'p') {
         _collectElementIds(child, pendingAnchors);
-        _appendImages(child, chapterPath, readBytes, out, pendingAnchors);
-        if (_hasText(child)) {
+        _appendImages(child, chapterPath, readBytes, out, pendingAnchors, css);
+        if (_hasText(child, css)) {
           out.add(
             _attachPendingAnchors(
               _block(
@@ -970,6 +1007,11 @@ class EpubParserService {
         continue;
       }
       if (RegExp(r'^h[1-6]$').hasMatch(tag)) {
+        if (!_hasText(child, css)) {
+          _appendImages(child, chapterPath, readBytes, out, pendingAnchors, css);
+          _collectSubtreeAnchors(child, pendingAnchors);
+          continue;
+        }
         out.add(
           _attachPendingAnchors(
             _block(
@@ -987,8 +1029,8 @@ class EpubParserService {
       }
       if (tag == 'blockquote') {
         _collectElementIds(child, pendingAnchors);
-        _appendImages(child, chapterPath, readBytes, out, pendingAnchors);
-        if (_hasText(child)) {
+        _appendImages(child, chapterPath, readBytes, out, pendingAnchors, css);
+        if (_hasText(child, css)) {
           out.add(
             _attachPendingAnchors(
               _block(
@@ -1007,24 +1049,30 @@ class EpubParserService {
         continue;
       }
       if (tag == 'li') {
-        out.add(
-          _attachPendingAnchors(
-            _block(
-              EpubBlockType.listItem,
+        _collectElementIds(child, pendingAnchors);
+        _appendImages(child, chapterPath, readBytes, out, pendingAnchors, css);
+        if (_hasText(child, css)) {
+          out.add(
+            _attachPendingAnchors(
+              _block(
+                EpubBlockType.listItem,
+                child,
+                css,
+                cssDefinesIndent: cssDefinesIndent,
+              ),
+              pendingAnchors,
               child,
-              css,
-              cssDefinesIndent: cssDefinesIndent,
             ),
-            pendingAnchors,
-            child,
-          ),
-        );
+          );
+        } else {
+          _collectSubtreeAnchors(child, pendingAnchors);
+        }
         continue;
       }
       if (tag == 'pre') {
         _collectElementIds(child, pendingAnchors);
-        _appendImages(child, chapterPath, readBytes, out, pendingAnchors);
-        if (_hasText(child)) {
+        _appendImages(child, chapterPath, readBytes, out, pendingAnchors, css);
+        if (_hasText(child, css)) {
           out.add(
             _attachPendingAnchors(
               _block(
@@ -1055,7 +1103,7 @@ class EpubParserService {
       );
       if (out.length == before) {
         final text = _text(child);
-        if (text.trim().isNotEmpty) {
+        if (text.trim().isNotEmpty && _hasText(child, css)) {
           out.add(
             _attachPendingAnchors(
               _block(
@@ -1081,56 +1129,118 @@ class EpubParserService {
     Uint8List? Function(String) readBytes,
     List<EpubBlock> out, [
     List<String>? pendingAnchors,
+    List<_CssRule> css = const [],
   ]) {
     final mutablePending = pendingAnchors ?? <String>[];
-    for (final img in element.findAllElements('img')) {
-      final src = img.getAttribute('src');
-      if (src == null || src.isEmpty) continue;
-      final resolvedSrc = _resolve(_dirName(chapterPath), src);
-      final data = readBytes(resolvedSrc);
-      if (data != null && data.isNotEmpty) {
-        final size = parseImageSize(data);
-        out.add(
-          _attachPendingAnchors(
-            EpubBlock(
-              type: EpubBlockType.image,
-              imageHref: resolvedSrc,
-              imageWidth: size.width,
-              imageHeight: size.height,
-              centered: true,
-            ),
-            mutablePending,
-            img,
-          ),
-        );
+    void visit(XmlElement node) {
+      for (final child in node.children.whereType<XmlElement>()) {
+        final tag = child.name.local.toLowerCase();
+        if (tag == 'script' || tag == 'style') continue;
+        if (_isHiddenElement(child, css)) {
+          _collectSubtreeAnchors(child, mutablePending);
+          continue;
+        }
+        if (tag == 'img' || tag == 'image') {
+          final src = child.getAttribute('src') ??
+              child.getAttribute('xlink:href') ??
+              child.getAttribute('href');
+          if (src == null || src.isEmpty) {
+            _collectSubtreeAnchors(child, mutablePending);
+            continue;
+          }
+          final resolvedSrc = _resolve(_dirName(chapterPath), _decodePath(src));
+          final data = readBytes(resolvedSrc);
+          if (data != null && data.isNotEmpty) {
+            final size = parseImageSize(data);
+            out.add(
+              _attachPendingAnchors(
+                EpubBlock(
+                  type: EpubBlockType.image,
+                  imageHref: resolvedSrc,
+                  imageWidth: size.width,
+                  imageHeight: size.height,
+                  centered: tag == 'img',
+                ),
+                mutablePending,
+                child,
+              ),
+            );
+          } else {
+            _collectSubtreeAnchors(child, mutablePending);
+          }
+          continue;
+        }
+        _collectElementIds(child, mutablePending);
+        visit(child);
       }
     }
-    for (final img in element.findAllElements('image')) {
-      final src = img.getAttribute('xlink:href') ?? img.getAttribute('href');
-      if (src == null || src.isEmpty) continue;
-      final resolvedSrc = _resolve(_dirName(chapterPath), src);
-      final data = readBytes(resolvedSrc);
-      if (data != null && data.isNotEmpty) {
-        final size = parseImageSize(data);
-        out.add(
-          _attachPendingAnchors(
-            EpubBlock(
-              type: EpubBlockType.image,
-              imageHref: resolvedSrc,
-              imageWidth: size.width,
-              imageHeight: size.height,
-            ),
-            mutablePending,
-            img,
-          ),
-        );
-      }
-    }
+
+    visit(element);
   }
 
-  bool _hasText(XmlElement element) {
+  bool _isHiddenElement(XmlElement element, List<_CssRule> css) {
+    if (element.getAttribute('hidden') != null) return true;
+    final role = (element.getAttribute('role') ?? '').trim().toLowerCase();
+    if (role == 'doc-pagebreak') return true;
+    final epubType = (element.getAttribute('epub:type') ??
+            element.getAttribute('type') ??
+            '')
+        .trim()
+        .toLowerCase();
+    if (epubType.isNotEmpty) {
+      for (final token in epubType.split(RegExp(r'\s+'))) {
+        if (token == 'pagebreak' ||
+            token == 'page-list' ||
+            token == 'landmarks') {
+          return true;
+        }
+      }
+    }
+    final ownStyle = _ownStyleOf(element, css);
+    final display = (ownStyle['display'] ?? '').trim().toLowerCase();
+    final visibility = (ownStyle['visibility'] ?? '').trim().toLowerCase();
+    if (display == 'none' || visibility == 'hidden') return true;
+    final fontSize = (ownStyle['font-size'] ?? '').trim().toLowerCase();
+    if (fontSize == '0' ||
+        fontSize == '0px' ||
+        fontSize == '0em' ||
+        fontSize == '0rem' ||
+        fontSize == '0pt' ||
+        fontSize == '0%') {
+      return true;
+    }
+    final cls = (element.getAttribute('class') ?? '').trim().toLowerCase();
+    if (cls.isNotEmpty) {
+      final tokens = cls.split(RegExp(r'\s+'));
+      final hasPagebreakClass = tokens.any(
+        (t) =>
+            t == 'pagebreak' ||
+            t == 'pagenum' ||
+            t == 'page-number' ||
+            t == 'page_number',
+      );
+      if (hasPagebreakClass &&
+          element.findAllElements('img').isEmpty &&
+          element.findAllElements('image').isEmpty) {
+        final inner = element.innerText.trim();
+        if (inner.isEmpty ||
+            RegExp(r'^(?:\d+|[ivxlcdmIVXLCDM]{1,7})$').hasMatch(inner)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  bool _isPreserveWhitespace(Map<String, String> style, String tag) {
+    if (tag == 'pre') return true;
+    final ws = (style['white-space'] ?? '').trim().toLowerCase();
+    return ws == 'pre' || ws == 'pre-wrap' || ws == 'pre-line';
+  }
+
+  bool _hasText(XmlElement element, [List<_CssRule> css = const []]) {
     final inlines = <EpubInline>[];
-    _collectInlines(element, inlines, const []);
+    _collectInlines(element, inlines, css);
     return inlines.map((i) => i.text).join().trim().isNotEmpty;
   }
 
@@ -1141,10 +1251,23 @@ class EpubParserService {
     int level = 0,
     bool cssDefinesIndent = false,
   }) {
-    final inlines = <EpubInline>[];
-    _collectInlines(element, inlines, css);
-    final text = inlines.map((i) => i.text).join().trim();
     final style = _styleOf(element, css);
+    final preserveWhitespace = _isPreserveWhitespace(
+      style,
+      element.name.local.toLowerCase(),
+    );
+    final inlines = <EpubInline>[];
+    _collectInlines(
+      element,
+      inlines,
+      css,
+      preserveWhitespace: preserveWhitespace,
+    );
+    _normalizeBlockInlines(
+      inlines,
+      preserveWhitespace: preserveWhitespace,
+    );
+    final text = inlines.map((i) => i.text).join();
     final align = (style['text-align'] ?? element.getAttribute('align') ?? '')
         .toLowerCase();
     final hasOwnOrCssIndent = style.containsKey('text-indent');
@@ -1169,6 +1292,53 @@ class EpubParserService {
     );
   }
 
+  void _normalizeBlockInlines(
+    List<EpubInline> inlines, {
+    required bool preserveWhitespace,
+  }) {
+    if (preserveWhitespace || inlines.isEmpty) return;
+
+    while (inlines.isNotEmpty) {
+      final first = inlines.first;
+      final trimmed = first.text.replaceFirst(RegExp(r'^ +'), '');
+      if (trimmed.isEmpty) {
+        inlines.removeAt(0);
+        continue;
+      }
+      if (trimmed != first.text) {
+        inlines[0] = EpubInline(
+          text: trimmed,
+          href: first.href,
+          bold: first.bold,
+          italic: first.italic,
+          underline: first.underline,
+          fontScale: first.fontScale,
+        );
+      }
+      break;
+    }
+
+    while (inlines.isNotEmpty) {
+      final last = inlines.last;
+      final trimmed = last.text.replaceFirst(RegExp(r' +$'), '');
+      if (trimmed.isEmpty) {
+        inlines.removeLast();
+        continue;
+      }
+      if (trimmed != last.text) {
+        inlines[inlines.length - 1] = EpubInline(
+          text: trimmed,
+          href: last.href,
+          bold: last.bold,
+          italic: last.italic,
+          underline: last.underline,
+          fontScale: last.fontScale,
+        );
+      }
+      break;
+    }
+  }
+
   void _collectInlines(
     XmlNode node,
     List<EpubInline> out,
@@ -1177,12 +1347,23 @@ class EpubParserService {
     bool italic = false,
     bool underline = false,
     double scale = 1,
+    bool preserveWhitespace = false,
   }) {
     for (final child in node.children) {
       if (child is XmlText) {
+        var text = preserveWhitespace
+            ? child.value
+            : child.value.replaceAll(RegExp(r'[\r\n\t ]+'), ' ');
+        if (!preserveWhitespace &&
+            text.startsWith(' ') &&
+            out.isNotEmpty &&
+            out.last.text.endsWith(' ')) {
+          text = text.substring(1);
+        }
+        if (text.isEmpty) continue;
         out.add(
           EpubInline(
-            text: child.value,
+            text: text,
             bold: bold,
             italic: italic,
             underline: underline,
@@ -1191,12 +1372,20 @@ class EpubParserService {
         );
       } else if (child is XmlElement) {
         final tag = child.name.local.toLowerCase();
+        if (tag == 'script' || tag == 'style') continue;
+        if (tag == 'img' || tag == 'image') continue;
+        if (_isHiddenElement(child, css)) continue;
         if (tag == 'br') {
-          out.add(const EpubInline(text: ' '));
+          if (preserveWhitespace) {
+            out.add(const EpubInline(text: '\n'));
+          } else if (out.isEmpty || !out.last.text.endsWith(' ')) {
+            out.add(const EpubInline(text: ' '));
+          }
           continue;
         }
-        if (tag == 'img' || tag == 'image') continue;
         final style = _styleOf(child, css);
+        final childPreserve =
+            preserveWhitespace || _isPreserveWhitespace(style, tag);
         final weight = style['font-weight'] ?? '';
         final decoration = style['text-decoration'] ?? '';
         final childBold = bold ||
@@ -1219,6 +1408,7 @@ class EpubParserService {
           italic: childItalic,
           underline: childUnderline,
           scale: childScale,
+          preserveWhitespace: childPreserve,
         );
         final href =
             child.getAttribute('href') ?? child.getAttribute('xlink:href');
@@ -1490,8 +1680,11 @@ class EpubParserService {
       final ancStyle = _ownStyleOf(chain[i], css);
       final ancIndent = ancStyle['text-indent'];
       if (ancIndent != null) inherited['text-indent'] = ancIndent;
-      final ancAlign = ancStyle['text-align'];
-      if (ancAlign != null) inherited['text-align'] = ancAlign;
+      final ancAlign = ancStyle['text-align'] ??
+          chain[i].getAttribute('align')?.trim().toLowerCase();
+      if (ancAlign != null && ancAlign.isNotEmpty) {
+        inherited['text-align'] = ancAlign;
+      }
     }
     final own = _ownStyleOf(element, css);
     return <String, String>{...inherited, ...own};
@@ -2012,6 +2205,21 @@ class EpubParserService {
           i += len;
         }
       }
+      // BMP (DIB BITMAPINFOHEADER)
+      if (bytes.length >= 26 && bytes[0] == 0x42 && bytes[1] == 0x4D) {
+        final w = bytes[18] |
+            (bytes[19] << 8) |
+            (bytes[20] << 16) |
+            (bytes[21] << 24);
+        var h = bytes[22] |
+            (bytes[23] << 8) |
+            (bytes[24] << 16) |
+            (bytes[25] << 24);
+        if (h & 0x80000000 != 0) {
+          h = h - 0x100000000;
+        }
+        return (width: w, height: h.abs());
+      }
     } catch (_) {}
     return (width: 0, height: 0);
   }
@@ -2117,7 +2325,8 @@ class EpubImageSource {
       return _cache[path];
     }
     Uint8List? bytes;
-    final entry = _archive.findFile(path);
+    final entry =
+        _archive.findFile(path) ?? _archive.findFile(_decodeArchivePath(path));
     if (entry != null) {
       try {
         bytes = Uint8List.fromList(entry.content);
@@ -2131,5 +2340,13 @@ class EpubImageSource {
       _cache.remove(_order.removeAt(0));
     }
     return bytes;
+  }
+
+  static String _decodeArchivePath(String path) {
+    try {
+      return Uri.decodeFull(path);
+    } catch (_) {
+      return path;
+    }
   }
 }

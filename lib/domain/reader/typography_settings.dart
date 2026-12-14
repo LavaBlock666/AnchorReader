@@ -5,6 +5,9 @@ enum FirstLineIndentMode { followBook, custom }
 
 enum TypographyAlignMode { followBook, start, justify }
 
+/// 章节标题对齐方式。
+enum HeadingAlignMode { followBook, center }
+
 enum ReaderFontFamily {
   system(
     label: '系统默认',
@@ -58,8 +61,10 @@ class TypographySettings {
     this.marginLeft = 20,
     this.marginRight = 20,
     this.syncHorizontalMargins = true,
+    this.chapterSpacingLines = 2.0,
     this.hyphenation = false,
     this.alignMode = TypographyAlignMode.followBook,
+    this.headingAlignMode = HeadingAlignMode.center,
     this.fontFamily = ReaderFontFamily.system,
   });
 
@@ -76,8 +81,10 @@ class TypographySettings {
   final double marginLeft;
   final double marginRight;
   final bool syncHorizontalMargins;
+  final double chapterSpacingLines;
   final bool hyphenation;
   final TypographyAlignMode alignMode;
+  final HeadingAlignMode headingAlignMode;
   final ReaderFontFamily fontFamily;
 
   static const defaults = TypographySettings();
@@ -174,8 +181,10 @@ class TypographySettings {
     double? marginLeft,
     double? marginRight,
     bool? syncHorizontalMargins,
+    double? chapterSpacingLines,
     bool? hyphenation,
     TypographyAlignMode? alignMode,
+    HeadingAlignMode? headingAlignMode,
     ReaderFontFamily? fontFamily,
   }) {
     return TypographySettings(
@@ -195,8 +204,11 @@ class TypographySettings {
       marginRight: marginRight ?? this.marginRight,
       syncHorizontalMargins:
           syncHorizontalMargins ?? this.syncHorizontalMargins,
+      chapterSpacingLines:
+          chapterSpacingLines ?? this.chapterSpacingLines,
       hyphenation: hyphenation ?? this.hyphenation,
       alignMode: alignMode ?? this.alignMode,
+      headingAlignMode: headingAlignMode ?? this.headingAlignMode,
       fontFamily: fontFamily ?? this.fontFamily,
     );
   }
@@ -215,8 +227,10 @@ class TypographySettings {
         'marginLeft': marginLeft,
         'marginRight': marginRight,
         'syncHorizontalMargins': syncHorizontalMargins,
+        'chapterSpacingLines': chapterSpacingLines,
         'hyphenation': hyphenation,
         'alignMode': alignMode.name,
+        'headingAlignMode': headingAlignMode.name,
         'fontFamily': fontFamily.name,
       };
 
@@ -279,12 +293,21 @@ class TypographySettings {
         syncHorizontalMargins:
             json['syncHorizontalMargins'] as bool? ??
             defaults.syncHorizontalMargins,
+        chapterSpacingLines: number(
+          'chapterSpacingLines',
+          defaults.chapterSpacingLines,
+        ).clamp(0.0, 6.0),
         hyphenation: json['hyphenation'] as bool? ?? defaults.hyphenation,
         alignMode: enumValue(
               'alignMode',
               TypographyAlignMode.values,
             ) ??
             defaults.alignMode,
+        headingAlignMode: enumValue(
+              'headingAlignMode',
+              HeadingAlignMode.values,
+            ) ??
+            defaults.headingAlignMode,
         fontFamily: enumValue(
               'fontFamily',
               ReaderFontFamily.values,
@@ -313,8 +336,10 @@ class TypographySettings {
         other.marginLeft == marginLeft &&
         other.marginRight == marginRight &&
         other.syncHorizontalMargins == syncHorizontalMargins &&
+        other.chapterSpacingLines == chapterSpacingLines &&
         other.hyphenation == hyphenation &&
         other.alignMode == alignMode &&
+        other.headingAlignMode == headingAlignMode &&
         other.fontFamily == fontFamily;
   }
 
@@ -333,8 +358,10 @@ class TypographySettings {
         marginLeft,
         marginRight,
         syncHorizontalMargins,
+        chapterSpacingLines,
         hyphenation,
         alignMode,
+        headingAlignMode,
         fontFamily,
       );
 }
