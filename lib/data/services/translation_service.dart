@@ -23,6 +23,7 @@ import '../../domain/translation/translation_result.dart';
 import '../../domain/translation/translation_style.dart';
 import '../../domain/translation/worldbook_config.dart';
 import '../repositories/glossary_repository.dart';
+import '../repositories/translation_preferences_repository.dart';
 import '../repositories/translation_repository.dart';
 import '../repositories/worldbook_repository.dart';
 import 'llama_translation_engine.dart';
@@ -64,6 +65,7 @@ class TranslationService {
     required TranslationRepository translations,
     required LlamaTranslationEngine engine,
     WorldbookRepository? worldbook,
+    TranslationPreferencesRepository? translationPreferences,
     TermMatcher? matcher,
     PromptBuilder? promptBuilder,
     TranslationPostprocessor? postprocessor,
@@ -76,6 +78,7 @@ class TranslationService {
        _glossary = glossary,
        _translations = translations,
        _worldbook = worldbook,
+       _translationPreferences = translationPreferences,
        _engine = engine,
        _matcher = matcher ?? TermMatcher(),
        _promptBuilder = promptBuilder ?? PromptBuilder(),
@@ -90,6 +93,7 @@ class TranslationService {
   final GlossaryRepository _glossary;
   final TranslationRepository _translations;
   final WorldbookRepository? _worldbook;
+  final TranslationPreferencesRepository? _translationPreferences;
   final LlamaTranslationEngine _engine;
   final TermMatcher _matcher;
   final PromptBuilder _promptBuilder;
@@ -227,6 +231,8 @@ class TranslationService {
     return (file: file, modelId: id);
   }
 
+  Future<String> activeModelKey() => _modelManager.activeModelKey();
+
   Future<File> ensureModel({
     void Function(String status, double? fraction)? onStatus,
   }) async {
@@ -317,10 +323,11 @@ class TranslationService {
     List<List<EpubInline>>? blockInlines,
     List<ContextSentenceEntry> precedingContext =
         const <ContextSentenceEntry>[],
+    List<ContextSentenceEntry> Function()? precedingContextProvider,
     String? cfiStart,
     String? cfiEnd,
     bool force = false,
-    TranslationStyle style = TranslationStyle.literary,
+    TranslationStyle? style,
     String? taskKey,
     bool manual = false,
     void Function(int completed, int total, String status)? onProgress,
@@ -338,6 +345,7 @@ class TranslationService {
         blocks: blocks,
         blockInlines: blockInlines,
         precedingContext: precedingContext,
+        precedingContextProvider: precedingContextProvider,
         cfiStart: cfiStart,
         cfiEnd: cfiEnd,
         force: force,
@@ -353,16 +361,416 @@ class TranslationService {
     );
   }
 
+  /// Retranslates a single sentence [sentenceIndex] inside [blockText] when
+  /// interleave sentence mode is active, preserving all sibling sentence targets
+  /// and updating the same block translation cache record.
+  Future<TranslationBlockResult?> retranslateSingleSentence({
+    required String bookId,
+    required String blockText,
+    required int sentenceIndex,
+    required List<String> existingSentenceTargets,
+    List<EpubInline>? blockInlines,
+    List<ContextSentenceEntry> precedingContext =
+        const <ContextSentenceEntry>[],
+    List<ContextSentenceEntry> Function()? precedingContextProvider,
+    String? cfiStart,
+    String? cfiEnd,
+    TranslationStyle? style,
+    String? taskKey,
+  }) {
+    return _queue.runCancellable(
+      (isCancelled) => _retranslateSingleSentenceImpl(
+        bookId: bookId,
+        blockText: blockText,
+        sentenceIndex: sentenceIndex,
+        existingSentenceTargets: existingSentenceTargets,
+        blockInlines: blockInlines,
+        precedingContext: precedingContext,
+        precedingContextProvider: precedingContextProvider,
+        cfiStart: cfiStart,
+        cfiEnd: cfiEnd,
+        style: style,
+        isCancelled: isCancelled,
+      ),
+      key: taskKey ?? '${cfiStart ?? ''}#$sentenceIndex',
+      manual: true,
+      onCancelActive: _engine.cancelGeneration,
+    );
+  }
+
+  Future<TranslationBlockResult?> _retranslateSingleSentenceImpl({
+    required String bookId,
+    required String blockText,
+    required int sentenceIndex,
+    required List<String> existingSentenceTargets,
+    List<EpubInline>? blockInlines,
+    List<ContextSentenceEntry> precedingContext =
+        const <ContextSentenceEntry>[],
+    List<ContextSentenceEntry> Function()? precedingContextProvider,
+    String? cfiStart,
+    String? cfiEnd,
+    TranslationStyle? style,
+    required bool Function() isCancelled,
+  }) async {
+    if (isCancelled()) throw const TranslationCancelled();
+    final source = blockText.trim();
+    if (source.isEmpty) return null;
+
+    final sentences = _optionsConfig.sentenceSplitEnabled
+        ? SentenceSplitter.split(
+            blockText,
+            mergeMode: _optionsConfig.sentenceMergeMode,
+          )
+        : <SentenceSlice>[
+            SentenceSlice(start: 0, end: blockText.length, text: source),
+          ];
+    if (sentences.length < 2 ||
+        sentenceIndex < 0 ||
+        sentenceIndex >= sentences.length) {
+      final fallback = await _translateBlocks(
+        bookId: bookId,
+        blocks: <String>[blockText],
+        blockInlines: blockInlines == null ? null : <List<EpubInline>>[blockInlines],
+        precedingContext: precedingContext,
+        precedingContextProvider: precedingContextProvider,
+        cfiStart: cfiStart,
+        cfiEnd: cfiEnd,
+        force: true,
+        style: style,
+        manual: true,
+        isCancelled: isCancelled,
+      );
+      return fallback.isEmpty ? null : fallback.first;
+    }
+
+    final effectiveStyle = style ?? _optionsConfig.translationStyle;
+    final meta = await _resolveModelMetadata();
+    if (isCancelled()) throw const TranslationCancelled();
+    final modelId = meta.modelId;
+    final activeModelKey = ModelManager.modelKeyFromPath(meta.file.path);
+    final activeCustomTemplate =
+        _optionsConfig.promptTemplateForModel(activeModelKey);
+    final terms = await _glossary.termsForBook(bookId);
+
+    var effectiveWorldbook = '';
+    if (_worldbook != null) {
+      final wb = await _worldbook.loadForBook(bookId);
+      if (wb.enabledForBook && !wb.isEmpty) {
+        effectiveWorldbook = composeWorldbookText(
+          collectionText: wb.collectionText,
+          bookText: wb.bookText,
+          maxChars: fixedWorldbookMaxChars,
+        ).text;
+      }
+    }
+
+    var activePreferences = const <String>[];
+    if (_translationPreferences != null) {
+      final prefsData = await _translationPreferences.loadForBook(bookId);
+      activePreferences = prefsData.composeActive();
+    }
+
+    final maxCtx = _optionsConfig.slidingContextEnabled
+        ? _optionsConfig.slidingContextSentences.clamp(
+            TranslationOptionsConfig.minSlidingContextSentences,
+            TranslationOptionsConfig.maxSlidingContextSentences,
+          )
+        : 0;
+    final blockSeedContext =
+        precedingContextProvider?.call() ?? precedingContext;
+    final blockSeedLimited = maxCtx > 0 && blockSeedContext.length > maxCtx
+        ? blockSeedContext.sublist(blockSeedContext.length - maxCtx)
+        : blockSeedContext;
+
+    final inlinesAligned = blockInlines != null &&
+        blockInlines.isNotEmpty &&
+        blockInlines.map((r) => r.text).join() == blockText;
+
+    final sentencePlans = <({
+      SentenceSlice slice,
+      String taggedText,
+      bool hasItalicTags,
+      bool hasBoldTags,
+      QuoteContinuationPosition quotePosition,
+      List<TermMatch> rawMatches,
+      PromptBuildResult prompt,
+      List<GlossaryTerm> matchedTerms,
+    })>[];
+    final blockMatchedMap = <String, GlossaryTerm>{};
+    for (var sIdx = 0; sIdx < sentences.length; sIdx++) {
+      final slice = sentences[sIdx];
+      final sentMatches = _matcher.match(slice.text, terms);
+      final quotePos = _optionsConfig.sentenceSplitEnabled
+          ? SentenceSplitter.classifyQuotePosition(
+              blockText,
+              slice.start,
+              slice.end,
+            )
+          : QuoteContinuationPosition.none;
+      final tagged = (_optionsConfig.preserveInlineFormatTags && inlinesAligned)
+          ? injectInlineFormatTags(
+              text: blockText,
+              inlines: blockInlines,
+              sliceStart: slice.start,
+              sliceEnd: slice.end,
+            )
+          : (
+              taggedText: slice.text,
+              hasItalicTags: false,
+              hasBoldTags: false,
+            );
+      final sentPrompt = _promptBuilder.build(
+        sourceText: tagged.taggedText,
+        matches: sentMatches,
+        style: effectiveStyle,
+        maxTerms: _optionsConfig.maxTermsPerSentence,
+        injectTermAttributes: _optionsConfig.injectTermAttributes,
+        injectTermNotes: _optionsConfig.injectTermNotes,
+        hasItalicTags: tagged.hasItalicTags,
+        hasBoldTags: tagged.hasBoldTags,
+        worldbookText: effectiveWorldbook,
+        worldbookMaxChars: fixedWorldbookMaxChars,
+        contextEntries:
+            sIdx == 0 ? blockSeedLimited : const <ContextSentenceEntry>[],
+        preferences: activePreferences,
+        customPromptTemplate: activeCustomTemplate,
+        contextSize: _runtimeConfig.contextSize,
+      );
+      final sentTerms = sentPrompt.matches.map((m) => m.term).toList();
+      for (final t in sentTerms) {
+        blockMatchedMap.putIfAbsent(t.id, () => t);
+      }
+      sentencePlans.add((
+        slice: slice,
+        taggedText: tagged.taggedText,
+        hasItalicTags: tagged.hasItalicTags,
+        hasBoldTags: tagged.hasBoldTags,
+        quotePosition: quotePos,
+        rawMatches: sentMatches,
+        prompt: sentPrompt,
+        matchedTerms: sentTerms,
+      ));
+    }
+
+    final matchedTerms = blockMatchedMap.values.toList(growable: false);
+    final sourceHash = sha256.convert(utf8.encode(source)).toString();
+    final trimmedCustomTemplate = activeCustomTemplate.trim();
+    final blockFingerprintRaw = jsonEncode(<String, Object?>{
+      'split': _optionsConfig.sentenceSplitEnabled,
+      if (_optionsConfig.sentenceSplitEnabled)
+        'merge': _optionsConfig.sentenceMergeMode.id,
+      'tags': _optionsConfig.preserveInlineFormatTags,
+      if (effectiveWorldbook.isNotEmpty) 'worldbook': effectiveWorldbook,
+      if (activePreferences.isNotEmpty) 'preferences': activePreferences,
+      if (trimmedCustomTemplate.isNotEmpty) 'template': trimmedCustomTemplate,
+      'ctxEnabled': _optionsConfig.slidingContextEnabled,
+      'ctxN': maxCtx,
+      if (blockSeedLimited.isNotEmpty)
+        'ctxSeed': [
+          for (final c in blockSeedLimited) '${c.source}=>${c.target ?? ''}',
+        ],
+      'sentences': [
+        for (final sp in sentencePlans) sp.prompt.fingerprint,
+      ],
+    });
+    final glossaryFingerprint =
+        sha256.convert(utf8.encode(blockFingerprintRaw)).toString();
+    final cacheId = TranslationCacheKey.build(
+      bookId: bookId,
+      sourceHash: sourceHash,
+      glossaryFingerprint: glossaryFingerprint,
+      promptVersion: PromptBuilder.promptVersion,
+      modelId: modelId,
+      styleId: effectiveStyle.id,
+    );
+
+    await ensureModel();
+    if (isCancelled()) throw const TranslationCancelled();
+
+    final plan = sentencePlans[sentenceIndex];
+    final combinedPrior = <ContextSentenceEntry>[
+      ...blockSeedLimited,
+      for (var j = 0; j < sentenceIndex; j++)
+        if (j < existingSentenceTargets.length &&
+            existingSentenceTargets[j].trim().isNotEmpty)
+          ContextSentenceEntry(
+            source: sentences[j].text,
+            target: existingSentenceTargets[j],
+          ),
+    ];
+    final isQuoteContinuation =
+        plan.quotePosition == QuoteContinuationPosition.middleInside ||
+        plan.quotePosition == QuoteContinuationPosition.closesOpened;
+    final List<ContextSentenceEntry> dynamicContext;
+    if (maxCtx > 0) {
+      dynamicContext = combinedPrior.length > maxCtx
+          ? combinedPrior.sublist(combinedPrior.length - maxCtx)
+          : combinedPrior;
+    } else if (isQuoteContinuation &&
+        sentenceIndex > 0 &&
+        sentenceIndex - 1 < existingSentenceTargets.length &&
+        existingSentenceTargets[sentenceIndex - 1].trim().isNotEmpty) {
+      dynamicContext = <ContextSentenceEntry>[
+        ContextSentenceEntry(
+          source: sentences[sentenceIndex - 1].text,
+          target: existingSentenceTargets[sentenceIndex - 1],
+        ),
+      ];
+    } else {
+      dynamicContext = const <ContextSentenceEntry>[];
+    }
+
+    final livePrompt = sentenceIndex == 0
+        ? plan.prompt
+        : _promptBuilder.build(
+            sourceText: plan.taggedText,
+            matches: plan.rawMatches,
+            style: effectiveStyle,
+            maxTerms: _optionsConfig.maxTermsPerSentence,
+            injectTermAttributes: _optionsConfig.injectTermAttributes,
+            injectTermNotes: _optionsConfig.injectTermNotes,
+            hasItalicTags: plan.hasItalicTags,
+            hasBoldTags: plan.hasBoldTags,
+            worldbookText: effectiveWorldbook,
+            worldbookMaxChars: fixedWorldbookMaxChars,
+            contextEntries: dynamicContext,
+            preferences: activePreferences,
+            customPromptTemplate: activeCustomTemplate,
+            contextSize: _runtimeConfig.contextSize,
+          );
+
+    final thermal = await readThermalStatus();
+    var effectiveCooldownMs = _runtimeConfig.cooldownMs;
+    if (_runtimeConfig.thermalProtection &&
+        thermal.level == ThermalLevel.moderate) {
+      effectiveCooldownMs = math.max(effectiveCooldownMs * 2, 500);
+    }
+    await _waitCooldownIfNeeded(effectiveCooldownMs, isCancelled);
+    if (isCancelled()) throw const TranslationCancelled();
+
+    late String raw;
+    try {
+      raw = await _engine
+          .translate(
+            user: livePrompt.user,
+            temp: _optionsConfig.temperature,
+          )
+          .timeout(const Duration(seconds: 90));
+    } on TimeoutException {
+      _engine.cancelGeneration();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      throw TimeoutException('单句重译超时（90 秒）');
+    } catch (error) {
+      if (isCancelled()) {
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        throw const TranslationCancelled();
+      }
+      rethrow;
+    } finally {
+      _lastInferenceEndedAt = _clock();
+    }
+    if (isCancelled()) {
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      throw const TranslationCancelled();
+    }
+    if (raw.trim().isEmpty) {
+      throw StateError('模型返回空译文（第 ${sentenceIndex + 1} 句）。');
+    }
+    if (hasUnexpectedForeignScript(plan.slice.text, raw)) {
+      final retryPrompt = _optionsConfig.temperature > 0
+          ? livePrompt.user
+          : '${livePrompt.user}\n\n注意：仅使用简体中文输出，严禁夹杂任何其他语种文字。';
+      try {
+        final retried = await _engine
+            .translate(user: retryPrompt, temp: 0.0)
+            .timeout(const Duration(seconds: 90));
+        if (isCancelled()) {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          throw const TranslationCancelled();
+        }
+        if (retried.trim().isNotEmpty &&
+            (!hasUnexpectedForeignScript(plan.slice.text, retried) ||
+                countUnexpectedForeignChars(plan.slice.text, retried) <
+                    countUnexpectedForeignChars(plan.slice.text, raw))) {
+          raw = retried;
+        }
+      } catch (error) {
+        if (isCancelled() || error is TranslationCancelled) {
+          throw const TranslationCancelled();
+        }
+      } finally {
+        _lastInferenceEndedAt = _clock();
+      }
+    }
+
+    final variants = await _glossary.variantsForTerms(
+      plan.matchedTerms.map((term) => term.id),
+    );
+    final processed = _postprocessor.apply(
+      translated: raw,
+      matchedTerms: plan.matchedTerms,
+      variantsByTerm: variants,
+      expectItalicTags: plan.hasItalicTags,
+      expectBoldTags: plan.hasBoldTags,
+      quotePosition: plan.quotePosition,
+    );
+    final warnings = <String>[
+      ...processed.warnings,
+      if (hasUnexpectedForeignScript(plan.slice.text, processed.text))
+        '检测到异常非中文字符，已尝试低温重译',
+    ];
+
+    final updatedSentences = <String>[
+      for (var i = 0; i < sentences.length; i++)
+        i == sentenceIndex
+            ? processed.text
+            : (i < existingSentenceTargets.length
+                ? existingSentenceTargets[i]
+                : ''),
+    ];
+    final finalText = joinSentenceTargets(updatedSentences);
+    await _translations.save(
+      id: cacheId,
+      bookId: bookId,
+      sourceHash: sourceHash,
+      sourceText: source,
+      targetText: finalText,
+      sentenceTargets: updatedSentences,
+      cfiStart: cfiStart,
+      cfiEnd: cfiEnd,
+      paragraphIndex: 0,
+      glossaryFingerprint: glossaryFingerprint,
+      promptVersion: PromptBuilder.promptVersion,
+      modelId: modelId,
+      fromCache: false,
+    );
+    if (processed.repairs.isNotEmpty) {
+      await _glossary.recordRepairs(processed.repairs);
+    }
+    return TranslationBlockResult(
+      id: cacheId,
+      sourceText: source,
+      targetText: finalText,
+      matches: matchedTerms,
+      repairs: processed.repairs,
+      warnings: warnings,
+      report: livePrompt.report,
+      fromCache: false,
+      sentenceTargets: List<String>.unmodifiable(updatedSentences),
+    );
+  }
+
   Future<List<TranslationBlockResult>> _translateBlocks({
     required String bookId,
     required List<String> blocks,
     List<List<EpubInline>>? blockInlines,
     List<ContextSentenceEntry> precedingContext =
         const <ContextSentenceEntry>[],
+    List<ContextSentenceEntry> Function()? precedingContextProvider,
     String? cfiStart,
     String? cfiEnd,
     bool force = false,
-    TranslationStyle style = TranslationStyle.literary,
+    TranslationStyle? style,
     required bool manual,
     required bool Function() isCancelled,
     void Function(int completed, int total, String status)? onProgress,
@@ -375,11 +783,15 @@ class TranslationService {
     )? onSentenceProgress,
   }) async {
     if (isCancelled()) throw const TranslationCancelled();
+    final effectiveStyle = style ?? _optionsConfig.translationStyle;
     final meta = await _resolveModelMetadata(
       onStatus: (status, _) => onProgress?.call(0, blocks.length, status),
     );
     if (isCancelled()) throw const TranslationCancelled();
     final modelId = meta.modelId;
+    final activeModelKey = ModelManager.modelKeyFromPath(meta.file.path);
+    final activeCustomTemplate =
+        _optionsConfig.promptTemplateForModel(activeModelKey);
     final terms = await _glossary.termsForBook(bookId);
 
     var effectiveWorldbook = '';
@@ -389,9 +801,15 @@ class TranslationService {
         effectiveWorldbook = composeWorldbookText(
           collectionText: wb.collectionText,
           bookText: wb.bookText,
-          maxChars: _optionsConfig.worldbookMaxChars,
+          maxChars: fixedWorldbookMaxChars,
         ).text;
       }
+    }
+
+    var activePreferences = const <String>[];
+    if (_translationPreferences != null) {
+      final prefsData = await _translationPreferences.loadForBook(bookId);
+      activePreferences = prefsData.composeActive();
     }
 
     final maxCtx = _optionsConfig.slidingContextEnabled
@@ -400,8 +818,10 @@ class TranslationService {
             TranslationOptionsConfig.maxSlidingContextSentences,
           )
         : 0;
+    final resolvedPreceding =
+        precedingContextProvider?.call() ?? precedingContext;
     final rollingContext = <ContextSentenceEntry>[
-      if (maxCtx > 0) ...precedingContext,
+      if (maxCtx > 0) ...resolvedPreceding,
     ];
     List<ContextSentenceEntry> currentContextSlice() {
       if (maxCtx <= 0 || rollingContext.isEmpty) {
@@ -451,7 +871,10 @@ class TranslationService {
 
       final List<SentenceSlice> sentences;
       if (_optionsConfig.sentenceSplitEnabled) {
-        final split = SentenceSplitter.split(rawSource);
+        final split = SentenceSplitter.split(
+          rawSource,
+          mergeMode: _optionsConfig.sentenceMergeMode,
+        );
         sentences = split.isEmpty
             ? <SentenceSlice>[
                 SentenceSlice(start: 0, end: rawSource.length, text: rawSource),
@@ -474,6 +897,7 @@ class TranslationService {
         String taggedText,
         bool hasItalicTags,
         bool hasBoldTags,
+        QuoteContinuationPosition quotePosition,
         List<TermMatch> rawMatches,
         PromptBuildResult prompt,
         List<GlossaryTerm> matchedTerms,
@@ -485,12 +909,23 @@ class TranslationService {
       var totalPromptChars = 0;
       var totalWorldbookChars = 0;
       var totalContextChars = 0;
+      var totalGuidanceChars = 0;
+      var totalPreferencesChars = 0;
+      var maxEstimatedTokens = 0;
+      final trimmedSet = <String>{};
       var usedCustomTemplate = false;
       var anyTruncated = false;
 
       for (var sIdx = 0; sIdx < sentences.length; sIdx++) {
         final slice = sentences[sIdx];
         final sentMatches = _matcher.match(slice.text, terms);
+        final quotePos = _optionsConfig.sentenceSplitEnabled
+            ? SentenceSplitter.classifyQuotePosition(
+                rawSource,
+                slice.start,
+                slice.end,
+              )
+            : QuoteContinuationPosition.none;
         final tagged = (_optionsConfig.preserveInlineFormatTags && inlinesAligned)
             ? injectInlineFormatTags(
                 text: rawSource,
@@ -506,17 +941,19 @@ class TranslationService {
         final sentPrompt = _promptBuilder.build(
           sourceText: tagged.taggedText,
           matches: sentMatches,
-          style: style,
+          style: effectiveStyle,
           maxTerms: _optionsConfig.maxTermsPerSentence,
           injectTermAttributes: _optionsConfig.injectTermAttributes,
           injectTermNotes: _optionsConfig.injectTermNotes,
           hasItalicTags: tagged.hasItalicTags,
           hasBoldTags: tagged.hasBoldTags,
           worldbookText: effectiveWorldbook,
-          worldbookMaxChars: _optionsConfig.worldbookMaxChars,
+          worldbookMaxChars: fixedWorldbookMaxChars,
           contextEntries:
               sIdx == 0 ? blockSeedContext : const <ContextSentenceEntry>[],
-          customPromptTemplate: _optionsConfig.customPromptTemplate,
+          preferences: activePreferences,
+          customPromptTemplate: activeCustomTemplate,
+          contextSize: _runtimeConfig.contextSize,
         );
         final sentTerms = sentPrompt.matches.map((m) => m.term).toList();
         for (final t in sentTerms) {
@@ -528,6 +965,12 @@ class TranslationService {
         totalPromptChars += sentPrompt.report.promptChars;
         totalWorldbookChars += sentPrompt.report.worldbookChars;
         totalContextChars += sentPrompt.report.contextChars;
+        totalGuidanceChars += sentPrompt.report.guidanceChars;
+        totalPreferencesChars += sentPrompt.report.preferencesChars;
+        if (sentPrompt.report.estimatedTokens > maxEstimatedTokens) {
+          maxEstimatedTokens = sentPrompt.report.estimatedTokens;
+        }
+        trimmedSet.addAll(sentPrompt.report.trimmedSections);
         if (sentPrompt.report.usedCustomTemplate) usedCustomTemplate = true;
         if (sentPrompt.report.truncated) anyTruncated = true;
         sentencePlans.add((
@@ -535,6 +978,7 @@ class TranslationService {
           taggedText: tagged.taggedText,
           hasItalicTags: tagged.hasItalicTags,
           hasBoldTags: tagged.hasBoldTags,
+          quotePosition: quotePos,
           rawMatches: sentMatches,
           prompt: sentPrompt,
           matchedTerms: sentTerms,
@@ -542,15 +986,23 @@ class TranslationService {
       }
 
       final matchedTerms = blockMatchedMap.values.toList(growable: false);
+      final fixedTermCount = matchedTerms.where((t) => !t.isGuidance).length;
+      final guidanceTermCount = matchedTerms.where((t) => t.isGuidance).length;
       final blockReport = PromptBudgetReport(
         systemChars: totalSystemChars,
         sourceChars: totalSourceChars,
         glossaryChars: totalGlossaryChars,
-        termCount: matchedTerms.length,
+        termCount: fixedTermCount,
         promptChars: totalPromptChars,
         truncated: anyTruncated,
         worldbookChars: totalWorldbookChars,
         contextChars: totalContextChars,
+        guidanceCount: guidanceTermCount,
+        guidanceChars: totalGuidanceChars,
+        preferencesChars: totalPreferencesChars,
+        estimatedTokens: maxEstimatedTokens,
+        contextSize: _runtimeConfig.contextSize,
+        trimmedSections: List<String>.unmodifiable(trimmedSet),
         usedCustomTemplate: usedCustomTemplate,
       );
       final variants = await _glossary.variantsForTerms(
@@ -558,11 +1010,14 @@ class TranslationService {
       );
 
       final sourceHash = sha256.convert(utf8.encode(source)).toString();
-      final trimmedCustomTemplate = _optionsConfig.customPromptTemplate.trim();
+      final trimmedCustomTemplate = activeCustomTemplate.trim();
       final blockFingerprintRaw = jsonEncode(<String, Object?>{
         'split': _optionsConfig.sentenceSplitEnabled,
+        if (_optionsConfig.sentenceSplitEnabled)
+          'merge': _optionsConfig.sentenceMergeMode.id,
         'tags': _optionsConfig.preserveInlineFormatTags,
         if (effectiveWorldbook.isNotEmpty) 'worldbook': effectiveWorldbook,
+        if (activePreferences.isNotEmpty) 'preferences': activePreferences,
         if (trimmedCustomTemplate.isNotEmpty) 'template': trimmedCustomTemplate,
         'ctxEnabled': _optionsConfig.slidingContextEnabled,
         'ctxN': maxCtx,
@@ -582,7 +1037,7 @@ class TranslationService {
         glossaryFingerprint: glossaryFingerprint,
         promptVersion: PromptBuilder.promptVersion,
         modelId: modelId,
-        styleId: style.id,
+        styleId: effectiveStyle.id,
       );
 
       if (!force) {
@@ -648,32 +1103,48 @@ class TranslationService {
       final blockWarnings = <String>[];
       var livePromptChars = 0;
       var liveContextChars = 0;
+      var liveMaxEstimatedTokens = 0;
+      final liveTrimmedSet = <String>{...trimmedSet};
       var liveTruncated = anyTruncated;
+      ContextSentenceEntry? quotePrevEntry;
 
       for (var sIdx = 0; sIdx < sentencePlans.length; sIdx++) {
         if (isCancelled()) throw const TranslationCancelled();
         final plan = sentencePlans[sIdx];
+        final isQuoteContinuation =
+            plan.quotePosition == QuoteContinuationPosition.middleInside ||
+            plan.quotePosition == QuoteContinuationPosition.closesOpened;
         final PromptBuildResult livePrompt;
-        if (sIdx == 0 || maxCtx <= 0) {
+        if (sIdx == 0 ||
+            (maxCtx <= 0 && (!isQuoteContinuation || quotePrevEntry == null))) {
           livePrompt = plan.prompt;
         } else {
+          final dynamicContext = maxCtx > 0
+              ? currentContextSlice()
+              : <ContextSentenceEntry>[quotePrevEntry!];
           livePrompt = _promptBuilder.build(
             sourceText: plan.taggedText,
             matches: plan.rawMatches,
-            style: style,
+            style: effectiveStyle,
             maxTerms: _optionsConfig.maxTermsPerSentence,
             injectTermAttributes: _optionsConfig.injectTermAttributes,
             injectTermNotes: _optionsConfig.injectTermNotes,
             hasItalicTags: plan.hasItalicTags,
             hasBoldTags: plan.hasBoldTags,
             worldbookText: effectiveWorldbook,
-            worldbookMaxChars: _optionsConfig.worldbookMaxChars,
-            contextEntries: currentContextSlice(),
-            customPromptTemplate: _optionsConfig.customPromptTemplate,
+            worldbookMaxChars: fixedWorldbookMaxChars,
+            contextEntries: dynamicContext,
+            preferences: activePreferences,
+            customPromptTemplate: activeCustomTemplate,
+            contextSize: _runtimeConfig.contextSize,
           );
         }
         livePromptChars += livePrompt.report.promptChars;
         liveContextChars += livePrompt.report.contextChars;
+        if (livePrompt.report.estimatedTokens > liveMaxEstimatedTokens) {
+          liveMaxEstimatedTokens = livePrompt.report.estimatedTokens;
+        }
+        liveTrimmedSet.addAll(livePrompt.report.trimmedSections);
         if (livePrompt.report.truncated) liveTruncated = true;
 
         final thermal = await readThermalStatus();
@@ -698,11 +1169,16 @@ class TranslationService {
               ? '本地推理 (${sIdx + 1}/${sentencePlans.length})'
               : '本地推理',
         );
-        late final String raw;
+        late String raw;
         try {
-          raw = await _engine.translate(user: livePrompt.user).timeout(
-            const Duration(seconds: 90),
-          );
+          raw = await _engine
+              .translate(
+                user: livePrompt.user,
+                temp: _optionsConfig.temperature,
+              )
+              .timeout(
+                const Duration(seconds: 90),
+              );
         } on TimeoutException {
           // 让底层生成停止，避免下一段与旧生成并发使用同一引擎。
           _engine.cancelGeneration();
@@ -724,24 +1200,62 @@ class TranslationService {
         if (raw.trim().isEmpty) {
           throw StateError('模型返回空译文（第 ${index + 1} 段）。');
         }
+        if (hasUnexpectedForeignScript(plan.slice.text, raw)) {
+          final retryPrompt = _optionsConfig.temperature > 0
+              ? livePrompt.user
+              : '${livePrompt.user}\n\n注意：仅使用简体中文输出，严禁夹杂任何其他语种文字。';
+          try {
+            final retried = await _engine
+                .translate(
+                  user: retryPrompt,
+                  temp: 0.0,
+                )
+                .timeout(const Duration(seconds: 90));
+            if (isCancelled()) {
+              await Future<void>.delayed(const Duration(milliseconds: 120));
+              throw const TranslationCancelled();
+            }
+            if (retried.trim().isNotEmpty &&
+                (!hasUnexpectedForeignScript(plan.slice.text, retried) ||
+                    countUnexpectedForeignChars(plan.slice.text, retried) <
+                        countUnexpectedForeignChars(plan.slice.text, raw))) {
+              raw = retried;
+            }
+          } catch (error) {
+            if (isCancelled() || error is TranslationCancelled) {
+              throw const TranslationCancelled();
+            }
+          } finally {
+            _lastInferenceEndedAt = _clock();
+          }
+        }
         final processed = _postprocessor.apply(
           translated: raw,
           matchedTerms: plan.matchedTerms,
           variantsByTerm: variants,
           expectItalicTags: plan.hasItalicTags,
           expectBoldTags: plan.hasBoldTags,
+          quotePosition: plan.quotePosition,
         );
         sentenceTargets.add(processed.text);
         blockRepairs.addAll(processed.repairs);
         blockWarnings.addAll(processed.warnings);
+        if (hasUnexpectedForeignScript(plan.slice.text, processed.text)) {
+          blockWarnings.add('检测到异常非中文字符，已尝试低温重译');
+        }
 
+        final ctxEntry = ContextSentenceEntry(
+          source: plan.slice.text,
+          target: processed.text,
+        );
+        if (plan.quotePosition == QuoteContinuationPosition.opensUnclosed ||
+            plan.quotePosition == QuoteContinuationPosition.middleInside) {
+          quotePrevEntry = ctxEntry;
+        } else {
+          quotePrevEntry = null;
+        }
         if (maxCtx > 0) {
-          rollingContext.add(
-            ContextSentenceEntry(
-              source: plan.slice.text,
-              target: processed.text,
-            ),
-          );
+          rollingContext.add(ctxEntry);
         }
 
         if (onSentenceProgress != null) {
@@ -760,11 +1274,17 @@ class TranslationService {
         systemChars: totalSystemChars,
         sourceChars: totalSourceChars,
         glossaryChars: totalGlossaryChars,
-        termCount: matchedTerms.length,
+        termCount: fixedTermCount,
         promptChars: livePromptChars,
         truncated: liveTruncated,
         worldbookChars: totalWorldbookChars,
         contextChars: liveContextChars,
+        guidanceCount: guidanceTermCount,
+        guidanceChars: totalGuidanceChars,
+        preferencesChars: totalPreferencesChars,
+        estimatedTokens: liveMaxEstimatedTokens,
+        contextSize: _runtimeConfig.contextSize,
+        trimmedSections: List<String>.unmodifiable(liveTrimmedSet),
         usedCustomTemplate: usedCustomTemplate,
       );
 

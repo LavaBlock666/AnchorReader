@@ -119,6 +119,38 @@ String stripInlineFormatTags(String text) {
   sanitizeFlagArray(italicFlags, trackItalic);
   sanitizeFlagArray(boldFlags, trackBold);
 
+  // Bridge whitespace-only gaps strictly between two active styled runs
+  // (e.g. `<i>How</i> <i>did I get here?</i>`) into one contiguous tag span.
+  void bridgeWhitespaceGaps(List<bool> arr) {
+    var i = 0;
+    while (i < len) {
+      if (!arr[i]) {
+        i++;
+        continue;
+      }
+      var endTrue = i + 1;
+      while (endTrue < len && arr[endTrue]) {
+        endTrue++;
+      }
+      var gapEnd = endTrue;
+      while (gapEnd < len &&
+          !arr[gapEnd] &&
+          slice[gapEnd] != '\n' &&
+          slice[gapEnd].trim().isEmpty) {
+        gapEnd++;
+      }
+      if (gapEnd > endTrue && gapEnd < len && arr[gapEnd]) {
+        arr.fillRange(endTrue, gapEnd, true);
+        i = gapEnd;
+      } else {
+        i = endTrue;
+      }
+    }
+  }
+
+  bridgeWhitespaceGaps(italicFlags);
+  bridgeWhitespaceGaps(boldFlags);
+
   final out = StringBuffer();
   var usedItalic = false;
   var usedBold = false;

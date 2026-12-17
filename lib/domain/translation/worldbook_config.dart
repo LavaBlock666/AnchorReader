@@ -1,8 +1,9 @@
 import 'package:characters/characters.dart';
 
-const int minWorldbookMaxChars = 200;
-const int maxWorldbookMaxChars = 1200;
-const int defaultWorldbookMaxChars = 600;
+const int fixedWorldbookMaxChars = 1000;
+const int minWorldbookMaxChars = fixedWorldbookMaxChars;
+const int maxWorldbookMaxChars = fixedWorldbookMaxChars;
+const int defaultWorldbookMaxChars = fixedWorldbookMaxChars;
 
 class WorldbookData {
   const WorldbookData({
@@ -31,11 +32,11 @@ class WorldbookData {
 }
 
 /// Stacks collection-level and book-level worldbook notes (collection first,
-/// book second) and enforces [maxChars] (`200..1200`, default `600`).
+/// book second) and enforces [maxChars] (capped at fixed `1000`).
 ({String text, bool truncated}) composeWorldbookText({
   required String collectionText,
   required String bookText,
-  int maxChars = defaultWorldbookMaxChars,
+  int maxChars = fixedWorldbookMaxChars,
 }) {
   final col = collectionText.trim();
   final book = bookText.trim();
@@ -47,7 +48,7 @@ class WorldbookData {
       : book.isEmpty
           ? col
           : '$col\n\n$book';
-  final budget = maxChars.clamp(minWorldbookMaxChars, maxWorldbookMaxChars);
+  final budget = maxChars.clamp(1, fixedWorldbookMaxChars);
   final chars = combined.characters;
   if (chars.length <= budget) {
     return (text: combined, truncated: false);

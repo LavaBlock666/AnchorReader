@@ -6,9 +6,11 @@ import '../data/repositories/book_repository.dart';
 import '../data/repositories/glossary_repository.dart';
 import '../data/repositories/note_repository.dart';
 import '../data/repositories/reader_annotation_repository.dart';
+import '../data/repositories/translation_preferences_repository.dart';
 import '../data/repositories/translation_repository.dart';
 import '../data/repositories/word_favorites_repository.dart';
 import '../data/repositories/worldbook_repository.dart';
+import '../data/services/app_data_export_service.dart';
 import '../data/services/llama_translation_engine.dart';
 import '../data/services/lookup_token_rules_store.dart';
 import '../data/services/model_manager.dart';
@@ -16,6 +18,7 @@ import '../data/services/dictionary_service.dart';
 import '../data/services/translation_service.dart';
 import '../domain/glossary/glossary_term.dart';
 import '../domain/notes/unified_note.dart';
+import '../domain/translation/translation_preference.dart';
 import '../domain/reader/reader_preferences.dart';
 import '../domain/theme/app_theme_config.dart';
 
@@ -56,8 +59,17 @@ final wordFavoritesRepositoryProvider = Provider<WordFavoritesRepository>((ref) 
   );
 });
 
+final appDataExportServiceProvider = Provider<AppDataExportService>((ref) {
+  return AppDataExportService(ref.watch(databaseProvider));
+});
+
 final worldbookRepositoryProvider = Provider<WorldbookRepository>((ref) {
   return WorldbookRepository(ref.watch(databaseProvider));
+});
+
+final translationPreferencesRepositoryProvider =
+    Provider<TranslationPreferencesRepository>((ref) {
+  return TranslationPreferencesRepository(ref.watch(databaseProvider));
 });
 
 final dictionaryServiceProvider = Provider<DictionaryService>((ref) {
@@ -90,6 +102,8 @@ final translationServiceProvider = Provider<TranslationService>((ref) {
     glossary: ref.watch(glossaryRepositoryProvider),
     translations: ref.watch(translationRepositoryProvider),
     worldbook: ref.watch(worldbookRepositoryProvider),
+    translationPreferences:
+        ref.watch(translationPreferencesRepositoryProvider),
     engine: ref.watch(llamaEngineProvider),
     initialRuntimeConfig: initialPrefs.modelRuntimeConfig,
     initialOptionsConfig: initialPrefs.translationOptions,
@@ -154,4 +168,14 @@ final unifiedNotesProvider = StreamProvider<List<UnifiedNote>>((ref) {
 
 final noteDeletePolicyProvider = StreamProvider<NoteDeletePolicy>((ref) {
   return ref.watch(noteRepositoryProvider).watchDeletePolicy();
+});
+
+final translationPreferencesForBookProvider = StreamProvider.autoDispose.family<
+    TranslationPreferencesData, ({String bookId, String? collectionId})>((
+  ref,
+  args,
+) {
+  return ref
+      .watch(translationPreferencesRepositoryProvider)
+      .watchForBook(args.bookId, collectionId: args.collectionId);
 });

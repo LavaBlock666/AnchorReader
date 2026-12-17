@@ -128,14 +128,24 @@ int? _findNearestWordCoreIndex(
   if (text.isEmpty) return null;
   var index = offset.clamp(0, text.length - 1);
 
-  final bodyWord = findBodyWordRangeAtOffset(text, index, rules);
+  final bodyWord = findBodyWordRangeAtOffset(
+    text,
+    index,
+    rules,
+    stripTrailingPossessive: false,
+  );
   if (bodyWord != null) return bodyWord;
 
   final cu = text.codeUnitAt(index);
   if (!_isWordCoreChar(cu)) {
     if (isSelectionWhitespace(cu) || _isSoftHyphen(cu)) {
       if (index + 1 < text.length) {
-        final nextWord = findBodyWordRangeAtOffset(text, index + 1, rules);
+        final nextWord = findBodyWordRangeAtOffset(
+          text,
+          index + 1,
+          rules,
+          stripTrailingPossessive: false,
+        );
         if (nextWord != null) return nextWord;
       }
       if (!allowWhitespaceFallback) return null;
@@ -160,7 +170,12 @@ int? _findNearestWordCoreIndex(
       if (found == null) return null;
       index = found;
     }
-    final snappedWord = findBodyWordRangeAtOffset(text, index, rules);
+    final snappedWord = findBodyWordRangeAtOffset(
+      text,
+      index,
+      rules,
+      stripTrailingPossessive: false,
+    );
     if (snappedWord != null) return snappedWord;
   }
 
@@ -405,6 +420,12 @@ class ReaderTextSelection {
       for (final slice in group) {
         final range = rangeForBlock(slice);
         if (range == null) continue;
+        if (coveredUntil >= 0 && range.start > coveredUntil) {
+          final gap = slice.sourceText.substring(coveredUntil, range.start);
+          if (gap.trim().isEmpty) {
+            buf.write(gap);
+          }
+        }
         final s = math.max(range.start, coveredUntil);
         if (range.end <= s) continue;
         buf.write(slice.sourceText.substring(s, range.end));

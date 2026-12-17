@@ -32,10 +32,12 @@ void main() {
   });
 
   test('style registry resolves ids and falls back to literary', () {
-    expect(TranslationStyle.byId('literal').label, '直译');
+    expect(TranslationStyle.byId('literal').label, '偏直译');
+    expect(TranslationStyle.byId('colloquial').label, '自然口语');
+    expect(TranslationStyle.byId('formal').label, '严谨书面');
     expect(TranslationStyle.byId('literary').id, 'literary');
     expect(TranslationStyle.byId('missing').id, 'literary');
     expect(TranslationStyle.byId(null).id, 'literary');
-    expect(TranslationStyle.all, hasLength(2));
+    expect(TranslationStyle.all, hasLength(4));
   });
 }

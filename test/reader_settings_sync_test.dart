@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   testWidgets(
-    'segmented bar shows 阅读/布局/翻译 with icons and section splits',
+    'segmented bar shows 阅读/布局/翻译 underline tabs and section splits',
     (tester) async {
       var selected = 0;
       var verticalScroll = false;
@@ -79,9 +79,7 @@ void main() {
       expect(find.text('阅读设置'), findsNothing);
       expect(find.text('布局设置'), findsNothing);
       expect(find.text('翻译设置'), findsNothing);
-      expect(find.byIcon(Icons.menu_book_outlined), findsOneWidget);
-      expect(find.byIcon(Icons.format_align_left_rounded), findsOneWidget);
-      expect(find.byIcon(Icons.translate_rounded), findsOneWidget);
+      expect(find.byType(TabBar), findsOneWidget);
 
       // 阅读 contains 显示 & 操作 sections, compact 字体 dropdown, 左右翻页, 书名与章节, 阅读进度信息, and excludes 翻译模式.
       expect(find.text('显示'), findsOneWidget);

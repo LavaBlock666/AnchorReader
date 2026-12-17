@@ -362,3 +362,39 @@ TextSpan _buildSpan({
   }
   return TextSpan(style: style, children: children);
 }
+
+/// Extracts exact `[start, end)` sub-runs from [inlines], preserving all inline
+/// attributes (`href`, `bold`, `italic`, `underline`, `fontScale`, first-letter).
+List<EpubInline> sliceEpubInlines(
+  List<EpubInline> inlines,
+  int start,
+  int end,
+) {
+  if (inlines.isEmpty || start >= end) return const <EpubInline>[];
+  final sliced = <EpubInline>[];
+  var cursor = 0;
+  for (final inline in inlines) {
+    final runStart = cursor;
+    final runEnd = cursor + inline.text.length;
+    cursor = runEnd;
+    if (runEnd <= start) continue;
+    if (runStart >= end) break;
+    final localStart = (start - runStart).clamp(0, inline.text.length);
+    final localEnd = (end - runStart).clamp(0, inline.text.length);
+    if (localStart >= localEnd) continue;
+    sliced.add(
+      EpubInline(
+        text: inline.text.substring(localStart, localEnd),
+        href: inline.href,
+        bold: inline.bold,
+        italic: inline.italic,
+        underline: inline.underline,
+        fontScale: inline.fontScale,
+        isFirstLetter: inline.isFirstLetter && localStart == 0,
+        firstLetterBold: inline.firstLetterBold && localStart == 0,
+        firstLetterScale: localStart == 0 ? inline.firstLetterScale : 1.0,
+      ),
+    );
+  }
+  return sliced;
+}

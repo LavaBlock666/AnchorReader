@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import '../glossary/glossary_term.dart';
+import '../glossary/punctuation_normalizer.dart';
+import '../glossary/term_matcher.dart';
 import '../translation/inline_format_tags.dart';
 import '../translation/sentence_splitter.dart';
 import 'epub_document.dart';
@@ -139,7 +141,7 @@ class TranslationRenderSegment {
   int get hashCode => Object.hash(start, end, flags, term?.id, term?.updatedAt);
 }
 
-final RegExp _asciiBoundaryWord = RegExp(r'^[A-Za-z0-9_]+$');
+final RegExp _asciiBoundaryWord = RegExp(r"^[A-Za-z0-9_'\-]+$");
 
 List<({int start, int end})> _findCandidateMatchesInRange(
   String text,
@@ -148,32 +150,25 @@ List<({int start, int end})> _findCandidateMatchesInRange(
   String candidate, {
   required bool caseSensitive,
 }) {
-  final trimmed = candidate.trim();
+  final trimmed = canonicalizeWordPunctuation(candidate.trim());
   if (trimmed.isEmpty || rangeEnd <= rangeStart) return const [];
-  final slice = text.substring(rangeStart, rangeEnd);
+  final canonicalText = canonicalizeWordPunctuation(text);
+  final slice = canonicalText.substring(rangeStart, rangeEnd);
   final out = <({int start, int end})>[];
-
-  if (_asciiBoundaryWord.hasMatch(trimmed)) {
-    final pattern = RegExp(
-      '(?<![A-Za-z0-9_])${RegExp.escape(trimmed)}(?![A-Za-z0-9_])',
-      caseSensitive: caseSensitive,
-    );
-    for (final m in pattern.allMatches(slice)) {
-      out.add((start: rangeStart + m.start, end: rangeStart + m.end));
-    }
-    return out;
-  }
 
   final haystack = caseSensitive ? slice : slice.toLowerCase();
   final needle = caseSensitive ? trimmed : trimmed.toLowerCase();
+  final enforceBoundary = _asciiBoundaryWord.hasMatch(trimmed);
   var cursor = 0;
   while (cursor <= haystack.length - needle.length) {
     final idx = haystack.indexOf(needle, cursor);
     if (idx < 0) break;
-    out.add((
-      start: rangeStart + idx,
-      end: rangeStart + idx + needle.length,
-    ));
+    final absStart = rangeStart + idx;
+    final absEnd = absStart + needle.length;
+    if (!enforceBoundary ||
+        TermMatcher.hasWordBoundary(canonicalText, absStart, absEnd)) {
+      out.add((start: absStart, end: absEnd));
+    }
     cursor = idx + needle.length;
   }
   return out;
@@ -221,9 +216,10 @@ List<TranslationTermMatch> findTranslationTermMatches({
   final checkSource = sourceText.trim().isNotEmpty;
   final candidates = <GlossaryTerm>[];
   for (final term in activeTerms) {
-    if (!term.active) continue;
+    if (!term.active || term.isGuidance) continue;
     final target = term.target.trim();
     if (target.isEmpty) continue;
+    if (!translationText.contains(target)) continue;
     if (checkSource && !_termAppearsInSource(term, sourceText)) continue;
     candidates.add(term);
   }
@@ -746,6 +742,7 @@ List<TranslationFormatSpan> resolveTranslationFormatSpans({
         if (!term.active) continue;
         final target = term.target.trim();
         if (target.isEmpty) continue;
+        if (!translationText.contains(target)) continue;
 
         if (hasAlignedSentences) {
           var handledPerSentence = false;
@@ -842,6 +839,60 @@ class SentenceInterleaveItem {
   final String translation;
 }
 
+String _encodeTaggedSlice(
+  String plainText,
+  int sliceStart,
+  int sliceEnd,
+  List<TranslationFormatSpan> spans,
+) {
+  final s = sliceStart.clamp(0, plainText.length);
+  final e = sliceEnd.clamp(s, plainText.length);
+  if (s >= e) return '';
+  if (spans.isEmpty) return plainText.substring(s, e);
+  final len = e - s;
+  final bFlags = List<bool>.filled(len, false);
+  final iFlags = List<bool>.filled(len, false);
+  var any = false;
+  for (final span in spans) {
+    if (span.end <= s || span.start >= e) continue;
+    final os = span.start < s ? s : span.start;
+    final oe = span.end > e ? e : span.end;
+    for (var idx = os; idx < oe; idx++) {
+      if (span.flags.bold) {
+        bFlags[idx - s] = true;
+        any = true;
+      }
+      if (span.flags.italic) {
+        iFlags[idx - s] = true;
+        any = true;
+      }
+    }
+  }
+  if (!any) return plainText.substring(s, e);
+  final out = StringBuffer();
+  var cursor = 0;
+  while (cursor < len) {
+    final b = bFlags[cursor];
+    final it = iFlags[cursor];
+    var next = cursor + 1;
+    while (next < len && bFlags[next] == b && iFlags[next] == it) {
+      next++;
+    }
+    final part = plainText.substring(s + cursor, s + next);
+    if (!b && !it) {
+      out.write(part);
+    } else {
+      if (b) out.write('<b>');
+      if (it) out.write('<i>');
+      out.write(part);
+      if (it) out.write('</i>');
+      if (b) out.write('</b>');
+    }
+    cursor = next;
+  }
+  return out.toString();
+}
+
 /// 将源段落按英文句拆分并与译文逐句对齐（供“译文块按句展开”与渐进翻译使用）。
 /// 若源段落不足 2 句或旧缓存句数少于英文句数且无法安全对齐，返回 `null` 保持整段显示。
 List<SentenceInterleaveItem>? resolveSentenceInterleaveItems({
@@ -849,8 +900,9 @@ List<SentenceInterleaveItem>? resolveSentenceInterleaveItems({
   required String fullTranslation,
   List<String>? sentenceTargets,
   bool streaming = false,
+  SentenceMergeMode mergeMode = SentenceMergeMode.balanced,
 }) {
-  final enSents = SentenceSplitter.split(sourceText);
+  final enSents = SentenceSplitter.split(sourceText, mergeMode: mergeMode);
   if (enSents.length < 2) return null;
 
   if (sentenceTargets != null && sentenceTargets.isNotEmpty) {
@@ -879,7 +931,8 @@ List<SentenceInterleaveItem>? resolveSentenceInterleaveItems({
 
   if (streaming) return null;
 
-  final plainTranslation = stripInlineFormatTags(fullTranslation);
+  final parsed = parseInlineFormatTags(fullTranslation);
+  final plainTranslation = parsed.plainText;
   final zhSents = _splitChineseSentences(plainTranslation);
   if (zhSents.length < 2) return null;
 
@@ -889,9 +942,11 @@ List<SentenceInterleaveItem>? resolveSentenceInterleaveItems({
         SentenceInterleaveItem(
           sentenceIndex: i,
           source: enSents[i],
-          translation: plainTranslation.substring(
+          translation: _encodeTaggedSlice(
+            plainTranslation,
             zhSents[i].start,
             zhSents[i].end,
+            parsed.spans,
           ),
         ),
     ]);
@@ -918,7 +973,12 @@ List<SentenceInterleaveItem>? resolveSentenceInterleaveItems({
         SentenceInterleaveItem(
           sentenceIndex: i,
           source: enSents[i],
-          translation: plainTranslation.substring(chunkStart, chunkEnd),
+          translation: _encodeTaggedSlice(
+            plainTranslation,
+            chunkStart,
+            chunkEnd,
+            parsed.spans,
+          ),
         ),
       );
       zhCursor += take;
@@ -1090,4 +1150,104 @@ List<TranslationRenderSegment> mergeTranslationSegments({
     );
   }
   return segments;
+}
+
+typedef TranslationRichLayoutResult = ({
+  String plainText,
+  List<TranslationRenderSegment> segments,
+});
+
+/// Bounded LRU memoization cache for sentence-interleave resolution and rich
+/// translation layout calculation during reader scrolling/rebuilds.
+class TranslationRenderCache {
+  TranslationRenderCache({
+    this.maxInterleaveEntries = 200,
+    this.maxRichEntries = 400,
+  });
+
+  final int maxInterleaveEntries;
+  final int maxRichEntries;
+
+  final Map<String, List<SentenceInterleaveItem>?> _interleaveCache =
+      <String, List<SentenceInterleaveItem>?>{};
+  final Map<String, TranslationRichLayoutResult> _richCache =
+      <String, TranslationRichLayoutResult>{};
+
+  int get interleaveCount => _interleaveCache.length;
+  int get richCount => _richCache.length;
+
+  List<SentenceInterleaveItem>? resolveInterleave({
+    required String blockKey,
+    required String sourceText,
+    required String fullTranslation,
+    List<String>? sentenceTargets,
+    bool streaming = false,
+    SentenceMergeMode mergeMode = SentenceMergeMode.balanced,
+  }) {
+    final targetsSig = sentenceTargets == null
+        ? 'null'
+        : '${sentenceTargets.length}:${sentenceTargets.join('\u0001').hashCode}';
+    final key =
+        '$blockKey|$streaming|${mergeMode.id}|${sourceText.hashCode}|${fullTranslation.hashCode}|$targetsSig';
+    if (_interleaveCache.containsKey(key)) {
+      final hit = _interleaveCache.remove(key);
+      _interleaveCache[key] = hit;
+      return hit;
+    }
+    final computed = resolveSentenceInterleaveItems(
+      sourceText: sourceText,
+      fullTranslation: fullTranslation,
+      sentenceTargets: sentenceTargets,
+      streaming: streaming,
+      mergeMode: mergeMode,
+    );
+    _interleaveCache[key] = computed;
+    while (_interleaveCache.length > maxInterleaveEntries) {
+      _interleaveCache.remove(_interleaveCache.keys.first);
+    }
+    return computed;
+  }
+
+  TranslationRichLayoutResult resolveRichLayout({
+    required String blockKey,
+    required String rawTranslationText,
+    EpubBlock? sourceBlock,
+    List<GlossaryTerm> activeTerms = const <GlossaryTerm>[],
+    int glossaryVersion = 0,
+    bool inheritSourceFormat = true,
+    bool highlightTerms = true,
+    int? sourceSliceStart,
+    int? sourceSliceEnd,
+  }) {
+    final key =
+        '$blockKey|${sourceSliceStart ?? -1}:${sourceSliceEnd ?? -1}|'
+        '$glossaryVersion|$inheritSourceFormat|$highlightTerms|'
+        '${rawTranslationText.hashCode}|${identityHashCode(sourceBlock)}';
+    final existing = _richCache.remove(key);
+    if (existing != null) {
+      _richCache[key] = existing;
+      return existing;
+    }
+    final computed = buildTranslationRichLayout(
+      rawTranslationText: rawTranslationText,
+      sourceBlock: sourceBlock,
+      activeTerms: activeTerms,
+      inheritSourceFormat: inheritSourceFormat,
+      highlightTerms: highlightTerms,
+      sourceSliceStart: sourceSliceStart,
+      sourceSliceEnd: sourceSliceEnd,
+    );
+    _richCache[key] = computed;
+    while (_richCache.length > maxRichEntries) {
+      _richCache.remove(_richCache.keys.first);
+    }
+    return computed;
+  }
+
+  void clearRichLayouts() => _richCache.clear();
+
+  void clearAll() {
+    _interleaveCache.clear();
+    _richCache.clear();
+  }
 }

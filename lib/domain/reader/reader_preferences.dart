@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../theme/app_theme_config.dart';
 import '../translation/model_runtime_config.dart';
 import '../translation/translation_options_config.dart';
+import 'lookup_menu.dart';
 import 'reader_display_config.dart';
 import 'translation_block_style.dart';
 import 'translation_typography.dart';
@@ -40,6 +41,10 @@ class ReaderPreferences {
     this.advancedMode = false,
     this.modelRuntimeConfig = ModelRuntimeConfig.defaults,
     this.translationOptions = TranslationOptionsConfig.defaults,
+    this.lookupMenus = const LookupMenuConfig(
+      options: LookupMenuConfig.defaults,
+      defaultExpanded: 0,
+    ),
   });
 
   static const defaults = ReaderPreferences();
@@ -75,6 +80,7 @@ class ReaderPreferences {
   static const advancedModeKey = 'reader.advanced_mode';
   static const modelRuntimeConfigKey = 'reader.model_runtime.v1';
   static const translationOptionsKey = 'reader.translation_options.v1';
+  static const lookupMenusKey = 'reader.lookup_menus';
 
   final String themeId;
   final CustomThemeConfig customTheme;
@@ -104,6 +110,7 @@ class ReaderPreferences {
   final bool advancedMode;
   final ModelRuntimeConfig modelRuntimeConfig;
   final TranslationOptionsConfig translationOptions;
+  final LookupMenuConfig lookupMenus;
 
   factory ReaderPreferences.fromSettingsMap(Map<String, String> map) {
     final fontSize = (double.tryParse(map[fontSizeKey] ?? '') ?? 18.0)
@@ -167,6 +174,7 @@ class ReaderPreferences {
       translationOptions: TranslationOptionsConfig.parse(
         map[translationOptionsKey],
       ),
+      lookupMenus: LookupMenuConfig.parse(map[lookupMenusKey]),
     );
   }
 
@@ -199,6 +207,7 @@ class ReaderPreferences {
     bool? advancedMode,
     ModelRuntimeConfig? modelRuntimeConfig,
     TranslationOptionsConfig? translationOptions,
+    LookupMenuConfig? lookupMenus,
   }) {
     return ReaderPreferences(
       themeId: themeId == null ? this.themeId : normalizeThemeId(themeId),
@@ -239,6 +248,7 @@ class ReaderPreferences {
       advancedMode: advancedMode ?? this.advancedMode,
       modelRuntimeConfig: modelRuntimeConfig ?? this.modelRuntimeConfig,
       translationOptions: translationOptions ?? this.translationOptions,
+      lookupMenus: lookupMenus ?? this.lookupMenus,
     );
   }
 
@@ -273,7 +283,8 @@ class ReaderPreferences {
         other.suppressShortLinks == suppressShortLinks &&
         other.advancedMode == advancedMode &&
         other.modelRuntimeConfig == modelRuntimeConfig &&
-        other.translationOptions == translationOptions;
+        other.translationOptions == translationOptions &&
+        other.lookupMenus == lookupMenus;
   }
 
   @override
@@ -306,5 +317,6 @@ class ReaderPreferences {
         advancedMode,
         modelRuntimeConfig,
         translationOptions,
+        lookupMenus,
       ]);
 }

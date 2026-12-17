@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
+import '../../domain/reader/lookup_menu.dart';
 import '../../domain/reader/reader_display_config.dart';
 import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/translation_block_style.dart';
@@ -23,6 +24,7 @@ import '../models/shelf_book.dart';
 import '../services/book_import_service.dart';
 import '../services/epub_document_cache.dart';
 import '../services/epub_parser_service.dart';
+import 'translation_preferences_repository.dart';
 import 'worldbook_repository.dart';
 
 class BookRepository {
@@ -167,6 +169,7 @@ class BookRepository {
           ..where((collection) => collection.id.equals(id)))
         .go();
     await WorldbookRepository(_db).deleteForCollection(id);
+    await TranslationPreferencesRepository(_db).deleteForCollection(id);
   }
 
   Future<void> moveBook(String bookId, String? collectionId) async {
@@ -227,7 +230,8 @@ class BookRepository {
                 s.key.equals('translation.mode.$bookId') |
                 s.key.equals(_paragraphRepairKey(bookId)) |
                 s.key.equals(WorldbookRepository.bookKey(bookId)) |
-                s.key.equals(WorldbookRepository.enabledKey(bookId)),
+                s.key.equals(WorldbookRepository.enabledKey(bookId)) |
+                s.key.equals(TranslationPreferencesRepository.bookKey(bookId)),
           ))
         .go();
 
@@ -805,6 +809,9 @@ class BookRepository {
 
   Future<void> setLookupMenusRaw(String raw) =>
       _db.setSetting(_lookupMenusKey, raw);
+
+  Future<void> setLookupMenuConfig(LookupMenuConfig config) =>
+      setLookupMenusRaw(config.encode());
 
   Future<String?> getLookupSizeRaw() => _db.setting(_lookupSizeKey);
 

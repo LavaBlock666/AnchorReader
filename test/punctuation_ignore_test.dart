@@ -37,14 +37,14 @@ GlossaryTerm _term({
 }
 
 void main() {
-  group('TermMatcher ignores punctuation while preserving boundaries & case', () {
+  group('TermMatcher preserves hyphen/apostrophe distinction while ignoring clause punctuation', () {
     final matcher = TermMatcher();
 
-    test('matches curly/straight apostrophes, hyphens, dashes, periods, quotes and NBSP', () {
+    test('canonicalizes curly/straight apostrophes and hyphens while ignoring periods, quotes and NBSP', () {
       final terms = [
         _term(id: '1', source: "Night's Watch", target: '守夜人', caseSensitive: true),
         _term(id: '2', source: 'Dr. Watson', target: '华生医生'),
-        _term(id: '3', source: 'Shadow King', target: '暗影之王'),
+        _term(id: '3', source: 'Shadow-King', target: '暗影之王'),
         _term(id: '4', source: "O'Brien", target: '奥布莱恩'),
         _term(id: '5', source: 'U.S.A.', target: '美国'),
         _term(id: '6', source: 'Arya Stark', target: '艾莉亚·史塔克'),
@@ -69,19 +69,27 @@ void main() {
       );
     });
 
-    test('matches hyphenated term against space-separated prose and respects caseSensitive', () {
+    test('does not ignore hyphens or apostrophes when matching terms and boundaries', () {
       final terms = [
         _term(id: '1', source: 'Shadow-King', target: '暗影王', caseSensitive: true),
         _term(id: '2', source: "Night's Watch", target: '守夜人', caseSensitive: true),
+        _term(id: '3', source: 'Frostpaw', target: '霜爪'),
+        _term(id: '4', source: 'cat', target: '猫'),
+        _term(id: '5', source: 'can', target: '能'),
       ];
 
+      // Space-separated "Shadow King" must NOT match hyphenated "Shadow-King",
+      // "cat" must NOT match inside "cat-like", "can" must NOT match "can't",
+      // and possessive "Frostpaw’s" still matches "Frostpaw".
       final matches = matcher.match(
-        'Shadow King and shadow king; Night\u2019s Watch and night\u2019s watch.',
+        'Shadow King and Shadow\u2011King; Night\u2019s Watch; Frostpaw\u2019s cat-like stance can\'t stop cat.',
         terms,
       );
-      expect(matches.map((m) => m.matchedText).toList(), [
-        'Shadow King',
-        'Night\u2019s Watch',
+      expect(matches.map((m) => (m.term.id, m.matchedText)).toList(), [
+        ('1', 'Shadow\u2011King'),
+        ('2', 'Night\u2019s Watch'),
+        ('3', 'Frostpaw'),
+        ('4', 'cat'),
       ]);
     });
 
@@ -207,10 +215,14 @@ void main() {
       );
       expect(wrongCase, isNull);
 
-      // Space vs hyphen & period omitted both match.
+      // Hyphen variants & periods both match cleanly while preserving hyphen distinction.
       expect(
-        (await repo.findMatchingTermForBook('b1', 'Shadow King!'))?.target,
+        (await repo.findMatchingTermForBook('b1', 'Shadow\u2011King!'))?.target,
         '暗影王',
+      );
+      expect(
+        await repo.findMatchingTermForBook('b1', 'Shadow King!'),
+        isNull,
       );
       expect(
         (await repo.findMatchingTermForBook('b1', 'Dr Watson,'))?.target,

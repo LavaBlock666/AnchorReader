@@ -440,6 +440,34 @@ class EpubParagraphRepairPass {
     return count;
   }
 
+  static String? _extractWholeQuotedInner(String text) {
+    if (text.length < 2) return null;
+    final open = text.codeUnitAt(0);
+    final close = text.codeUnitAt(text.length - 1);
+    if (open == 0x201C && close == 0x201D) {
+      var depth = 1;
+      for (var i = 1; i < text.length - 1; i++) {
+        final code = text.codeUnitAt(i);
+        if (code == 0x201C) {
+          depth++;
+        } else if (code == 0x201D) {
+          depth--;
+          if (depth <= 0) return null;
+        }
+      }
+      return depth == 1 ? text.substring(1, text.length - 1).trim() : null;
+    }
+    if (open == 0x22 && close == 0x22) {
+      if (text.indexOf('"', 1) != text.length - 1) return null;
+      return text.substring(1, text.length - 1).trim();
+    }
+    return null;
+  }
+
+  static final RegExp _quoteInnerTerminalOrDashRe = RegExp(
+    r'[.!?…\u2014\u2013\-][\x27\u2019)\]]*$',
+  );
+
   static bool shouldMergePair(
     EpubBlock prev,
     EpubBlock next, {
@@ -458,10 +486,21 @@ class EpubParagraphRepairPass {
     }
     final prevText = prev.text.trim();
     final nextText = next.text.trim();
+    final nextStartsWithQuote =
+        nextText.startsWith('\u201C') || nextText.startsWith('"');
 
-    // 对话在句中被人打断（`—”`），绝不合并
+    // 对话末尾破折号打断（如 `“I didn't—”`）：仅当下段非新开引号且小写开头（如 `she began.`）时合并
     if (_interruptedDashEndRe.hasMatch(prevText)) {
-      return false;
+      return !nextStartsWithQuote && RegExp(r'^[a-z]').hasMatch(nextText);
+    }
+
+    // 整段为完整引号包裹且引号内最后一个字符非终结标点（`. ! ? …`）或破折号，且下段不是新开引号时合并
+    final quotedInner = _extractWholeQuotedInner(prevText);
+    if (quotedInner != null &&
+        quotedInner.isNotEmpty &&
+        !nextStartsWithQuote &&
+        !_quoteInnerTerminalOrDashRe.hasMatch(quotedInner)) {
+      return true;
     }
 
     // 信号 1：跨段连字符或非终结标点断尾 + 小写/续接标点开头
@@ -471,7 +510,10 @@ class EpubParagraphRepairPass {
           RegExp(r'^[a-z]').hasMatch(nextText)) {
         return true;
       }
-      if (prevText.length >= 20 &&
+      if ((prevText.length >= 20 ||
+              (prevText.length >= 8 &&
+                  prevText.contains(' ') &&
+                  RegExp(r'[a-z,;]$').hasMatch(prevText))) &&
           _lowercaseOrContinuationRe.hasMatch(nextText)) {
         return true;
       }
@@ -500,26 +542,46 @@ class EpubParagraphRepairPass {
     }
     final effectiveBaselineMarginEm =
         baselineMarginEm ?? _baselineParagraphMargin(blocks);
-    final out = <EpubBlock>[blocks.first];
-    var merged = 0;
-    for (var i = 1; i < blocks.length; i++) {
-      final candidate = blocks[i];
-      if (shouldMergePair(
-        out.last,
-        candidate,
-        nextIndex: i,
-        protectedLocalBlocks: protectedLocalBlocks,
-        baselineMarginEm: effectiveBaselineMarginEm,
-      )) {
-        out[out.length - 1] = mergeTwoParagraphBlocks(out.last, candidate);
-        merged++;
-      } else {
-        out.add(candidate);
+    var currentBlocks = List<EpubBlock>.of(blocks);
+    var currentProtected = Set<int>.of(protectedLocalBlocks);
+    var totalMerged = 0;
+
+    // 递归收敛至不动点，防止连续被拆成 3 段及以上的断段一次未合完。
+    for (var pass = 0; pass < 16 && currentBlocks.length >= 2; pass++) {
+      final nextBlocks = <EpubBlock>[currentBlocks.first];
+      final nextProtected = <int>{if (currentProtected.contains(0)) 0};
+      var passMerged = 0;
+      for (var i = 1; i < currentBlocks.length; i++) {
+        final candidate = currentBlocks[i];
+        if (shouldMergePair(
+          nextBlocks.last,
+          candidate,
+          nextIndex: i,
+          protectedLocalBlocks: currentProtected,
+          baselineMarginEm: effectiveBaselineMarginEm,
+        )) {
+          nextBlocks[nextBlocks.length - 1] = mergeTwoParagraphBlocks(
+            nextBlocks.last,
+            candidate,
+          );
+          passMerged++;
+        } else {
+          final newIndex = nextBlocks.length;
+          nextBlocks.add(candidate);
+          if (currentProtected.contains(i)) {
+            nextProtected.add(newIndex);
+          }
+        }
       }
+      totalMerged += passMerged;
+      currentBlocks = nextBlocks;
+      currentProtected = nextProtected;
+      if (passMerged == 0) break;
     }
+
     return (
-      blocks: merged == 0 ? blocks : List<EpubBlock>.unmodifiable(out),
-      mergedCount: merged,
+      blocks: totalMerged == 0 ? blocks : List<EpubBlock>.unmodifiable(currentBlocks),
+      mergedCount: totalMerged,
     );
   }
 

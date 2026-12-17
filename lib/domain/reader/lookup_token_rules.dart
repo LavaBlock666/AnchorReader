@@ -379,11 +379,13 @@ List<LookupTokenSpan> tokenizeDictionaryText(
 /// 阅读正文点按取词范围：保留普通英文词（含 `a` / `I` / `r` / `s` 及弯撇号词如 `O’Brien`）可查，
 /// 同时整体识别 `i.e.` / `e.g.` 等多点缩写，避免被拆成单个字母。
 /// 当 [allowPreviousFallback] 为 false 时，直接点中标点符号或空白将直接忽略返回 null。
+/// 当 [stripTrailingPossessive] 为 true 时，自动剥离词尾英文所有格 `'s` / `’s`（如 `Frostpaw’s` -> `Frostpaw`）。
 ({int start, int end})? findBodyWordRangeAtOffset(
   String text,
   int offset,
   LookupTokenRules rules, {
   bool allowPreviousFallback = true,
+  bool stripTrailingPossessive = true,
 }) {
   if (text.isEmpty) return null;
   var index = offset.clamp(0, text.length - 1);
@@ -416,6 +418,16 @@ List<LookupTokenSpan> tokenizeDictionaryText(
   }
   while (end > start && !_asciiLetterRegex.hasMatch(text[end - 1])) {
     end--;
+  }
+  // 单击查词自动剥离词尾英文所有格 `'s` / `’s`，保持词根查词体验（如 `Frostpaw’s` -> `Frostpaw`）。
+  if (stripTrailingPossessive &&
+      end - start >= 3 &&
+      (text[end - 2] == "'" || text[end - 2] == '\u2019') &&
+      (text[end - 1] == 's' || text[end - 1] == 'S')) {
+    end -= 2;
+    while (end > start && !_asciiLetterRegex.hasMatch(text[end - 1])) {
+      end--;
+    }
   }
   if (start >= end) return null;
   return (start: start, end: end);

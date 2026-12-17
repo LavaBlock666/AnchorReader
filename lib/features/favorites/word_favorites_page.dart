@@ -2,7 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/db/app_database.dart';
-import '../../core/widgets/app_segmented_button.dart';
+import '../../core/widgets/app_section_tab_bar.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/note_repository.dart';
@@ -148,29 +148,12 @@ class _WordFavoritesPageState extends ConsumerState<WordFavoritesPage> {
             ),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
-            child: SizedBox(
-              width: double.infinity,
-              child: AppSegmentedButton<int>(
-                segments: const [
-                  ButtonSegment<int>(
-                    value: 0,
-                    icon: Icon(Icons.bookmark_outline, size: 18),
-                    label: Text('已收藏内容'),
-                  ),
-                  ButtonSegment<int>(
-                    value: 1,
-                    icon: Icon(Icons.edit_note_rounded, size: 18),
-                    label: Text('全部笔记'),
-                  ),
-                ],
-                selected: {_section},
-                onSelectionChanged: (values) =>
-                    setState(() => _section = values.first),
-              ),
-            ),
+          AppSectionTabBar(
+            labels: const ['已收藏内容', '全部笔记'],
+            selectedIndex: _section,
+            onChanged: (index) => setState(() => _section = index),
           ),
+          const SizedBox(height: 6),
           Expanded(
             child: _section == 1
                 ? UnifiedNotesView(

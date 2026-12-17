@@ -67,7 +67,7 @@ class _ControllableEngine extends LlamaTranslationEngine {
   }
 
   @override
-  Future<String> translate({required String user}) async {
+  Future<String> translate({required String user, double temp = 0.0}) async {
     final gate = pendingDelay;
     if (gate != null) {
       await gate.future;

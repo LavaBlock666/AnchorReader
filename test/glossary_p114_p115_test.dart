@@ -208,7 +208,7 @@ void main() {
       // CSV import with #SETTING rows + blank spacer column between attribute pairs.
       final csv = encodeGlossaryCsv(terms, settings: snapshot, includeBom: false);
       final csvParsed = parseGlossaryImport(
-        '$csv\nShadowkit,小影,角色名,,true,,,,book,,年龄,幼崽,,阵营,影族',
+        '$csv\nShadowkit,小影,角色名,,true,,,,book,,,年龄,幼崽,,阵营,影族',
         defaultScope: GlossaryScope.book,
       );
       expect(csvParsed.settings?.customTypes, const <String>['族群']);

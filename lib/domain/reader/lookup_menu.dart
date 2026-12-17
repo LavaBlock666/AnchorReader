@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 class LookupMenuOption {
   const LookupMenuOption({
     required this.key,
@@ -29,6 +31,18 @@ class LookupMenuOption {
       visible: json['visible'] as bool? ?? fallback.visible,
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is LookupMenuOption &&
+        other.key == key &&
+        other.title == title &&
+        other.visible == visible;
+  }
+
+  @override
+  int get hashCode => Object.hash(key, title, visible);
 }
 
 class LookupMenuConfig {
@@ -96,4 +110,15 @@ class LookupMenuConfig {
         options: options ?? this.options,
         defaultExpanded: defaultExpanded ?? this.defaultExpanded,
       );
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is LookupMenuConfig &&
+        other.defaultExpanded == defaultExpanded &&
+        listEquals(other.options, options);
+  }
+
+  @override
+  int get hashCode => Object.hash(defaultExpanded, Object.hashAll(options));
 }

@@ -10,6 +10,203 @@ import 'package:xml/xml.dart';
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/scroll_chapter_progress.dart';
 
+final RegExp _epubInvisibleCharsRegex = RegExp(
+  r'(?![\n\r\t])[\p{Cc}\p{Cf}\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFFC\uFFFD]',
+  unicode: true,
+);
+final RegExp _epubUnicodeSpacesRegex = RegExp(
+  r'[\p{Z}\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\u000B\u000C]',
+  unicode: true,
+);
+final RegExp _epubPrivateOrUnusualSymbolRegex = RegExp(
+  r'[\p{Co}\p{Cs}]|[^\p{L}\p{M}\p{N}\p{P}\n\r\t $€£¥%°×÷±+=<>~|^©®™§¶†‡•·…—–]',
+  unicode: true,
+);
+
+/// Sanitizes EPUB extracted text by normalizing Unicode spaces to regular ASCII
+/// space `' '`, stripping invisible/control/directional/replacement characters
+/// and stray non-editorial symbols, and collapsing whitespace when
+/// [preserveWhitespace] is false.
+String sanitizeEpubText(
+  String raw, {
+  required bool preserveWhitespace,
+}) {
+  if (raw.isEmpty) return '';
+  var cleaned = raw
+      .replaceAll('\r\n', preserveWhitespace ? '\n' : ' ')
+      .replaceAll('\r', preserveWhitespace ? '\n' : ' ')
+      .replaceAll('\n', preserveWhitespace ? '\n' : ' ')
+      .replaceAll('\t', preserveWhitespace ? '\t' : ' ')
+      .replaceAll('\u2028', preserveWhitespace ? '\n' : ' ')
+      .replaceAll('\u2029', preserveWhitespace ? '\n' : ' ')
+      .replaceAll(_epubUnicodeSpacesRegex, ' ')
+      .replaceAll(_epubInvisibleCharsRegex, '')
+      .replaceAll(_epubPrivateOrUnusualSymbolRegex, '');
+  if (preserveWhitespace) {
+    return cleaned;
+  }
+  return cleaned.replaceAll(RegExp(r' +'), ' ');
+}
+
+/// Sanitizes and coalesces a list of [EpubInline] runs, unifying boundary spaces
+/// and propagating identical surrounding styles onto isolated whitespace-only runs.
+List<EpubInline> normalizeAndCoalesceEpubInlines(
+  List<EpubInline> raw, {
+  required bool preserveWhitespace,
+}) {
+  final out = <EpubInline>[
+    for (final run in raw)
+      if (run.text.isNotEmpty)
+        EpubInline(
+          text: sanitizeEpubText(
+            run.text,
+            preserveWhitespace: preserveWhitespace,
+          ),
+          href: run.href,
+          bold: run.bold,
+          italic: run.italic,
+          underline: run.underline,
+          fontScale: run.fontScale,
+          isFirstLetter: run.isFirstLetter,
+          firstLetterBold: run.firstLetterBold,
+          firstLetterScale: run.firstLetterScale,
+        ),
+  ]..removeWhere((r) => r.text.isEmpty);
+  _coalesceInlineListInPlace(out, preserveWhitespace: preserveWhitespace);
+  return out;
+}
+
+void _coalesceInlineListInPlace(
+  List<EpubInline> inlines, {
+  required bool preserveWhitespace,
+}) {
+  if (preserveWhitespace || inlines.isEmpty) return;
+
+  while (inlines.isNotEmpty) {
+    final first = inlines.first;
+    final trimmed = first.text.replaceFirst(RegExp(r'^ +'), '');
+    if (trimmed.isEmpty) {
+      inlines.removeAt(0);
+      continue;
+    }
+    if (trimmed != first.text) {
+      inlines[0] = EpubInline(
+        text: trimmed,
+        href: first.href,
+        bold: first.bold,
+        italic: first.italic,
+        underline: first.underline,
+        fontScale: first.fontScale,
+        isFirstLetter: first.isFirstLetter,
+        firstLetterBold: first.firstLetterBold,
+        firstLetterScale: first.firstLetterScale,
+      );
+    }
+    break;
+  }
+
+  while (inlines.isNotEmpty) {
+    final last = inlines.last;
+    final trimmed = last.text.replaceFirst(RegExp(r' +$'), '');
+    if (trimmed.isEmpty) {
+      inlines.removeLast();
+      continue;
+    }
+    if (trimmed != last.text) {
+      inlines[inlines.length - 1] = EpubInline(
+        text: trimmed,
+        href: last.href,
+        bold: last.bold,
+        italic: last.italic,
+        underline: last.underline,
+        fontScale: last.fontScale,
+        isFirstLetter: last.isFirstLetter,
+        firstLetterBold: last.firstLetterBold,
+        firstLetterScale: last.firstLetterScale,
+      );
+    }
+    break;
+  }
+
+  for (var i = 1; i < inlines.length; i++) {
+    final prev = inlines[i - 1];
+    final cur = inlines[i];
+    if (prev.text.endsWith(' ') && cur.text.startsWith(' ')) {
+      final stripped = cur.text.replaceFirst(RegExp(r'^ +'), '');
+      if (stripped.isEmpty) {
+        inlines.removeAt(i);
+        i--;
+        continue;
+      }
+      inlines[i] = EpubInline(
+        text: stripped,
+        href: cur.href,
+        bold: cur.bold,
+        italic: cur.italic,
+        underline: cur.underline,
+        fontScale: cur.fontScale,
+        isFirstLetter: cur.isFirstLetter,
+        firstLetterBold: cur.firstLetterBold,
+        firstLetterScale: cur.firstLetterScale,
+      );
+    }
+  }
+
+  for (var i = 1; i + 1 < inlines.length; i++) {
+    final mid = inlines[i];
+    if (mid.text.trim().isNotEmpty ||
+        mid.isFirstLetter ||
+        mid.href != null ||
+        mid.bold ||
+        mid.italic ||
+        mid.underline) {
+      continue;
+    }
+    final prev = inlines[i - 1];
+    final next = inlines[i + 1];
+    if (!prev.isFirstLetter &&
+        !next.isFirstLetter &&
+        prev.bold == next.bold &&
+        prev.italic == next.italic &&
+        prev.underline == next.underline &&
+        prev.fontScale == next.fontScale &&
+        prev.href == next.href &&
+        (prev.bold || prev.italic || prev.underline)) {
+      inlines[i] = EpubInline(
+        text: mid.text,
+        href: prev.href,
+        bold: prev.bold,
+        italic: prev.italic,
+        underline: prev.underline,
+        fontScale: prev.fontScale,
+      );
+    }
+  }
+
+  for (var i = 1; i < inlines.length; i++) {
+    final prev = inlines[i - 1];
+    final cur = inlines[i];
+    if (!prev.isFirstLetter &&
+        !cur.isFirstLetter &&
+        prev.bold == cur.bold &&
+        prev.italic == cur.italic &&
+        prev.underline == cur.underline &&
+        prev.fontScale == cur.fontScale &&
+        prev.href == cur.href) {
+      inlines[i - 1] = EpubInline(
+        text: prev.text + cur.text,
+        href: prev.href,
+        bold: prev.bold,
+        italic: prev.italic,
+        underline: prev.underline,
+        fontScale: prev.fontScale,
+      );
+      inlines.removeAt(i);
+      i--;
+    }
+  }
+}
+
 class EpubMetadata {
   const EpubMetadata({required this.title, required this.author});
 
@@ -1315,55 +1512,11 @@ class EpubParserService {
   void _normalizeBlockInlines(
     List<EpubInline> inlines, {
     required bool preserveWhitespace,
-  }) {
-    if (preserveWhitespace || inlines.isEmpty) return;
-
-    while (inlines.isNotEmpty) {
-      final first = inlines.first;
-      final trimmed = first.text.replaceFirst(RegExp(r'^ +'), '');
-      if (trimmed.isEmpty) {
-        inlines.removeAt(0);
-        continue;
-      }
-      if (trimmed != first.text) {
-        inlines[0] = EpubInline(
-          text: trimmed,
-          href: first.href,
-          bold: first.bold,
-          italic: first.italic,
-          underline: first.underline,
-          fontScale: first.fontScale,
-          isFirstLetter: first.isFirstLetter,
-          firstLetterBold: first.firstLetterBold,
-          firstLetterScale: first.firstLetterScale,
-        );
-      }
-      break;
-    }
-
-    while (inlines.isNotEmpty) {
-      final last = inlines.last;
-      final trimmed = last.text.replaceFirst(RegExp(r' +$'), '');
-      if (trimmed.isEmpty) {
-        inlines.removeLast();
-        continue;
-      }
-      if (trimmed != last.text) {
-        inlines[inlines.length - 1] = EpubInline(
-          text: trimmed,
-          href: last.href,
-          bold: last.bold,
-          italic: last.italic,
-          underline: last.underline,
-          fontScale: last.fontScale,
-          isFirstLetter: last.isFirstLetter,
-          firstLetterBold: last.firstLetterBold,
-          firstLetterScale: last.firstLetterScale,
-        );
-      }
-      break;
-    }
-  }
+  }) =>
+      _coalesceInlineListInPlace(
+        inlines,
+        preserveWhitespace: preserveWhitespace,
+      );
 
   static const Set<String> _firstLetterSpanClasses = {
     'dropcap',
@@ -1527,9 +1680,10 @@ class EpubParserService {
   }) {
     for (final child in node.children) {
       if (child is XmlText) {
-        var text = preserveWhitespace
-            ? child.value
-            : child.value.replaceAll(RegExp(r'[\r\n\t ]+'), ' ');
+        var text = sanitizeEpubText(
+          child.value,
+          preserveWhitespace: preserveWhitespace,
+        );
         if (!preserveWhitespace &&
             text.startsWith(' ') &&
             out.isNotEmpty &&
@@ -2096,7 +2250,10 @@ class EpubParserService {
         }
       }
     }
-    return buffer.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+    return sanitizeEpubText(
+      buffer.toString(),
+      preserveWhitespace: false,
+    ).trim();
   }
 
   List<EpubBlock> _fallbackBlocks(String raw) {
@@ -2116,7 +2273,7 @@ class EpubParserService {
         .replaceAll('&#39;', "'");
     return stripped
         .split(RegExp(r'\n+'))
-        .map((line) => line.replaceAll(RegExp(r'\s+'), ' ').trim())
+        .map((line) => sanitizeEpubText(line, preserveWhitespace: false).trim())
         .where((line) => line.isNotEmpty)
         .map((line) => EpubBlock(type: EpubBlockType.paragraph, text: line))
         .toList();

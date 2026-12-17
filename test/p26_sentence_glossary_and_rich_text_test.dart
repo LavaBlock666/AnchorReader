@@ -96,7 +96,7 @@ class _SequenceEngine extends LlamaTranslationEngine {
   }
 
   @override
-  Future<String> translate({required String user}) async {
+  Future<String> translate({required String user, double temp = 0.0}) async {
     final idx = translateCount++;
     return handler(idx, user);
   }
@@ -123,7 +123,7 @@ void main() {
       const sample =
           '  Dr. J. K. Smith arrived from the U.S.A. at 3.14 p.m. on Tuesday! '
           '“Wait . . . really?” she whispered. “Never again!” She bolted.  ';
-      final slices = SentenceSplitter.split(sample);
+      final slices = SentenceSplitter.split(sample, mergeMode: SentenceMergeMode.fine);
 
       expect(slices.length, 4);
       expect(
@@ -246,7 +246,10 @@ void main() {
         {pPlain.fingerprint, pAttrs.fingerprint, pNotes.fingerprint, pTagged.fingerprint}.length,
         4,
       );
-      expect(pTagged.user, contains('保留原文中的<i></i>标签包裹对应的中文译词'));
+      expect(
+        pTagged.user,
+        contains('原文中的<i></i>标签为格式分隔符，你必须在译文中保留等量的该标签包裹对应中文译词'),
+      );
     });
   });
 
@@ -488,7 +491,9 @@ void main() {
         engine: engine,
         systemStatusService: _MutableThermalService(),
         initialRuntimeConfig: ModelRuntimeConfig.defaults.copyWith(cooldownMs: 0),
-        initialOptionsConfig: TranslationOptionsConfig.defaults,
+        initialOptionsConfig: const TranslationOptionsConfig(
+          sentenceMergeMode: SentenceMergeMode.fine,
+        ),
       );
 
       final events = <({String partial, List<String> sents, int done, int total})>[];
@@ -545,6 +550,9 @@ void main() {
         engine: engine,
         systemStatusService: _MutableThermalService(),
         initialRuntimeConfig: ModelRuntimeConfig.defaults.copyWith(cooldownMs: 0),
+        initialOptionsConfig: const TranslationOptionsConfig(
+          sentenceMergeMode: SentenceMergeMode.fine,
+        ),
       );
 
       final future = service.translateBlocks(
@@ -594,6 +602,9 @@ void main() {
           cooldownMs: 0,
           thermalProtection: true,
         ),
+        initialOptionsConfig: const TranslationOptionsConfig(
+          sentenceMergeMode: SentenceMergeMode.fine,
+        ),
       );
 
       await expectLater(
@@ -616,6 +627,7 @@ void main() {
         sourceText: 'First sentence. Second sentence.',
         fullTranslation: '第一句。第二句。',
         sentenceTargets: const ['第一句。', '第二句。'],
+        mergeMode: SentenceMergeMode.fine,
       );
       expect(exact, isNotNull);
       expect(exact!.length, 2);
@@ -625,6 +637,7 @@ void main() {
       final legacy = resolveSentenceInterleaveItems(
         sourceText: 'First sentence. Second sentence.',
         fullTranslation: '旧缓存第一句！旧缓存第二句。',
+        mergeMode: SentenceMergeMode.fine,
       );
       expect(legacy, isNotNull);
       expect(legacy!.length, 2);
@@ -636,6 +649,7 @@ void main() {
         resolveSentenceInterleaveItems(
           sourceText: 'First sentence. Second sentence.',
           fullTranslation: '整合成一句的旧译文。',
+          mergeMode: SentenceMergeMode.fine,
         ),
         isNull,
       );
@@ -668,6 +682,7 @@ void main() {
           0: ['在寂静的橡树林下，薄雾翻涌。', '霜爪竖起耳朵倾听远处的脚步声。'],
         },
         interleaveSentences: true,
+        sentenceMergeMode: SentenceMergeMode.fine,
         styleFor: (_) => const TextStyle(fontSize: 16, height: 1.5),
         translationStyle: const TextStyle(fontSize: 14, height: 1.5),
         width: 320,

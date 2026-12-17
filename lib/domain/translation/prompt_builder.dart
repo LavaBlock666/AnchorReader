@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:characters/characters.dart';
 
@@ -41,7 +42,7 @@ class PromptBuildResult {
 /// message. No few-shot translation examples are used; only matched glossary
 /// entries are included, under the hard caps in [PromptBudget].
 class PromptBuilder {
-  static const String promptVersion = 'p0.2-v3';
+  static const String promptVersion = 'p0.2-v4';
 
   static String _collapseSingleLine(String raw) =>
       raw.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -59,48 +60,72 @@ class PromptBuilder {
     int worldbookMaxChars = PromptBudget.worldbookMaxChars,
     List<ContextSentenceEntry> contextEntries = const <ContextSentenceEntry>[],
     int contextMaxChars = PromptBudget.slidingContextMaxChars,
+    List<String> preferences = const <String>[],
     String customPromptTemplate = '',
+    int contextSize = 2048,
   }) {
     var truncated = false;
+    final trimmedSections = <String>[];
+    void markTrimmed(String section) {
+      truncated = true;
+      if (!trimmedSections.contains(section)) {
+        trimmedSections.add(section);
+      }
+    }
+
     final source = PromptBudget.truncate(
       sourceText.trim(),
       PromptBudget.sourceMaxChars,
     );
     if (source.characters.length < sourceText.trim().characters.length) {
-      truncated = true;
+      markTrimmed('source');
     }
 
-    // Deduplicate by term.id keeping earliest occurrence, then cap by
-    // priority DESC -> firstStart ASC -> matchedText.length DESC, and restore
-    // natural first-appearance order for prompt stability.
-    final dedupByTerm = <String, TermMatch>{};
-    for (final m in matches) {
-      final existing = dedupByTerm[m.term.id];
-      if (existing == null || m.start < existing.start) {
-        dedupByTerm[m.term.id] = m;
+    // Deduplicate fixed terms and guidance entries separately, keeping earliest
+    // occurrence, then rank by priority DESC -> firstStart ASC -> length DESC.
+    List<TermMatch> selectMatches(
+      Iterable<TermMatch> pool,
+      int cap,
+      String overflowSection,
+    ) {
+      final dedup = <String, TermMatch>{};
+      for (final m in pool) {
+        final existing = dedup[m.term.id];
+        if (existing == null || m.start < existing.start) {
+          dedup[m.term.id] = m;
+        }
       }
+      final ranked = dedup.values.toList()
+        ..sort((a, b) {
+          final pDiff = b.term.priority.compareTo(a.term.priority);
+          if (pDiff != 0) return pDiff;
+          final sDiff = a.start.compareTo(b.start);
+          if (sDiff != 0) return sDiff;
+          return b.matchedText.length.compareTo(a.matchedText.length);
+        });
+      if (ranked.length > cap) {
+        markTrimmed(overflowSection);
+      }
+      return ranked.take(cap).toList()
+        ..sort((a, b) => a.start.compareTo(b.start));
     }
-    final ranked = dedupByTerm.values.toList()
-      ..sort((a, b) {
-        final pDiff = b.term.priority.compareTo(a.term.priority);
-        if (pDiff != 0) return pDiff;
-        final sDiff = a.start.compareTo(b.start);
-        if (sDiff != 0) return sDiff;
-        return b.matchedText.length.compareTo(a.matchedText.length);
-      });
+
     final effectiveCap = maxTerms.clamp(
       PromptBudget.minMaxTerms,
       PromptBudget.maxMaxTerms,
     );
-    if (ranked.length > effectiveCap) {
-      truncated = true;
-    }
-    final selected = ranked.take(effectiveCap).toList()
-      ..sort((a, b) => a.start.compareTo(b.start));
+    final selectedFixed = selectMatches(
+      matches.where((m) => !m.term.isGuidance),
+      effectiveCap,
+      'glossary',
+    );
+    final selectedGuidance = selectMatches(
+      matches.where((m) => m.term.isGuidance),
+      PromptBudget.maxGuidanceTerms,
+      'guidance',
+    );
 
-    final glossaryLines = <String>[];
-    final seenLines = <String>{};
-    for (final match in selected) {
+    String formatFixedLine(TermMatch match) {
       final details = <String>[];
       if (injectTermAttributes) {
         for (final attr in match.term.visibleAttributes) {
@@ -125,61 +150,95 @@ class PromptBuilder {
       }
       final base = '${match.matchedText} 翻译成 ${match.term.target}';
       final raw = details.isEmpty ? base : '$base（${details.join('；')}）';
-      final line = PromptBudget.truncate(
-        raw,
-        PromptBudget.termLineMaxChars,
-      );
+      final line = PromptBudget.truncate(raw, PromptBudget.termLineMaxChars);
       if (line.characters.length < raw.characters.length) {
         truncated = true;
       }
-      if (seenLines.add(line)) {
-        glossaryLines.add(line);
+      return line;
+    }
+
+    String formatGuidanceLine(TermMatch match) {
+      final rawTarget = _collapseSingleLine(match.term.target);
+      final raw = '${match.matchedText}：$rawTarget';
+      final line = PromptBudget.truncate(raw, PromptBudget.guidanceLineMaxChars);
+      if (line.characters.length < raw.characters.length) {
+        markTrimmed('guidance');
       }
+      return line;
     }
 
     final tagClause = switch ((hasItalicTags, hasBoldTags)) {
-      (true, true) => '保留原文中的<i></i>和<b></b>标签包裹对应的中文译词，',
-      (true, false) => '保留原文中的<i></i>标签包裹对应的中文译词，',
-      (false, true) => '保留原文中的<b></b>标签包裹对应的中文译词，',
+      (true, true) =>
+        '原文中的<i></i>和<b></b>标签为格式分隔符，你必须在译文中保留等量的该标签包裹对应中文译词，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
+      (true, false) =>
+        '原文中的<i></i>标签为格式分隔符，你必须在译文中保留等量的该标签包裹对应中文译词，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
+      (false, true) =>
+        '原文中的<b></b>标签为格式分隔符，你必须在译文中保留等量的该标签包裹对应中文译词，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
       (false, false) => '',
     };
 
     final rawWorldbook = worldbookText.trim();
-    final clippedWorldbook = rawWorldbook.isEmpty
+    var currentWorldbook = rawWorldbook.isEmpty
         ? ''
         : PromptBudget.truncate(rawWorldbook, worldbookMaxChars);
-    if (clippedWorldbook.characters.length < rawWorldbook.characters.length) {
-      truncated = true;
+    if (currentWorldbook.characters.length < rawWorldbook.characters.length) {
+      markTrimmed('worldbook');
     }
-    final worldbookBlock =
-        clippedWorldbook.isEmpty ? '' : '背景设定：\n$clippedWorldbook';
 
-    final glossaryBlock = selected.isEmpty
-        ? ''
-        : '参考下面的翻译：\n${glossaryLines.join('\n')}';
-
-    final contextLines = <String>[];
+    // Enforce sliding context char budget (keeping the newest entries first
+    // or in order within budget).
+    final initialContextLines = <String>[];
     var usedContextChars = 0;
     for (final entry in contextEntries) {
       final s = _collapseSingleLine(entry.source);
       if (s.isEmpty) continue;
       final t = _collapseSingleLine(entry.target ?? '');
-      final line = t.isEmpty ? s : '$s => $t';
-      final addedLen = line.characters.length + (contextLines.isEmpty ? 0 : 1);
+      final line = t.isEmpty ? s : '$s —— $t';
+      final addedLen =
+          line.characters.length + (initialContextLines.isEmpty ? 0 : 1);
       if (usedContextChars + addedLen > contextMaxChars) {
-        if (contextLines.isEmpty) {
-          contextLines.add(PromptBudget.truncate(line, contextMaxChars));
-          truncated = true;
+        if (initialContextLines.isEmpty) {
+          initialContextLines.add(
+            PromptBudget.truncate(line, contextMaxChars),
+          );
+          markTrimmed('context');
         } else {
-          truncated = true;
+          markTrimmed('context');
         }
         break;
       }
-      contextLines.add(line);
+      initialContextLines.add(line);
       usedContextChars += addedLen;
     }
-    final contextBlock =
-        contextLines.isEmpty ? '' : '前文参考：\n${contextLines.join('\n')}';
+
+    // Enforce preferences item count & total char cap.
+    final currentPreferences = <String>[];
+    var prefChars = 0;
+    for (final item in preferences) {
+      final clean = _collapseSingleLine(item);
+      if (clean.isEmpty) continue;
+      if (currentPreferences.length >= PromptBudget.maxPreferences) {
+        markTrimmed('preferences');
+        break;
+      }
+      final remaining = PromptBudget.preferencesMaxChars - prefChars;
+      if (remaining <= 0) {
+        markTrimmed('preferences');
+        break;
+      }
+      final clipped = PromptBudget.truncate(clean, remaining);
+      if (clipped.characters.length < clean.characters.length) {
+        markTrimmed('preferences');
+      }
+      if (clipped.isNotEmpty) {
+        currentPreferences.add(clipped);
+        prefChars += clipped.characters.length;
+      }
+    }
+
+    final currentContextLines = List<String>.from(initialContextLines);
+    final currentFixed = List<TermMatch>.from(selectedFixed);
+    final currentGuidance = List<TermMatch>.from(selectedGuidance);
 
     final trimmedTemplate = customPromptTemplate.trim();
     final validation = validatePromptTemplate(trimmedTemplate);
@@ -188,34 +247,157 @@ class PromptBuilder {
             ? trimmedTemplate
             : '';
 
-    final user = renderPromptTemplate(
-      template: effectiveTemplate,
-      worldbookBlock: worldbookBlock,
-      glossaryBlock: glossaryBlock,
-      contextBlock: contextBlock,
-      styleInstruction: style.instruction,
-      sourceText: source,
-      tagClause: tagClause,
-    );
+    final styleTask = style.instruction.trim().isEmpty
+        ? ''
+        : '注意翻译的风格要严格符合【${style.label}】，${style.instruction.trim()}';
+
+    ({
+      String user,
+      List<String> fixedLines,
+      List<String> guidanceLines,
+    }) renderCurrent() {
+      final seenFixed = <String>{};
+      final fixedLines = <String>[];
+      for (final m in currentFixed) {
+        final line = formatFixedLine(m);
+        if (seenFixed.add(line)) fixedLines.add(line);
+      }
+
+      final seenGuidance = <String>{};
+      final guidanceLines = <String>[];
+      for (final m in currentGuidance) {
+        final line = formatGuidanceLine(m);
+        if (seenGuidance.add(line)) guidanceLines.add(line);
+      }
+
+      final glossaryBlock = fixedLines.isEmpty
+          ? ''
+          : '参考下面的翻译：\n${fixedLines.join('\n')}';
+      final guidanceBlock = guidanceLines.isEmpty
+          ? ''
+          : '译法建议（仅供参考，请结合语境灵活判断，不必生硬套用）：\n${guidanceLines.join('\n')}';
+      final contextBlock = currentContextLines.isEmpty
+          ? ''
+          : '前文参考：\n${currentContextLines.join('\n')}';
+
+      final backgroundBlock = currentWorldbook.isEmpty
+          ? ''
+          : '【背景信息】\n$currentWorldbook';
+
+      final taskItems = <String>[
+        if (styleTask.isNotEmpty) styleTask,
+        ...currentPreferences,
+      ];
+      final worldbookBlock =
+          currentWorldbook.isEmpty ? '' : '背景设定：\n$currentWorldbook';
+      final preferencesBlock = currentPreferences.isEmpty
+          ? ''
+          : currentPreferences.join('\n');
+
+      final user = renderPromptTemplate(
+        template: effectiveTemplate,
+        worldbookBlock: worldbookBlock,
+        glossaryBlock: glossaryBlock,
+        guidanceBlock: guidanceBlock,
+        contextBlock: contextBlock,
+        preferencesBlock: preferencesBlock,
+        backgroundBlock: backgroundBlock,
+        taskItems: taskItems,
+        styleInstruction: styleTask,
+        sourceText: source,
+        tagClause: tagClause,
+      );
+      return (
+        user: user,
+        fixedLines: fixedLines,
+        guidanceLines: guidanceLines,
+      );
+    }
+
+    var rendered = renderCurrent();
+    final maxPromptTokens = PromptBudget.maxPromptTokensFor(contextSize, source);
+    var estimatedTokens = PromptBudget.estimatePromptTokens(rendered.user);
+
+    // Priority pruning when prompt exceeds contextSize budget:
+    // 1. Worldbook -> 2. Context (oldest first) -> 3. Preferences ->
+    // 4. Guidance -> 5. Excess fixed terms (> 2) while protecting source/tags.
+    while (estimatedTokens > maxPromptTokens && currentWorldbook.isNotEmpty) {
+      markTrimmed('worldbook');
+      final excessTokens = estimatedTokens - maxPromptTokens;
+      final charsToDrop = math.max(120, (excessTokens / 0.65).ceil());
+      final curLen = currentWorldbook.characters.length;
+      if (curLen <= charsToDrop || curLen - charsToDrop < 80) {
+        currentWorldbook = '';
+      } else {
+        currentWorldbook = PromptBudget.truncate(
+          currentWorldbook,
+          curLen - charsToDrop,
+        );
+      }
+      rendered = renderCurrent();
+      estimatedTokens = PromptBudget.estimatePromptTokens(rendered.user);
+    }
+
+    while (estimatedTokens > maxPromptTokens && currentContextLines.isNotEmpty) {
+      markTrimmed('context');
+      currentContextLines.removeAt(0);
+      rendered = renderCurrent();
+      estimatedTokens = PromptBudget.estimatePromptTokens(rendered.user);
+    }
+
+    while (estimatedTokens > maxPromptTokens && currentPreferences.isNotEmpty) {
+      markTrimmed('preferences');
+      currentPreferences.removeLast();
+      rendered = renderCurrent();
+      estimatedTokens = PromptBudget.estimatePromptTokens(rendered.user);
+    }
+
+    while (estimatedTokens > maxPromptTokens && currentGuidance.isNotEmpty) {
+      markTrimmed('guidance');
+      currentGuidance.removeLast();
+      rendered = renderCurrent();
+      estimatedTokens = PromptBudget.estimatePromptTokens(rendered.user);
+    }
+
+    while (estimatedTokens > maxPromptTokens && currentFixed.length > 2) {
+      markTrimmed('glossary');
+      currentFixed.removeLast();
+      rendered = renderCurrent();
+      estimatedTokens = PromptBudget.estimatePromptTokens(rendered.user);
+    }
+
+    final survivingMatches = <TermMatch>[
+      ...currentFixed,
+      ...currentGuidance,
+    ]..sort((a, b) => a.start.compareTo(b.start));
 
     final fingerprintSource = jsonEncode(<String, Object?>{
-      'terms': selected.map((m) => m.term.fingerprintJson()).toList(),
-      'lines': glossaryLines,
+      'terms': survivingMatches.map((m) => m.term.fingerprintJson()).toList(),
+      'lines': rendered.fixedLines,
+      if (rendered.guidanceLines.isNotEmpty)
+        'guidanceLines': rendered.guidanceLines,
       'hasItalicTags': hasItalicTags,
       'hasBoldTags': hasBoldTags,
-      if (clippedWorldbook.isNotEmpty) 'worldbook': clippedWorldbook,
-      if (contextLines.isNotEmpty) 'context': contextLines,
+      if (currentWorldbook.isNotEmpty) 'worldbook': currentWorldbook,
+      if (currentContextLines.isNotEmpty) 'context': currentContextLines,
+      if (currentPreferences.isNotEmpty) 'preferences': currentPreferences,
       if (effectiveTemplate.isNotEmpty) 'template': effectiveTemplate,
     });
     final report = PromptBudgetReport(
       systemChars: 0,
       sourceChars: source.characters.length,
-      glossaryChars: glossaryLines.join('\n').characters.length,
-      termCount: selected.length,
-      promptChars: user.characters.length,
+      glossaryChars: rendered.fixedLines.join('\n').characters.length,
+      termCount: currentFixed.length,
+      promptChars: rendered.user.characters.length,
       truncated: truncated,
-      worldbookChars: clippedWorldbook.characters.length,
-      contextChars: contextLines.join('\n').characters.length,
+      worldbookChars: currentWorldbook.characters.length,
+      contextChars: currentContextLines.join('\n').characters.length,
+      guidanceCount: currentGuidance.length,
+      guidanceChars: rendered.guidanceLines.join('\n').characters.length,
+      preferencesChars: currentPreferences.join('\n').characters.length,
+      estimatedTokens: estimatedTokens,
+      contextSize: contextSize,
+      trimmedSections: List<String>.unmodifiable(trimmedSections),
       usedCustomTemplate: effectiveTemplate.isNotEmpty,
     );
     if (report.promptChars > PromptBudget.promptMaxChars) {
@@ -224,9 +406,9 @@ class PromptBuilder {
 
     return PromptBuildResult(
       system: '',
-      user: user,
+      user: rendered.user,
       report: report,
-      matches: selected,
+      matches: survivingMatches,
       fingerprint: fingerprintSource,
     );
   }

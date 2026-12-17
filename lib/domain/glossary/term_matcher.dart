@@ -31,11 +31,76 @@ class _TrieNode {
 
 /// Longest-match, non-overlapping glossary matcher backed by a character trie.
 /// Matches both primary `source` and any English aliases in `sourceAliases`,
-/// ignoring punctuation differences (curly/straight apostrophes, hyphens,
-/// dashes, periods, quotes, etc.) while preserving word boundaries and
-/// per-term case sensitivity.
+/// normalizing clause/paragraph punctuation (e.g. periods, quotes) and
+/// canonicalizing apostrophe/hyphen variants (`’` -> `'`, `‐` -> `-`), while
+/// preserving `-` and `'` significance and word boundaries.
 class TermMatcher {
   static final RegExp _asciiWordChar = RegExp(r'[A-Za-z0-9]');
+
+  static bool hasWordBoundary(String text, int start, int end) {
+    if (start < 0 || end <= start || end > text.length) return false;
+    final first = text[start];
+    final last = text[end - 1];
+    final firstIsWord = _asciiWordChar.hasMatch(first) ||
+        isApostropheChar(first) ||
+        isHyphenChar(first);
+    final lastIsWord = _asciiWordChar.hasMatch(last) ||
+        isApostropheChar(last) ||
+        isHyphenChar(last);
+
+    if (firstIsWord) {
+      var prev = start - 1;
+      while (prev >= 0 && _isInvisibleFormatChar(text[prev])) {
+        prev--;
+      }
+      if (prev >= 0) {
+        final prevCh = text[prev];
+        if (_asciiWordChar.hasMatch(prevCh)) return false;
+        if (isHyphenChar(prevCh) &&
+            prev - 1 >= 0 &&
+            _asciiWordChar.hasMatch(text[prev - 1])) {
+          return false;
+        }
+        if (isApostropheChar(prevCh) &&
+            prev - 1 >= 0 &&
+            _asciiWordChar.hasMatch(text[prev - 1])) {
+          return false;
+        }
+      }
+    }
+
+    if (lastIsWord) {
+      var next = end;
+      while (next < text.length && _isInvisibleFormatChar(text[next])) {
+        next++;
+      }
+      if (next < text.length) {
+        final nextCh = text[next];
+        if (_asciiWordChar.hasMatch(nextCh)) return false;
+        if (isHyphenChar(nextCh) &&
+            next + 1 < text.length &&
+            _asciiWordChar.hasMatch(text[next + 1])) {
+          return false;
+        }
+        if (isApostropheChar(nextCh) &&
+            next + 1 < text.length &&
+            _asciiWordChar.hasMatch(text[next + 1])) {
+          // Allow base-term match before English `'s` possessive
+          // (e.g. `Frostpaw` in `Frostpaw’s`), while blocking contractions
+          // (`can` in `can't`) or hyphenated/apostrophe names (`O` in `O'Brien`).
+          final isPossessiveS = nextCh == "'" || isApostropheChar(nextCh)
+              ? (text[next + 1] == 's' || text[next + 1] == 'S') &&
+                  (next + 2 >= text.length ||
+                      (!_asciiWordChar.hasMatch(text[next + 2]) &&
+                          !isApostropheChar(text[next + 2]) &&
+                          !isHyphenChar(text[next + 2])))
+              : false;
+          if (!isPossessiveS) return false;
+        }
+      }
+    }
+    return true;
+  }
 
   List<TermMatch> match(String text, Iterable<GlossaryTerm> terms) {
     if (text.isEmpty) return const <TermMatch>[];
@@ -105,9 +170,9 @@ class TermMatcher {
         if (isIgnoredPunctuationChar(ch)) {
           final nextSet = LinkedHashSet<_TrieNode>.identity();
           for (final node in activeNodes) {
-            // Option 1: ignore punctuation directly (e.g. O’Brien -> O'Brien, U.S.A. -> USA).
+            // Option 1: ignore non-word punctuation directly (e.g. U.S.A. -> USA).
             nextSet.add(node);
-            // Option 2: treat punctuation as a word separator (e.g. Shadow-King -> Shadow King).
+            // Option 2: treat non-word punctuation as a separator (e.g. Dr.Watson -> Dr Watson).
             final spaceChild = node.children[' '];
             if (spaceChild != null) {
               nextSet.add(spaceChild);
@@ -118,7 +183,7 @@ class TermMatcher {
           continue;
         }
 
-        final lower = ch.toLowerCase();
+        final lower = canonicalizeWordPunctuation(ch).toLowerCase();
         final nextSet = LinkedHashSet<_TrieNode>.identity();
         final end = cursor + 1;
         String? cachedCompact;
@@ -128,7 +193,7 @@ class TermMatcher {
           if (next == null) continue;
           nextSet.add(next);
           if (next.entries.isEmpty) continue;
-          if (!_hasWordBoundary(text, index, end)) continue;
+          if (!hasWordBoundary(text, index, end)) continue;
 
           for (final entry in next.entries) {
             final term = entry.term;
@@ -171,30 +236,6 @@ class TermMatcher {
 
   static bool _isInvisibleFormatChar(String ch) =>
       ch == '\u00AD' || ch == '\u200B' || ch == '\uFEFF';
-
-  bool _hasWordBoundary(String text, int start, int end) {
-    final first = text[start];
-    final last = text[end - 1];
-    final firstIsWord = _asciiWordChar.hasMatch(first);
-    final lastIsWord = _asciiWordChar.hasMatch(last);
-    if (firstIsWord) {
-      var prev = start - 1;
-      while (prev >= 0 && _isInvisibleFormatChar(text[prev])) {
-        prev--;
-      }
-      if (prev >= 0 && _asciiWordChar.hasMatch(text[prev])) return false;
-    }
-    if (lastIsWord) {
-      var next = end;
-      while (next < text.length && _isInvisibleFormatChar(text[next])) {
-        next++;
-      }
-      if (next < text.length && _asciiWordChar.hasMatch(text[next])) {
-        return false;
-      }
-    }
-    return true;
-  }
 }
 
 class _Candidate {

@@ -8,10 +8,12 @@ class PromptTemplateEditorPage extends StatefulWidget {
     super.key,
     required this.initialTemplate,
     required this.onSave,
+    this.modelName,
   });
 
   final String initialTemplate;
   final Future<void> Function(String template) onSave;
+  final String? modelName;
 
   @override
   State<PromptTemplateEditorPage> createState() =>
@@ -99,7 +101,11 @@ class _PromptTemplateEditorPageState extends State<PromptTemplateEditorPage> {
             template: effectiveForPreview,
             worldbookBlock: '背景设定：\n第一人称视角；角色之间称谓克制。',
             glossaryBlock: '参考下面的翻译：\nWinterfell 翻译成 临冬城',
-            contextBlock: '前文参考：\nHe opened the gate. => 他推开了大门。',
+            contextBlock: '前文参考：\nHe opened the gate. —— 他推开了大门。',
+            preferencesBlock: '人物对话自然口语化，英文习语尽量意译',
+            backgroundBlock:
+                '【背景信息】\n第一人称视角；角色之间称谓克制。\n\n前文参考：\nHe opened the gate. —— 他推开了大门。',
+            taskItems: const ['人物对话自然口语化，英文习语尽量意译'],
             styleInstruction: TranslationStyle.literary.instruction,
             sourceText: 'Winterfell stood quiet beneath the snow.',
           )
@@ -126,7 +132,9 @@ class _PromptTemplateEditorPageState extends State<PromptTemplateEditorPage> {
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
           Text(
-            '点击下方标签插入占位符；建议保留 {{worldbook}} 在顶部以最大化本地 KV Prefix Cache 复用。',
+            widget.modelName != null && widget.modelName!.trim().isNotEmpty
+                ? '当前模型：${widget.modelName}（按模型独立保存，默认使用当前官方结构化模板；点击标签可插入占位符）'
+                : '点击下方标签插入占位符；建议保留 {{worldbook}} 在顶部以最大化本地 KV Prefix Cache 复用。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),

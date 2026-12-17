@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../app/providers.dart';
 import '../../core/widgets/app_toast.dart';
@@ -12,10 +15,12 @@ import '../../data/services/lookup_token_rules_store.dart';
 import '../../data/services/model_manager.dart';
 import '../../data/services/system_status_service.dart';
 import '../../domain/notes/unified_note.dart';
+import '../../domain/reader/lookup_menu.dart';
 import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../../domain/theme/app_theme_config.dart';
 import '../../domain/translation/model_runtime_config.dart';
+import '../favorites/lookup_menu_settings_page.dart';
 import 'custom_theme_editor_page.dart';
 import 'lookup_token_rules_editor_page.dart';
 import 'model_benchmark_page.dart';
@@ -35,22 +40,42 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   late Future<ModelStatus> _status;
   late Future<LookupTokenRulesStatus> _tokenRulesStatus;
   late Future<ThermalSnapshot> _thermalStatus;
+  late Future<int> _dictEntryCount;
+  String _activeModelKey = ModelManager.modelFileName;
   bool _importing = false;
   bool _updatingRules = false;
   bool _togglingModel = false;
+  bool _exportingData = false;
   int _section = 0;
 
   @override
   void initState() {
     super.initState();
     _status = ref.read(modelManagerProvider).status();
+    unawaited(_syncActiveModelKey(_status));
     _tokenRulesStatus = ref.read(lookupTokenRulesStoreProvider).load();
     _thermalStatus = ref.read(translationServiceProvider).readThermalStatus();
+    final dictService = ref.read(dictionaryServiceProvider);
+    _dictEntryCount = dictService.ensureReady().then((_) => dictService.entryCount);
+  }
+
+  Future<void> _syncActiveModelKey(Future<ModelStatus> future) async {
+    try {
+      final status = await future;
+      if (!mounted) return;
+      final resolved = ModelManager.modelKeyFromPath(
+        status.exists ? status.file.path : null,
+      );
+      if (resolved != _activeModelKey) {
+        setState(() => _activeModelKey = resolved);
+      }
+    } catch (_) {}
   }
 
   void _refresh() {
     setState(() {
       _status = ref.read(modelManagerProvider).status();
+      unawaited(_syncActiveModelKey(_status));
       _tokenRulesStatus =
           ref.read(lookupTokenRulesStoreProvider).load(forceReload: true);
       _thermalStatus =
@@ -190,12 +215,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       appBar: widget.embedded ? null : AppBar(title: const Text('设置')),
       body: Column(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 10, 20, 6),
-            child: ReaderSettingsSegmentedBar(
-              selected: _section,
-              onChanged: (section) => setState(() => _section = section),
-            ),
+          ReaderSettingsSegmentedBar(
+            selected: _section,
+            onChanged: (section) => setState(() => _section = section),
           ),
           Expanded(
             child: IndexedStack(
@@ -274,8 +296,111 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             onChanged: repo.setAdvancedMode,
           ),
         ),
+        if (prefs.advancedMode) ...[
+          const SizedBox(height: 16),
+          _Section(
+            title: '开发与数据导出',
+            children: [
+              const Text(
+                '打包全部本地数据（数据库、书架 EPUB 副本、封面、修订层、分词与基准文件，自动排除本地大模型）为单个 ZIP，仅供开发调试使用。',
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: _exportingData ? null : _exportAllAppData,
+                icon: _exportingData
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.archive_outlined),
+                label: Text(
+                  _exportingData ? '正在打包…' : '导出全部应用数据（ZIP）',
+                ),
+              ),
+            ],
+          ),
+        ],
       ],
     );
+  }
+
+  String _formatArchiveSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  Future<void> _exportAllAppData() async {
+    if (_exportingData) return;
+    setState(() => _exportingData = true);
+    try {
+      final result = await ref
+          .read(appDataExportServiceProvider)
+          .buildArchive();
+      String? savedLocation;
+      try {
+        final savedUri = await FilePicker.saveFile(
+          dialogTitle: '导出全部应用数据',
+          fileName: result.suggestedFileName,
+          bytes: result.zipBytes,
+          mimeType: 'application/zip',
+        );
+        savedLocation = savedUri?.toString();
+      } catch (_) {
+        savedLocation = null;
+      }
+
+      if (savedLocation == null) {
+        final fallbackBase =
+            await getExternalStorageDirectory() ??
+            await getApplicationDocumentsDirectory();
+        final outDir = Directory('${fallbackBase.path}/exports');
+        await outDir.create(recursive: true);
+        final outFile = File('${outDir.path}/${result.suggestedFileName}');
+        await outFile.writeAsBytes(result.zipBytes, flush: true);
+        savedLocation = outFile.path;
+      }
+
+      if (!mounted) return;
+      final sizeLabel = _formatArchiveSize(result.totalBytes);
+      showAppToast(context, '已导出 ${result.fileCount} 个文件（$sizeLabel）');
+      if (savedLocation.startsWith('/') || savedLocation.contains(':\\')) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('数据导出完成'),
+            content: SelectableText(
+              '共打包 ${result.fileCount} 个文件（$sizeLabel）：\n$savedLocation',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: savedLocation!));
+                  Navigator.of(ctx).pop();
+                  showAppToast(context, '已复制导出路径');
+                },
+                child: const Text('复制路径'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('完成'),
+              ),
+            ],
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        showAppToast(context, '导出失败：$error');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _exportingData = false);
+      }
+    }
   }
 
   Widget _layoutPanel(BuildContext context, ReaderPreferences prefs) {
@@ -313,6 +438,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           translationTypography: prefs.translationTypography,
           onTranslationTypographyChanged: repo.setTranslationTypography,
           translationOptions: prefs.translationOptions,
+          activeModelKey: _activeModelKey,
           onTranslationOptionsChanged: repo.setTranslationOptions,
           bodyFontSize: prefs.fontSize,
           bodyFontFamily: prefs.typography.fontFamily.fontFamily,
@@ -484,7 +610,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           title: '词典与查词规则',
           children: [
             const _KeyValueRow('内置词典', 'ECDICT 迷你库'),
-            const _KeyValueRow('词条数', '57,841'),
+            FutureBuilder<int>(
+              future: _dictEntryCount,
+              builder: (context, snapshot) {
+                final label = snapshot.hasData
+                    ? _formatIntWithCommas(snapshot.data!)
+                    : (snapshot.hasError ? '读取失败' : '加载中…');
+                return _KeyValueRow('词条数', label);
+              },
+            ),
             const Divider(height: 20),
             FutureBuilder<LookupTokenRulesStatus>(
               future: _tokenRulesStatus,
@@ -570,6 +704,30 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       '控制查词弹窗内词性、缩写（如 i.e.）与单字母（a 不可点、r/s 可点）匹配规则；可直接用文件管理器编辑本地 JSON 文件或在上方编辑。',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
+                    const Divider(height: 24),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('查词窗口设置'),
+                      subtitle: Text(
+                        '排序、显隐与默认展开前 ${prefs.lookupMenus.defaultExpanded} 项',
+                      ),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () async {
+                        final next = await Navigator.of(context)
+                            .push<LookupMenuConfig>(
+                          MaterialPageRoute<LookupMenuConfig>(
+                            builder: (_) => LookupMenuSettingsPage(
+                              initial: prefs.lookupMenus,
+                            ),
+                          ),
+                        );
+                        if (next == null) return;
+                        await repo.setLookupMenuConfig(next);
+                        if (context.mounted) {
+                          showAppToast(context, '已保存查词窗口设置');
+                        }
+                      },
+                    ),
                   ],
                 );
               },
@@ -580,10 +738,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         _Section(
           title: '注入预算（硬限制）',
           children: [
-            _KeyValueRow(
-              '世界书上限',
-              '≤ ${prefs.translationOptions.worldbookMaxChars} 字符',
-            ),
+            const _KeyValueRow('世界书上限', '≤ 1000 字符'),
             _KeyValueRow(
               '滑动上下文',
               prefs.translationOptions.slidingContextEnabled
@@ -897,4 +1052,16 @@ class _ModelRuntimeSectionState extends State<_ModelRuntimeSection> {
       ],
     );
   }
+}
+
+String _formatIntWithCommas(int value) {
+  final str = value.toString();
+  final buf = StringBuffer();
+  for (var i = 0; i < str.length; i++) {
+    if (i > 0 && (str.length - i) % 3 == 0) {
+      buf.write(',');
+    }
+    buf.write(str[i]);
+  }
+  return buf.toString();
 }

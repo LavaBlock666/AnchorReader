@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../data/services/epub_parser_service.dart';
 import 'epub_document.dart';
 
 /// 书内非破坏性段落修订层（仅记录改动过的章节块列表，可随时一键恢复原书）。
@@ -150,10 +151,15 @@ class BookEditOverlay {
       (v) => v.name == typeName,
       orElse: () => EpubBlockType.paragraph,
     );
-    final inlines = <EpubInline>[
+    final preserveWs = type == EpubBlockType.pre;
+    final rawInlines = <EpubInline>[
       for (final raw in (json['inlines'] as List? ?? const []))
         if (raw is Map<String, dynamic>) _decodeInline(raw),
     ];
+    final inlines = normalizeAndCoalesceEpubInlines(
+      rawInlines,
+      preserveWhitespace: preserveWs,
+    );
     final anchors = <String>[
       for (final a in (json['anchors'] as List? ?? const []))
         if (a is String && a.isNotEmpty) a,
@@ -161,14 +167,23 @@ class BookEditOverlay {
     final cells = <List<EpubInline>>[
       for (final rawCell in (json['cells'] as List? ?? const []))
         if (rawCell is List)
-          [
-            for (final rawRun in rawCell)
-              if (rawRun is Map<String, dynamic>) _decodeInline(rawRun),
-          ],
+          normalizeAndCoalesceEpubInlines(
+            [
+              for (final rawRun in rawCell)
+                if (rawRun is Map<String, dynamic>) _decodeInline(rawRun),
+            ],
+            preserveWhitespace: false,
+          ),
     ];
+    final text = inlines.isNotEmpty
+        ? inlines.map((r) => r.text).join()
+        : sanitizeEpubText(
+            json['text'] as String? ?? '',
+            preserveWhitespace: preserveWs,
+          ).trim();
     return EpubBlock(
       type: type,
-      text: json['text'] as String? ?? '',
+      text: text,
       inlines: List<EpubInline>.unmodifiable(inlines),
       level: (json['level'] as num?)?.toInt() ?? 0,
       anchor: json['anchor'] as String?,

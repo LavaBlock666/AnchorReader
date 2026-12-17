@@ -1,20 +1,23 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/palette.dart';
-import '../../core/widgets/app_segmented_button.dart';
+import '../../core/widgets/app_section_tab_bar.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/compact_option_row.dart';
 import '../../data/repositories/book_repository.dart';
 import '../../domain/reader/first_line_indent.dart';
+import '../../domain/reader/lookup_menu.dart';
 import '../../domain/reader/reader_display_config.dart';
 import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/translation_block_style.dart';
 import '../../domain/reader/translation_typography.dart';
 import '../../domain/translation/model_runtime_config.dart';
+import '../../domain/translation/sentence_splitter.dart';
 import '../../domain/translation/translation_options_config.dart';
-import '../../domain/translation/worldbook_config.dart';
+import '../../domain/translation/translation_style.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../../domain/theme/app_theme_config.dart';
+import '../favorites/lookup_menu_settings_page.dart';
 import 'prompt_template_editor_page.dart';
 
 /// 阅读器设置与主页设置共用的三分段切换栏：「阅读」「布局」「翻译」。
@@ -30,27 +33,10 @@ class ReaderSettingsSegmentedBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AppSegmentedButton<int>(
-      expandedInsets: EdgeInsets.zero,
-      segments: const [
-        ButtonSegment(
-          value: 0,
-          icon: Icon(Icons.menu_book_outlined, size: 18),
-          label: Text('阅读'),
-        ),
-        ButtonSegment(
-          value: 1,
-          icon: Icon(Icons.format_align_left_rounded, size: 18),
-          label: Text('布局'),
-        ),
-        ButtonSegment(
-          value: 2,
-          icon: Icon(Icons.translate_rounded, size: 18),
-          label: Text('翻译'),
-        ),
-      ],
-      selected: {selected},
-      onSelectionChanged: (values) => onChanged(values.first),
+    return AppSectionTabBar(
+      labels: const ['阅读', '布局', '翻译'],
+      selectedIndex: selected,
+      onChanged: onChanged,
     );
   }
 }
@@ -517,8 +503,11 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
     this.bodyIndentEm = 0.0,
     this.performancePreset,
     this.onPerformancePresetChanged,
+    this.lookupMenuConfig,
+    this.onLookupMenuConfigChanged,
     this.onOpenWorldbook,
     this.onClearBookCache,
+    this.activeModelKey = TranslationOptionsConfig.defaultModelKey,
   });
 
   final bool translationMode;
@@ -541,8 +530,11 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
   final double bodyFontSize;
   final String? bodyFontFamily;
   final double bodyIndentEm;
+  final LookupMenuConfig? lookupMenuConfig;
+  final ValueChanged<LookupMenuConfig>? onLookupMenuConfigChanged;
   final VoidCallback? onOpenWorldbook;
   final VoidCallback? onClearBookCache;
+  final String activeModelKey;
 
   @override
   State<ReaderTranslationSettingsSection> createState() =>
@@ -554,7 +546,7 @@ class _ReaderTranslationSettingsSectionState
   late int _draftQueueSize;
   late int _draftMaxTerms;
   late int _draftContextSentences;
-  late int _draftWorldbookMaxChars;
+  late double _draftTemperature;
   late double _draftFontSizeScale;
   late double _draftLineHeight;
 
@@ -574,9 +566,8 @@ class _ReaderTranslationSettingsSectionState
           TranslationOptionsConfig.minSlidingContextSentences,
           TranslationOptionsConfig.maxSlidingContextSentences,
         );
-    _draftWorldbookMaxChars = widget.translationOptions.worldbookMaxChars.clamp(
-      minWorldbookMaxChars,
-      maxWorldbookMaxChars,
+    _draftTemperature = TranslationOptionsConfig.snapTemperature(
+      widget.translationOptions.temperature,
     );
     _draftFontSizeScale = widget.translationTypography.fontSizeScale;
     _draftLineHeight = widget.translationTypography.lineHeight;
@@ -601,8 +592,9 @@ class _ReaderTranslationSettingsSectionState
             TranslationOptionsConfig.minSlidingContextSentences,
             TranslationOptionsConfig.maxSlidingContextSentences,
           );
-      _draftWorldbookMaxChars = widget.translationOptions.worldbookMaxChars
-          .clamp(minWorldbookMaxChars, maxWorldbookMaxChars);
+      _draftTemperature = TranslationOptionsConfig.snapTemperature(
+        widget.translationOptions.temperature,
+      );
     }
     if (oldWidget.translationTypography != widget.translationTypography) {
       _draftFontSizeScale = widget.translationTypography.fontSizeScale;
@@ -613,20 +605,40 @@ class _ReaderTranslationSettingsSectionState
   Future<void> _openPromptTemplateEditor() async {
     final onChanged = widget.onTranslationOptionsChanged;
     if (onChanged == null) return;
+    final modelKey = widget.activeModelKey;
     await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
         builder: (_) => PromptTemplateEditorPage(
-          initialTemplate: widget.translationOptions.customPromptTemplate,
+          initialTemplate:
+              widget.translationOptions.promptTemplateForModel(modelKey),
+          modelName: modelKey,
           onSave: (template) async {
             onChanged(
-              widget.translationOptions.copyWith(
-                customPromptTemplate: template,
+              widget.translationOptions.withPromptTemplateForModel(
+                modelKey,
+                template,
               ),
             );
           },
         ),
       ),
     );
+  }
+
+  Future<void> _openLookupMenuSettings() async {
+    final onChanged = widget.onLookupMenuConfigChanged;
+    if (onChanged == null) return;
+    final initial = widget.lookupMenuConfig ?? LookupMenuConfig.initial();
+    final next = await Navigator.of(context).push<LookupMenuConfig>(
+      MaterialPageRoute<LookupMenuConfig>(
+        builder: (_) => LookupMenuSettingsPage(initial: initial),
+      ),
+    );
+    if (next == null) return;
+    onChanged(next);
+    if (mounted) {
+      showAppToast(context, '已保存查词窗口设置');
+    }
   }
 
   @override
@@ -672,7 +684,7 @@ class _ReaderTranslationSettingsSectionState
           onChanged: (value) =>
               widget.onDoubleTapActionChanged(value ? 'translate' : 'lookup'),
         ),
-        if (widget.onTranslationOptionsChanged != null)
+        if (widget.onTranslationOptionsChanged != null) ...[
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('按句拆分与渐进翻译'),
@@ -682,6 +694,65 @@ class _ReaderTranslationSettingsSectionState
               widget.translationOptions.copyWith(sentenceSplitEnabled: value),
             ),
           ),
+          if (widget.translationOptions.sentenceSplitEnabled) ...[
+            const SizedBox(height: 4),
+            const Text('分句合并力度'),
+            const SizedBox(height: 6),
+            CompactOptionRow<SentenceMergeMode>(
+              items: [
+                for (final mode in SentenceMergeMode.values)
+                  CompactOptionItem<SentenceMergeMode>(
+                    value: mode,
+                    label: mode.label,
+                  ),
+              ],
+              selectedValue: widget.translationOptions.sentenceMergeMode,
+              onSelected: (mode) => widget.onTranslationOptionsChanged!(
+                widget.translationOptions.copyWith(sentenceMergeMode: mode),
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          const Text('翻译风格'),
+          const SizedBox(height: 6),
+          CompactOptionRow<String>(
+            items: [
+              for (final style in TranslationStyle.all)
+                CompactOptionItem<String>(
+                  value: style.id,
+                  label: style.label,
+                ),
+            ],
+            selectedValue: widget.translationOptions.translationStyle.id,
+            onSelected: (styleId) => widget.onTranslationOptionsChanged!(
+              widget.translationOptions.copyWith(translationStyleId: styleId),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '翻译温度：${_draftTemperature.toStringAsFixed(1)}（${_draftTemperature <= 0.05 ? '稳定确定' : '灵活润色'}）',
+          ),
+          Slider(
+            value: _draftTemperature.clamp(
+              TranslationOptionsConfig.minTemperature,
+              TranslationOptionsConfig.maxTemperature,
+            ),
+            min: TranslationOptionsConfig.minTemperature,
+            max: TranslationOptionsConfig.maxTemperature,
+            divisions: 10,
+            onChanged: (value) => setState(
+              () => _draftTemperature =
+                  TranslationOptionsConfig.snapTemperature(value),
+            ),
+            onChangeEnd: (value) {
+              final snapped = TranslationOptionsConfig.snapTemperature(value);
+              setState(() => _draftTemperature = snapped);
+              widget.onTranslationOptionsChanged!(
+                widget.translationOptions.copyWith(temperature: snapped),
+              );
+            },
+          ),
+        ],
         const SettingsSectionHeader('显示与格式'),
         const Text('译文样式'),
         const SizedBox(height: 6),
@@ -722,7 +793,7 @@ class _ReaderTranslationSettingsSectionState
               colors: colors,
             );
             final indentSpan = buildFirstLineIndentSpan(
-              previewConfig.resolveIndentEm(widget.bodyIndentEm),
+              widget.bodyIndentEm.clamp(0.0, 4.0).toDouble(),
               previewFontSize,
             );
             final termStyle = buildGlossaryHighlightTextStyle(
@@ -804,20 +875,6 @@ class _ReaderTranslationSettingsSectionState
               );
             },
           ),
-          SettingDropdownRow<TranslationIndentMode>(
-            label: '译文首行缩进',
-            value: widget.translationTypography.indentMode,
-            items: [
-              for (final mode in TranslationIndentMode.values)
-                DropdownMenuItem(
-                  value: mode,
-                  child: Text(mode.label),
-                ),
-            ],
-            onChanged: (value) => widget.onTranslationTypographyChanged?.call(
-              widget.translationTypography.copyWith(indentMode: value),
-            ),
-          ),
           const SizedBox(height: 10),
           const Text('译文块内边距'),
           const SizedBox(height: 6),
@@ -854,6 +911,23 @@ class _ReaderTranslationSettingsSectionState
                       ),
                     ),
           ),
+          if (widget.translationOptions.sentenceInterleaveDisplay)
+            Padding(
+              padding: const EdgeInsets.only(left: 16),
+              child: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('点击仅重译单句'),
+                subtitle: const Text('开启后点击某句译文只重译该句，关闭则重译整段'),
+                value: widget.translationOptions.retranslateSingleSentence,
+                onChanged: widget.onTranslationOptionsChanged == null
+                    ? null
+                    : (value) => widget.onTranslationOptionsChanged!(
+                          widget.translationOptions.copyWith(
+                            retranslateSingleSentence: value,
+                          ),
+                        ),
+              ),
+            ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('句内局部斜体/粗体保留'),
@@ -963,32 +1037,6 @@ class _ReaderTranslationSettingsSectionState
                 },
               ),
             ],
-            Text('世界书字数上限：$_draftWorldbookMaxChars 字'),
-            Slider(
-              value: _draftWorldbookMaxChars.toDouble(),
-              min: minWorldbookMaxChars.toDouble(),
-              max: maxWorldbookMaxChars.toDouble(),
-              divisions: (maxWorldbookMaxChars - minWorldbookMaxChars) ~/ 50,
-              onChanged: (value) {
-                final snapped = ((value / 50).round() * 50).clamp(
-                  minWorldbookMaxChars,
-                  maxWorldbookMaxChars,
-                );
-                setState(() => _draftWorldbookMaxChars = snapped);
-              },
-              onChangeEnd: (value) {
-                final snapped = ((value / 50).round() * 50).clamp(
-                  minWorldbookMaxChars,
-                  maxWorldbookMaxChars,
-                );
-                setState(() => _draftWorldbookMaxChars = snapped);
-                widget.onTranslationOptionsChanged!(
-                  widget.translationOptions.copyWith(
-                    worldbookMaxChars: snapped,
-                  ),
-                );
-              },
-            ),
           ],
           if (widget.onOpenWorldbook != null)
             ListTile(
@@ -1003,9 +1051,12 @@ class _ReaderTranslationSettingsSectionState
               contentPadding: EdgeInsets.zero,
               title: const Text('自定义 Prompt 模板'),
               subtitle: Text(
-                widget.translationOptions.customPromptTemplate.trim().isEmpty
-                    ? '当前：默认模板'
-                    : '当前：已启用自定义模板',
+                widget.translationOptions
+                        .promptTemplateForModel(widget.activeModelKey)
+                        .trim()
+                        .isEmpty
+                    ? '当前模型（${widget.activeModelKey}）：默认模板'
+                    : '当前模型（${widget.activeModelKey}）：已启用自定义模板',
               ),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: _openPromptTemplateEditor,
@@ -1049,6 +1100,18 @@ class _ReaderTranslationSettingsSectionState
             selectedValue: widget.performancePreset!,
             onSelected: (preset) =>
                 widget.onPerformancePresetChanged?.call(preset),
+          ),
+        ],
+        if (widget.onLookupMenuConfigChanged != null) ...[
+          const SettingsSectionHeader('词典与查词规则'),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('查词窗口设置'),
+            subtitle: Text(
+              '排序、显隐与默认展开前 ${(widget.lookupMenuConfig ?? LookupMenuConfig.initial()).defaultExpanded} 项',
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: _openLookupMenuSettings,
           ),
         ],
         if (widget.onClearBookCache != null) ...[

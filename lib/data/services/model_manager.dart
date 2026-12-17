@@ -31,6 +31,19 @@ class ModelManager {
   static const int minModelBytes = 1000 * 1000 * 1000;
   static const String _modelPathKey = 'model.path';
 
+  static String modelKeyFromPath(String? path) {
+    final trimmed = path?.trim() ?? '';
+    if (trimmed.isEmpty) return modelFileName;
+    final slash = trimmed.lastIndexOf('/');
+    final backslash = trimmed.lastIndexOf('\\');
+    final sep = slash > backslash ? slash : backslash;
+    final base = sep >= 0 ? trimmed.substring(sep + 1).trim() : trimmed;
+    return base.isEmpty ? modelFileName : base;
+  }
+
+  Future<String> activeModelKey() async =>
+      modelKeyFromPath((await resolveModelFile())?.path);
+
   Future<ModelStatus> status() async {
     final file = await resolveModelFile();
     if (file == null) {

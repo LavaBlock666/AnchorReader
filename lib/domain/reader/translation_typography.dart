@@ -15,7 +15,7 @@ enum TranslationFontFamily {
   final String? fontFamily;
 }
 
-/// 译文首行缩进选项。
+/// 译文首行缩进模式（现已强制对齐正文缩进；保留枚举定义以兼容旧配置解析）。
 enum TranslationIndentMode {
   none('无缩进', 0.0),
   oneEm('1 字符', 1.0),
@@ -68,7 +68,7 @@ class TranslationTypographyConfig {
     this.fontFamily = TranslationFontFamily.followBody,
     this.fontSizeScale = 0.90,
     this.lineHeight = 1.6,
-    this.indentMode = TranslationIndentMode.none,
+    this.indentMode = TranslationIndentMode.followBody,
     this.paddingPreset = TranslationPaddingPreset.standard,
     this.inheritSourceFormat = true,
     this.glossaryHighlightStyle = GlossaryHighlightStyle.tint,
@@ -100,10 +100,7 @@ class TranslationTypographyConfig {
   }
 
   double resolveIndentEm(double bodyIndentEm) {
-    if (indentMode == TranslationIndentMode.followBody) {
-      return bodyIndentEm.clamp(0.0, 4.0).toDouble();
-    }
-    return indentMode.em;
+    return bodyIndentEm.clamp(0.0, 4.0).toDouble();
   }
 
   EdgeInsets boxPadding({bool compact = false}) {
@@ -192,9 +189,7 @@ class TranslationTypographyConfig {
             .toDouble(),
         lineHeight:
             number('lineHeight', defaults.lineHeight).clamp(1.2, 2.2).toDouble(),
-        indentMode:
-            enumValue('indentMode', TranslationIndentMode.values) ??
-                defaults.indentMode,
+        indentMode: TranslationIndentMode.followBody,
         paddingPreset:
             enumValue('paddingPreset', TranslationPaddingPreset.values) ??
                 defaults.paddingPreset,
@@ -252,13 +247,16 @@ TextStyle buildGlossaryHighlightTextStyle({
         decorationThickness: 1.5,
       );
     case GlossaryHighlightStyle.tint:
-      return baseStyle.copyWith(
-        backgroundColor: brandColor.withValues(alpha: isDark ? 0.22 : 0.14),
-      );
+      return baseStyle;
     case GlossaryHighlightStyle.accent:
+      final baseWeight = baseStyle.fontWeight;
+      final effectiveWeight =
+          baseWeight != null && baseWeight.value >= FontWeight.w600.value
+              ? baseWeight
+              : FontWeight.w600;
       return baseStyle.copyWith(
         color: brandColor,
-        fontWeight: FontWeight.w600,
+        fontWeight: effectiveWeight,
       );
   }
 }

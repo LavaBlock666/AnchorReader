@@ -11,6 +11,7 @@ import '../../domain/reader/non_paragraph_lookup.dart';
 import '../../domain/reader/translation_rich_text.dart';
 import '../../domain/reader/visible_hyphenation.dart';
 import '../../domain/translation/inline_format_tags.dart';
+import '../../domain/translation/sentence_splitter.dart';
 
 class PagedCarryoverBlock {
   const PagedCarryoverBlock({
@@ -97,6 +98,7 @@ class ChapterPaginator {
     List<PagedCarryoverBlock> leadingCarryoverBlocks =
         const <PagedCarryoverBlock>[],
     bool interleaveSentences = false,
+    SentenceMergeMode sentenceMergeMode = SentenceMergeMode.balanced,
     Map<int, List<String>> sentenceTranslations = const <int, List<String>>{},
     Map<int, String> carryoverTranslations = const <int, String>{},
   }) {
@@ -144,7 +146,7 @@ class ChapterPaginator {
                 carryTranslated,
                 carryTStyle,
                 translationWidth,
-                indentEm: translationIndentEm,
+                indentEm: indentEmFor(block),
               ) +
               translationVerticalOverhead;
       if (block.type == EpubBlockType.image) {
@@ -349,7 +351,7 @@ class ChapterPaginator {
                   translated,
                   blockTStyle,
                   translationWidth,
-                  indentEm: translationIndentEm,
+                  indentEm: indentEmFor(block),
                 ) +
                 translationVerticalOverhead;
         if (keepTranslationTogether &&
@@ -552,7 +554,7 @@ class ChapterPaginator {
                   translationStyleForBlock?.call(block, translationStyle) ??
                       translationStyle,
                   translationWidth,
-                  indentEm: translationIndentEm,
+                  indentEm: indentEmFor(block),
                 ) +
                 translationVerticalOverhead
             : 0.0;
@@ -821,7 +823,7 @@ class ChapterPaginator {
                     segTranslated,
                     blockTStyle,
                     translationWidth,
-                    indentEm: translationIndentEm,
+                    indentEm: segStartsParagraph ? segIndentEm : 0.0,
                   ) +
                   translationVerticalOverhead;
           if (keepTranslationTogether &&
@@ -936,6 +938,9 @@ class ChapterPaginator {
                 startOffset: segOffsetBase + start,
                 spacingBefore: chunkSpacingBefore,
                 trailingHyphen: trailingHyphen,
+                sentenceIndex: sentenceIndex,
+                sourceSliceStart: sourceSliceStart,
+                sourceSliceEnd: sourceSliceEnd,
               ),
             );
             chunkStart = null;
@@ -1016,6 +1021,7 @@ class ChapterPaginator {
               sourceText: origText,
               fullTranslation: fullTranslation,
               sentenceTargets: sentenceTranslations[index],
+              mergeMode: sentenceMergeMode,
             )
           : null;
 
@@ -1029,10 +1035,14 @@ class ChapterPaginator {
             item.source.end,
             keepFirstLetter: isFirstSent,
           );
-          final segBaseDisp = sliceDisplayByOriginalRange(
+          final rawSegBaseDisp = sliceDisplayByOriginalRange(
             baseDisplay,
             item.source.start,
             item.source.end,
+          );
+          final segBaseDisp = rawSegBaseDisp.replaceAll(
+            RegExp('^$softHyphen+|$softHyphen+\$'),
+            '',
           );
           layoutSegment(
             measureBlock: slicedBlock,

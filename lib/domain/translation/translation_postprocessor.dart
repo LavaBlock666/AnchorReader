@@ -1,6 +1,54 @@
 import '../glossary/glossary_term.dart';
+import '../glossary/punctuation_normalizer.dart';
+import '../glossary/term_type.dart';
 import 'inline_format_tags.dart';
+import 'sentence_splitter.dart';
 import 'translation_result.dart';
+
+final RegExp _unicodeLetterRegex = RegExp(r'\p{L}', unicode: true);
+
+bool _isHanOrAsciiLetter(int rune) {
+  if ((rune >= 0x41 && rune <= 0x5A) || (rune >= 0x61 && rune <= 0x7A)) {
+    return true;
+  }
+  if (rune == 0x3007 ||
+      (rune >= 0x4E00 && rune <= 0x9FFF) ||
+      (rune >= 0x3400 && rune <= 0x4DBF) ||
+      (rune >= 0xF900 && rune <= 0xFAFF) ||
+      (rune >= 0x20000 && rune <= 0x2EBFF)) {
+    return true;
+  }
+  return false;
+}
+
+/// Counts characters in [translated] that are Unicode letters outside both
+/// Chinese Han (`\u4E00-\u9FFF`, etc.) and Basic Latin `[A-Za-z]`, excluding
+/// characters already present (case-insensitively) in [source].
+int countUnexpectedForeignChars(String source, String translated) {
+  final plain = stripInlineFormatTags(translated);
+  if (!_unicodeLetterRegex.hasMatch(plain)) return 0;
+  final sourceLower = source.toLowerCase();
+  var count = 0;
+  for (final match in _unicodeLetterRegex.allMatches(plain)) {
+    final letter = match.group(0)!;
+    final rune = letter.runes.first;
+    if (_isHanOrAsciiLetter(rune)) continue;
+    if (!sourceLower.contains(letter.toLowerCase())) {
+      count++;
+    }
+  }
+  return count;
+}
+
+/// Returns true if [translated] contains any non-Han, non-ASCII-Latin script
+/// letters (e.g. Japanese, Korean, Cyrillic, Arabic, Thai, Greek) that did not
+/// appear in [source].
+bool hasUnexpectedForeignScript(String source, String translated) =>
+    countUnexpectedForeignChars(source, translated) > 0;
+
+/// Backward-compatible alias for [hasUnexpectedForeignScript].
+bool hasUnexpectedJapaneseOrKorean(String source, String translated) =>
+    hasUnexpectedForeignScript(source, translated);
 
 class TranslationPostprocessor {
   ({String text, List<TermRepair> repairs, List<String> warnings}) apply({
@@ -9,12 +57,14 @@ class TranslationPostprocessor {
     required Map<String, List<String>> variantsByTerm,
     bool expectItalicTags = false,
     bool expectBoldTags = false,
+    QuoteContinuationPosition quotePosition = QuoteContinuationPosition.none,
   }) {
     var text = _clean(translated);
     final repairs = <TermRepair>[];
 
     final replacements = <({String wrong, String right, String termId})>[];
     for (final term in matchedTerms) {
+      if (term.isGuidance) continue;
       for (final wrong in variantsByTerm[term.id] ?? const <String>[]) {
         if (wrong.trim().isEmpty || wrong.trim() == term.target.trim()) {
           continue;
@@ -29,9 +79,28 @@ class TranslationPostprocessor {
     replacements.sort((a, b) => b.wrong.length.compareTo(a.wrong.length));
 
     for (final replacement in replacements) {
-      if (!text.contains(replacement.wrong)) continue;
       final before = text;
-      text = text.replaceAll(replacement.wrong, replacement.right);
+      if (text.contains(replacement.wrong)) {
+        text = text.replaceAll(replacement.wrong, replacement.right);
+      } else {
+        final canonNeedle = canonicalizeWordPunctuation(replacement.wrong);
+        final canonText = canonicalizeWordPunctuation(text);
+        if (canonText.contains(canonNeedle)) {
+          final buf = StringBuffer();
+          var cursor = 0;
+          while (true) {
+            final idx = canonText.indexOf(canonNeedle, cursor);
+            if (idx < 0) {
+              buf.write(text.substring(cursor));
+              break;
+            }
+            buf.write(text.substring(cursor, idx));
+            buf.write(replacement.right);
+            cursor = idx + canonNeedle.length;
+          }
+          text = buf.toString();
+        }
+      }
       if (text != before) {
         repairs.add(
           TermRepair(
@@ -48,11 +117,18 @@ class TranslationPostprocessor {
       expectItalic: expectItalicTags,
       expectBold: expectBoldTags,
     );
-    text = tagCheck.text;
+    text = _cleanChineseInlineSpacing(tagCheck.text);
+
+    if (quotePosition != QuoteContinuationPosition.none) {
+      text = _stripSpuriousContinuationQuotes(text, quotePosition);
+    }
+
+    text = _stripLeakedTermAttributes(text, matchedTerms);
 
     final plainForCheck = stripInlineFormatTags(text);
     final warnings = <String>[];
     for (final term in matchedTerms) {
+      if (term.isGuidance) continue;
       if (term.target.trim().isEmpty) continue;
       if (!plainForCheck.contains(term.target.trim())) {
         warnings.add('可能漏译专名：${term.source} → ${term.target}');
@@ -60,6 +136,158 @@ class TranslationPostprocessor {
     }
 
     return (text: text, repairs: repairs, warnings: warnings);
+  }
+
+  static const Set<String> _knownAttrLabels = <String>{
+    '备注',
+    '性别',
+    '物种',
+    '种族',
+    '非人类',
+    '非人',
+    '地区',
+    '地域',
+    '组织类型',
+    '身份',
+    '阵营',
+  };
+
+  /// Removes parenthetical term metadata leaked verbatim from prompt hints,
+  /// e.g. `赤杨心（性别：公猫；备注：雷族巫医）` -> `赤杨心`, while keeping normal
+  /// literary parentheses untouched.
+  String _stripLeakedTermAttributes(
+    String text,
+    List<GlossaryTerm> matchedTerms,
+  ) {
+    if (text.isEmpty || (!text.contains('（') && !text.contains('('))) {
+      return text;
+    }
+    final labels = <String>{..._knownAttrLabels};
+    for (final term in matchedTerms) {
+      for (final attr in term.visibleAttributes) {
+        final label = attributeLabelFor(attr.key).trim();
+        if (label.isNotEmpty) labels.add(label);
+      }
+    }
+
+    bool isAttributePayload(String inner) {
+      final clean = inner.trim();
+      if (clean.isEmpty) return false;
+      final parts = clean
+          .split(RegExp(r'[；;，,]'))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false);
+      if (parts.isEmpty) return false;
+      for (final part in parts) {
+        final colonIdx = part.indexOf(RegExp(r'[：:]'));
+        if (colonIdx <= 0) return false;
+        final label = part.substring(0, colonIdx).trim();
+        final value = part.substring(colonIdx + 1).trim();
+        if (value.isEmpty || !labels.contains(label)) return false;
+      }
+      return true;
+    }
+
+    final parenRe = RegExp(r' *(?:（([^（）\n]{2,140})）|\(([^\(\)\n]{2,140})\))');
+    return text.replaceAllMapped(parenRe, (m) {
+      final inner = m.group(1) ?? m.group(2) ?? '';
+      return isAttributePayload(inner) ? '' : m.group(0)!;
+    }).trim();
+  }
+
+  /// Removes spurious whitespace around inline format tags and between Chinese
+  /// characters/punctuation (e.g. `……保暖。 <i>我</i> <i>怎么</i>`), while
+  /// preserving normal spaces inside English phrases and numbers.
+  String _cleanChineseInlineSpacing(String text) {
+    if (text.isEmpty) return text;
+    var out = text.replaceAll(
+      RegExp(r'[\u00A0\u2000-\u200A\u202F\u205F\u3000]'),
+      ' ',
+    );
+    // Strip spaces immediately inside `<i> ... </i>` or `<b> ... </b>`.
+    out = out.replaceAllMapped(RegExp(r'(<(?:i|b)>) +'), (m) => m.group(1)!);
+    out = out.replaceAllMapped(RegExp(r' +(</(?:i|b)>)'), (m) => m.group(1)!);
+
+    // Strip spaces adjacent to inline tags when touching CJK/Chinese punctuation.
+    const zhOrPunct =
+        r'[\u4E00-\u9FFF\u3400-\u4DBF。！？，、；：（）【】《》“”‘’「」『』…—]';
+    out = out.replaceAllMapped(
+      RegExp('($zhOrPunct) +(</?[ib]>)'),
+      (m) => '${m.group(1)}${m.group(2)}',
+    );
+    out = out.replaceAllMapped(
+      RegExp('(</?[ib]>) +($zhOrPunct)'),
+      (m) => '${m.group(1)}${m.group(2)}',
+    );
+
+    // Collapse spaces strictly between `</i> <i>` or `</b> <b>` when either
+    // adjacent side contains CJK characters (e.g. `<i>我</i> <i>怎么</i>`).
+    out = out.replaceAllMapped(
+      RegExp(r'([\u4E00-\u9FFF\u3400-\u4DBF。！？，、；：”’》」』])(</(?:i|b)>) +(<(?:i|b)>)'),
+      (m) => '${m.group(1)}${m.group(2)}${m.group(3)}',
+    );
+    out = out.replaceAllMapped(
+      RegExp(r'(</(?:i|b)>) +(<(?:i|b)>)([\u4E00-\u9FFF\u3400-\u4DBF“‘《「『])'),
+      (m) => '${m.group(1)}${m.group(2)}${m.group(3)}',
+    );
+
+    // Collapse stray spaces between Chinese punctuation and Chinese text/quotes/tags.
+    out = out.replaceAllMapped(
+      RegExp(r'([。！？，、；：]) +([\u4E00-\u9FFF\u3400-\u4DBF“‘「『（《<])'),
+      (m) => '${m.group(1)}${m.group(2)}',
+    );
+    return out;
+  }
+
+  static int _countChar(String s, String ch) {
+    var count = 0;
+    for (var i = 0; i < s.length; i++) {
+      if (s[i] == ch) count++;
+    }
+    return count;
+  }
+
+  /// Conservative repair for overlong-quote interior slices when the model
+  /// fabricates a balancing quote at the edge of an unclosed slice.
+  String _stripSpuriousContinuationQuotes(
+    String text,
+    QuoteContinuationPosition position,
+  ) {
+    var out = text.trim();
+    if (out.isEmpty) return out;
+    final openCurly = _countChar(out, '\u201C');
+    final closeCurly = _countChar(out, '\u201D');
+    final asciiCount = _countChar(out, '"');
+
+    bool startsWithOpenQuote(String s) =>
+        s.startsWith('\u201C') || s.startsWith('"');
+    bool endsWithCloseQuote(String s) =>
+        s.endsWith('\u201D') || s.endsWith('"');
+
+    if ((position == QuoteContinuationPosition.middleInside ||
+            position == QuoteContinuationPosition.closesOpened) &&
+        startsWithOpenQuote(out)) {
+      if (out.startsWith('\u201C') && openCurly >= closeCurly) {
+        out = out.substring(1).trimLeft();
+      } else if (out.startsWith('"') && asciiCount.isEven) {
+        out = out.substring(1).trimLeft();
+      }
+    }
+
+    if ((position == QuoteContinuationPosition.opensUnclosed ||
+            position == QuoteContinuationPosition.middleInside) &&
+        endsWithCloseQuote(out)) {
+      final curOpen = _countChar(out, '\u201C');
+      final curClose = _countChar(out, '\u201D');
+      final curAscii = _countChar(out, '"');
+      if (out.endsWith('\u201D') && curClose >= curOpen) {
+        out = out.substring(0, out.length - 1).trimRight();
+      } else if (out.endsWith('"') && curAscii.isEven) {
+        out = out.substring(0, out.length - 1).trimRight();
+      }
+    }
+    return out;
   }
 
   /// Models occasionally echo the glossary or instruction wrapper. Strip it
@@ -115,13 +343,13 @@ class TranslationPostprocessor {
         continue;
       }
       if (RegExp(
-        r'^(?:背景设定|前文参考|词汇表|术语表|参考下面的翻译|参考术语|GLOSSARY|SOURCE|PASSAGE|来源|原文|译文)[:：]?$',
+        r'^(?:背景设定|前文参考|词汇表|术语表|参考下面的翻译|译法建议|参考术语|GLOSSARY|SOURCE|PASSAGE|来源|原文|译文|【背景信息】|【翻译要求】|【格式要求】|【翻译任务】|【待翻译文本】)[:：]?$',
         caseSensitive: false,
       ).hasMatch(trimmed)) {
         continue;
       }
       if (RegExp(
-        r'^(?:背景设定|前文参考|参考术语|参考下面的翻译)[:：]',
+        r'^(?:背景设定|前文参考|参考术语|参考下面的翻译|译法建议（仅供参考|【背景信息】|【翻译要求】|【格式要求】|【翻译任务】|【待翻译文本】)[:：]?',
         caseSensitive: false,
       ).hasMatch(trimmed)) {
         continue;

@@ -24,8 +24,10 @@ import 'package:anchor_reader/domain/reader/reader_preferences.dart';
 import 'package:anchor_reader/domain/translation/model_runtime_config.dart';
 import 'package:anchor_reader/domain/translation/prompt_builder.dart';
 import 'package:anchor_reader/domain/translation/prompt_template.dart';
+import 'package:anchor_reader/domain/translation/sentence_splitter.dart';
 import 'package:anchor_reader/domain/translation/translation_options_config.dart';
 import 'package:anchor_reader/domain/translation/translation_postprocessor.dart';
+import 'package:anchor_reader/domain/translation/translation_style.dart';
 import 'package:anchor_reader/domain/translation/worldbook_config.dart';
 import 'package:anchor_reader/features/glossary/worldbook_editor_sheet.dart';
 import 'package:anchor_reader/features/settings/prompt_template_editor_page.dart';
@@ -69,7 +71,7 @@ class _RecordingEngine extends LlamaTranslationEngine {
   }
 
   @override
-  Future<String> translate({required String user}) async {
+  Future<String> translate({required String user, double temp = 0.0}) async {
     final idx = prompts.length;
     prompts.add(user);
     return handler(idx, user);
@@ -135,22 +137,21 @@ void main() {
       expect(stacked.truncated, isFalse);
       expect(stacked.text, '合集设定：四族猫群。\n\n本书设定：第一人称视角。');
 
-      final longText = '设' * 450;
+      final longText = '设' * 850;
       final clipped = composeWorldbookText(
         collectionText: longText,
-        bookText: '后半部分',
-        maxChars: 300,
+        bookText: '后半部分' * 60,
+        maxChars: 1200,
       );
       expect(clipped.truncated, isTrue);
-      expect(clipped.text.length, 300);
+      expect(clipped.text.length, fixedWorldbookMaxChars);
 
-      final clampedMin = composeWorldbookText(
-        collectionText: '设' * 300,
+      final defaultCapped = composeWorldbookText(
+        collectionText: '设' * 1100,
         bookText: '',
-        maxChars: 50,
       );
-      expect(clampedMin.truncated, isTrue);
-      expect(clampedMin.text.length, minWorldbookMaxChars);
+      expect(defaultCapped.truncated, isTrue);
+      expect(defaultCapped.text.length, fixedWorldbookMaxChars);
     });
 
     test('WorldbookRepository persists settings and cleans up on deleteBook / deleteCollection', () async {
@@ -201,21 +202,24 @@ void main() {
   });
 
   group('P2.7 Options, PromptTemplate, PromptBuilder & Postprocessor', () {
-    test('TranslationOptionsConfig round-trips P2.7 fields and clamps bounds', () {
+    test('TranslationOptionsConfig round-trips P2.7/P2.9 fields and clamps bounds', () {
       const cfg = TranslationOptionsConfig(
-        worldbookMaxChars: 950,
+        sentenceMergeMode: SentenceMergeMode.longChunk,
         slidingContextEnabled: false,
         slidingContextSentences: 3,
+        translationStyleId: 'colloquial',
+        temperature: 0.4,
         customPromptTemplate: '背景：{{worldbook}}\n原文：{{source}}',
       );
       final reparsed = TranslationOptionsConfig.parse(cfg.encode());
       expect(reparsed, cfg);
 
       final clamped = TranslationOptionsConfig.parse(
-        '{"worldbookMaxChars": 5000, "slidingContextSentences": 99}',
+        '{"worldbookMaxChars": 5000, "slidingContextSentences": 99, "temperature": 2.5}',
       );
-      expect(clamped.worldbookMaxChars, maxWorldbookMaxChars);
+      expect(clamped.worldbookMaxChars, fixedWorldbookMaxChars);
       expect(clamped.slidingContextSentences, 3);
+      expect(clamped.temperature, 1.0);
     });
 
     test('validatePromptTemplate enforces {{source}} and warns on unknown placeholders', () {
@@ -263,18 +267,18 @@ void main() {
       expect(withWorldbookAndCtx.system, isEmpty);
       expect(
         withWorldbookAndCtx.user,
-        startsWith('背景设定：\n第一人称叙事；语气冷峻。'),
+        startsWith('【背景信息】\n第一人称叙事；语气冷峻。'),
       );
-      final wbPos = withWorldbookAndCtx.user.indexOf('背景设定：');
-      final glPos = withWorldbookAndCtx.user.indexOf('参考下面的翻译：');
+      final wbPos = withWorldbookAndCtx.user.indexOf('【背景信息】');
       final ctxPos = withWorldbookAndCtx.user.indexOf('前文参考：');
+      final glPos = withWorldbookAndCtx.user.indexOf('参考下面的翻译：');
       final srcPos = withWorldbookAndCtx.user.indexOf('Winterfell grew cold.');
-      expect(wbPos, lessThan(glPos));
-      expect(glPos, lessThan(ctxPos));
-      expect(ctxPos, lessThan(srcPos));
+      expect(wbPos, lessThan(ctxPos));
+      expect(ctxPos, lessThan(glPos));
+      expect(glPos, lessThan(srcPos));
       expect(
         withWorldbookAndCtx.user,
-        contains('He looked north. => 他望向北方。\nSnow began to fall.'),
+        contains('He looked north. —— 他望向北方。\nSnow began to fall.'),
       );
       expect(withWorldbookAndCtx.report.worldbookChars, 12);
       expect(withWorldbookAndCtx.report.contextChars, greaterThan(0));
@@ -370,9 +374,9 @@ void main() {
         initialRuntimeConfig: ModelRuntimeConfig.defaults.copyWith(cooldownMs: 0),
         initialOptionsConfig: const TranslationOptionsConfig(
           sentenceSplitEnabled: true,
+          sentenceMergeMode: SentenceMergeMode.fine,
           slidingContextEnabled: true,
           slidingContextSentences: 2,
-          worldbookMaxChars: 600,
         ),
       );
 
@@ -385,12 +389,15 @@ void main() {
       );
 
       expect(engine.prompts, hasLength(2));
-      expect(engine.prompts[0], startsWith('背景设定：\n合集世界观。\n\n单书视角设定。'));
-      expect(engine.prompts[0], contains('Zero sentence. => 第零句。'));
+      expect(
+        engine.prompts[0],
+        startsWith('【背景信息】\n合集世界观。\n\n单书视角设定。'),
+      );
+      expect(engine.prompts[0], contains('Zero sentence. —— 第零句。'));
 
       // Sentence 2 must see Sentence 1's newly inferred translation + Zero sentence.
-      expect(engine.prompts[1], contains('Zero sentence. => 第零句。'));
-      expect(engine.prompts[1], contains('First sentence. => 译句1。'));
+      expect(engine.prompts[1], contains('Zero sentence. —— 第零句。'));
+      expect(engine.prompts[1], contains('First sentence. —— 译句1。'));
 
       // Disabling worldbook omits it cleanly from prompts.
       await worldbook.setEnabledForBook('book-svc', false);
@@ -399,7 +406,7 @@ void main() {
         blocks: const ['Third sentence.'],
       );
       expect(engine.prompts, hasLength(3));
-      expect(engine.prompts[2], isNot(contains('背景设定：')));
+      expect(engine.prompts[2], isNot(contains('合集世界观')));
     });
   });
 
@@ -554,7 +561,14 @@ void main() {
       expect(find.text('上下文与世界书'), findsOneWidget);
       expect(find.text('模型与温控'), findsOneWidget);
       expect(find.text('注入前文句数：2 句'), findsOneWidget);
-      expect(find.text('世界书字数上限：600 字'), findsOneWidget);
+      expect(find.text('分句合并力度'), findsOneWidget);
+      expect(find.text('翻译风格'), findsOneWidget);
+      expect(find.textContaining('翻译温度：0.0'), findsOneWidget);
+      expect(find.textContaining('世界书字数上限'), findsNothing);
+      expect(find.text('译文首行缩进'), findsNothing);
+      for (final style in TranslationStyle.all) {
+        expect(find.text(style.label), findsOneWidget);
+      }
 
       await tester.tap(find.text('编辑本书 / 合集世界书'));
       await tester.pumpAndSettle();

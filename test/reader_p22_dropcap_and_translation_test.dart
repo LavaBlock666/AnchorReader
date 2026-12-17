@@ -304,7 +304,7 @@ body.copyright_page_epub header + p::first-letter { font-size: inherit; font-wei
       expect(cfg.fontFamily, TranslationFontFamily.followBody);
       expect(cfg.fontSizeScale, 0.90);
       expect(cfg.lineHeight, 1.6);
-      expect(cfg.indentMode, TranslationIndentMode.none);
+      expect(cfg.indentMode, TranslationIndentMode.followBody);
       expect(cfg.paddingPreset, TranslationPaddingPreset.standard);
       expect(cfg.inheritSourceFormat, isTrue);
       expect(cfg.glossaryHighlightStyle, GlossaryHighlightStyle.tint);

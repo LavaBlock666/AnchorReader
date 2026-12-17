@@ -18,7 +18,8 @@ import '../../domain/glossary/term_type.dart';
 import '../../domain/translation/worldbook_config.dart';
 import 'glossary_settings_page.dart';
 import 'glossary_term_editor_dialog.dart';
-import 'worldbook_editor_sheet.dart';
+import 'translation_preferences_tab_panel.dart';
+import 'worldbook_tab_panel.dart';
 
 class GlossaryPage extends ConsumerStatefulWidget {
   const GlossaryPage({
@@ -27,19 +28,23 @@ class GlossaryPage extends ConsumerStatefulWidget {
     required this.bookTitle,
     this.collectionId,
     this.collectionName,
+    this.initialTab = 0,
   });
 
   final String bookId;
   final String bookTitle;
   final String? collectionId;
   final String? collectionName;
+  final int initialTab;
 
   @override
   ConsumerState<GlossaryPage> createState() => _GlossaryPageState();
 }
 
-class _GlossaryPageState extends ConsumerState<GlossaryPage> {
+class _GlossaryPageState extends ConsumerState<GlossaryPage>
+    with SingleTickerProviderStateMixin {
   final TextEditingController _searchController = TextEditingController();
+  late final TabController _tabController;
   GlossaryViewFilter _filter = const GlossaryViewFilter();
   bool _groupByView = false;
   final Set<String> _collapsedGroups = <String>{};
@@ -47,7 +52,30 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
   final Set<String> _selectedIds = <String>{};
 
   @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(
+      length: 3,
+      vsync: this,
+      initialIndex: widget.initialTab.clamp(0, 2),
+    );
+    _tabController.addListener(_onTabChanged);
+  }
+
+  void _onTabChanged() {
+    if (_tabController.index != 0 && _selecting) {
+      _selecting = false;
+      _selectedIds.clear();
+    }
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
   void dispose() {
+    _tabController.removeListener(_onTabChanged);
+    _tabController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -109,21 +137,6 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
           repository: repository,
         ),
       ),
-    );
-  }
-
-  Future<void> _openWorldbook() async {
-    final col = _effectiveCollection();
-    final maxChars =
-        ref.read(readerPreferencesProvider).asData?.value.translationOptions.worldbookMaxChars ??
-            defaultWorldbookMaxChars;
-    await showWorldbookEditorSheet(
-      context,
-      bookId: widget.bookId,
-      bookTitle: widget.bookTitle,
-      collectionId: col.id,
-      collectionName: col.name,
-      maxChars: maxChars,
     );
   }
 
@@ -556,6 +569,37 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
                           ],
                           const Divider(height: 20),
                           Text(
+                            '条目模式',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ChoiceChip(
+                                label: const Text('全部'),
+                                selected: _filter.mode == null,
+                                onSelected: (_) => updateFilter(
+                                  _filter.copyWith(clearMode: true),
+                                ),
+                              ),
+                              for (final mode in GlossaryTermMode.values)
+                                ChoiceChip(
+                                  label: Text(mode.label),
+                                  selected: _filter.mode == mode,
+                                  onSelected: (selected) => updateFilter(
+                                    selected
+                                        ? _filter.copyWith(mode: mode)
+                                        : _filter.copyWith(clearMode: true),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const Divider(height: 20),
+                          Text(
                             '类型',
                             style: theme.textTheme.labelMedium?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
@@ -855,6 +899,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
     final allVisibleSelected =
         visibleIds.isNotEmpty && visibleIds.every(_selectedIds.contains);
     final theme = Theme.of(context);
+    final activeTab = _tabController.index;
 
     return PopScope(
       canPop: !_selecting,
@@ -865,7 +910,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
       },
       child: Scaffold(
         resizeToAvoidBottomInset: true,
-        appBar: _selecting
+        appBar: _selecting && activeTab == 0
             ? AppBar(
                 leading: IconButton(
                   tooltip: '退出批量管理',
@@ -886,7 +931,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
                 title: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('术语库'),
+                    const Text('术语与译风'),
                     Text(
                       collectionName == null
                           ? widget.bookTitle
@@ -900,155 +945,198 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage> {
                     ),
                   ],
                 ),
+                bottom: TabBar(
+                  controller: _tabController,
+                  tabs: const [
+                    Tab(text: '术语库'),
+                    Tab(text: '世界书'),
+                    Tab(text: '翻译偏好'),
+                  ],
+                ),
                 actions: [
-                  IconButton(
-                    tooltip: '世界书',
-                    onPressed: _openWorldbook,
-                    icon: const Icon(Icons.auto_stories_outlined),
-                  ),
-                  IconButton(
-                    tooltip: '添加术语',
-                    onPressed: () => _edit(),
-                    icon: const Icon(Icons.add_rounded),
-                  ),
-                  PopupMenuButton<String>(
-                    tooltip: '更多操作',
-                    onSelected: (action) {
-                      switch (action) {
-                        case 'manage':
-                          _enterSelectionMode();
-                        case 'import':
-                          _openImportDialog();
-                        case 'export':
-                          _openExportDialog(
-                            _filter.isActive ? visibleTerms : allTerms,
-                            allowTemplateOnly: true,
-                          );
-                        case 'settings':
-                          _openSettings();
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      PopupMenuItem<String>(
-                        value: 'manage',
-                        enabled: allTerms.isNotEmpty,
-                        child: const Text('批量管理'),
-                      ),
-                      const PopupMenuItem<String>(
-                        value: 'import',
-                        child: Text('批量导入'),
-                      ),
-                      PopupMenuItem<String>(
-                        value: 'export',
-                        child: Text(
-                          _filter.isActive ? '导出筛选结果 / 模板' : '批量导出 / 模板',
+                  if (activeTab == 0) ...[
+                    IconButton(
+                      tooltip: '添加术语',
+                      onPressed: () => _edit(),
+                      icon: const Icon(Icons.add_rounded),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: '更多操作',
+                      onSelected: (action) {
+                        switch (action) {
+                          case 'manage':
+                            _enterSelectionMode();
+                          case 'import':
+                            _openImportDialog();
+                          case 'export':
+                            _openExportDialog(
+                              _filter.isActive ? visibleTerms : allTerms,
+                              allowTemplateOnly: true,
+                            );
+                          case 'settings':
+                            _openSettings();
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem<String>(
+                          value: 'manage',
+                          enabled: allTerms.isNotEmpty,
+                          child: const Text('批量管理'),
                         ),
+                        const PopupMenuItem<String>(
+                          value: 'import',
+                          child: Text('批量导入'),
+                        ),
+                        PopupMenuItem<String>(
+                          value: 'export',
+                          child: Text(
+                            _filter.isActive ? '导出筛选结果 / 模板' : '批量导出 / 模板',
+                          ),
+                        ),
+                        const PopupMenuDivider(),
+                        const PopupMenuItem<String>(
+                          value: 'settings',
+                          child: Text('类型与选项设置'),
+                        ),
+                      ],
+                    ),
+                  ] else if (activeTab == 2) ...[
+                    IconButton(
+                      tooltip: '新增翻译偏好',
+                      onPressed: () => showTranslationPreferenceEditorDialog(
+                        context,
+                        ref,
+                        bookId: widget.bookId,
+                        collectionId: collectionId,
+                        collectionName: collectionName,
                       ),
-                      const PopupMenuDivider(),
-                      const PopupMenuItem<String>(
-                        value: 'settings',
-                        child: Text('类型与选项设置'),
-                      ),
-                    ],
-                  ),
+                      icon: const Icon(Icons.add_rounded),
+                    ),
+                  ],
                 ],
               ),
-        body: termsAsync.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) => Center(child: Text('读取术语失败：$error')),
-          data: (items) {
-            if (items.isEmpty) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: Text(
-                    '暂无术语，点击右上角 + 添加',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+        body: TabBarView(
+          controller: _tabController,
+          children: [
+            termsAsync.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (error, _) => Center(child: Text('读取术语失败：$error')),
+              data: (items) {
+                if (items.isEmpty) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Text(
+                        '暂无术语，点击右上角 + 添加',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              );
-            }
+                  );
+                }
 
-            final hasCollection = collectionId != null ||
-                items.any((t) => t.scope == GlossaryScope.collection);
-            return Column(
-              children: [
-                _FilterToolbar(
-                  allTerms: items,
-                  hasCollection: hasCollection,
-                  searchController: _searchController,
-                  filter: _filter,
-                  groupByView: _groupByView,
-                  onToggleGroupView: () =>
-                      setState(() => _groupByView = !_groupByView),
-                  onOpenFilterSheet: () => _openFilterSheet(
-                    items,
-                    hasCollection: hasCollection,
-                  ),
-                  onFilterChanged: (next) => setState(() => _filter = next),
-                  onReset: () {
-                    _searchController.clear();
-                    setState(() {
-                      _groupByView = false;
-                      _filter = GlossaryViewFilter(
-                        sortOrder: _filter.sortOrder,
-                        ascending: _filter.ascending,
-                      );
-                    });
-                  },
-                ),
-                Expanded(
-                  child: visibleTerms.isEmpty
-                      ? Center(
-                          child: Text(
-                            '没有匹配的术语',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        )
-                      : _groupByView
-                          ? _buildGroupedTermsList(theme, visibleTerms)
-                          : ListView.separated(
-                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
-                              keyboardDismissBehavior:
-                                  ScrollViewKeyboardDismissBehavior.onDrag,
-                              itemCount: visibleTerms.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(height: 8),
-                              itemBuilder: (context, index) {
-                                final term = visibleTerms[index];
-                                final selected = _selectedIds.contains(term.id);
-                                return _TermCard(
-                                  term: term,
-                                  selecting: _selecting,
-                                  selected: selected,
-                                  onTap: () {
-                                    if (_selecting) {
-                                      _toggleSelected(term.id);
-                                    } else {
-                                      _edit(term);
-                                    }
+                final hasCollection = collectionId != null ||
+                    items.any((t) => t.scope == GlossaryScope.collection);
+                return Column(
+                  children: [
+                    _FilterToolbar(
+                      allTerms: items,
+                      hasCollection: hasCollection,
+                      searchController: _searchController,
+                      filter: _filter,
+                      groupByView: _groupByView,
+                      onToggleGroupView: () =>
+                          setState(() => _groupByView = !_groupByView),
+                      onOpenFilterSheet: () => _openFilterSheet(
+                        items,
+                        hasCollection: hasCollection,
+                      ),
+                      onFilterChanged: (next) =>
+                          setState(() => _filter = next),
+                      onReset: () {
+                        _searchController.clear();
+                        setState(() {
+                          _groupByView = false;
+                          _filter = GlossaryViewFilter(
+                            sortOrder: _filter.sortOrder,
+                            ascending: _filter.ascending,
+                          );
+                        });
+                      },
+                    ),
+                    Expanded(
+                      child: visibleTerms.isEmpty
+                          ? Center(
+                              child: Text(
+                                '没有匹配的术语',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            )
+                          : _groupByView
+                              ? _buildGroupedTermsList(theme, visibleTerms)
+                              : ListView.separated(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 8, 16, 36),
+                                  keyboardDismissBehavior:
+                                      ScrollViewKeyboardDismissBehavior.onDrag,
+                                  itemCount: visibleTerms.length,
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(height: 8),
+                                  itemBuilder: (context, index) {
+                                    final term = visibleTerms[index];
+                                    final selected =
+                                        _selectedIds.contains(term.id);
+                                    return _TermCard(
+                                      term: term,
+                                      selecting: _selecting,
+                                      selected: selected,
+                                      onTap: () {
+                                        if (_selecting) {
+                                          _toggleSelected(term.id);
+                                        } else {
+                                          _edit(term);
+                                        }
+                                      },
+                                      onLongPress: _selecting
+                                          ? null
+                                          : () =>
+                                              _enterSelectionMode(term.id),
+                                      onDelete: () => _delete(term),
+                                    );
                                   },
-                                  onLongPress: _selecting
-                                      ? null
-                                      : () => _enterSelectionMode(term.id),
-                                  onDelete: () => _delete(term),
-                                );
-                              },
-                            ),
-                ),
-              ],
-            );
-          },
+                                ),
+                    ),
+                  ],
+                );
+              },
+            ),
+            SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              child: WorldbookTabPanel(
+                bookId: widget.bookId,
+                bookTitle: widget.bookTitle,
+                collectionId: collectionId,
+                collectionName: collectionName,
+                maxChars: fixedWorldbookMaxChars,
+              ),
+            ),
+            TranslationPreferencesTabPanel(
+              bookId: widget.bookId,
+              bookTitle: widget.bookTitle,
+              collectionId: collectionId,
+              collectionName: collectionName,
+            ),
+          ],
         ),
-        bottomNavigationBar: _selecting
+        bottomNavigationBar: _selecting && activeTab == 0
             ? _BatchActionBar(
                 enabled: selectedTerms.isNotEmpty,
                 hasCollection: collectionId != null,
@@ -1225,6 +1313,7 @@ class _FilterToolbar extends StatelessWidget {
                   selected: filter.typeKey == null &&
                       filter.scope == null &&
                       filter.groupName == null &&
+                      filter.mode == null &&
                       filter.activeFilter == GlossaryActiveFilter.all,
                   visualDensity: VisualDensity.compact,
                   onSelected: (_) => onFilterChanged(
@@ -1232,6 +1321,7 @@ class _FilterToolbar extends StatelessWidget {
                       clearTypeKey: true,
                       clearScope: true,
                       clearGroupName: true,
+                      clearMode: true,
                       activeFilter: GlossaryActiveFilter.all,
                     ),
                   ),
@@ -1270,6 +1360,17 @@ class _FilterToolbar extends StatelessWidget {
                     visualDensity: VisualDensity.compact,
                     onDeleted: () => onFilterChanged(
                       filter.copyWith(clearGroupName: true),
+                    ),
+                  ),
+                ],
+                if (filter.mode != null) ...[
+                  const SizedBox(width: 6),
+                  InputChip(
+                    label: Text('模式：${filter.mode!.label}'),
+                    selected: true,
+                    visualDensity: VisualDensity.compact,
+                    onDeleted: () => onFilterChanged(
+                      filter.copyWith(clearMode: true),
                     ),
                   ),
                 ],
@@ -1360,10 +1461,23 @@ class _TermCard extends StatelessWidget {
                             visualDensity: VisualDensity.compact,
                             label: Text(term.scopeLabel),
                           ),
-                          Chip(
-                            visualDensity: VisualDensity.compact,
-                            label: Text(term.typeLabel),
-                          ),
+                          if (term.isGuidance)
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              backgroundColor:
+                                  theme.colorScheme.secondaryContainer,
+                              label: Text(
+                                '译法建议',
+                                style: TextStyle(
+                                  color: theme.colorScheme.onSecondaryContainer,
+                                ),
+                              ),
+                            )
+                          else
+                            Chip(
+                              visualDensity: VisualDensity.compact,
+                              label: Text(term.typeLabel),
+                            ),
                           if (term.groupName.trim().isNotEmpty)
                             Chip(
                               visualDensity: VisualDensity.compact,
@@ -1372,26 +1486,41 @@ class _TermCard extends StatelessWidget {
                         ],
                       ),
                       const SizedBox(height: 4),
-                      Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(
-                              text: term.source,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const TextSpan(text: '  →  '),
-                            TextSpan(
-                              text: term.target,
-                              style: TextStyle(
-                                color: theme.colorScheme.primary,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
+                      if (term.isGuidance) ...[
+                        Text(
+                          term.source,
+                          style: const TextStyle(fontWeight: FontWeight.w600),
                         ),
-                      ),
+                        const SizedBox(height: 2),
+                        Text(
+                          term.target,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ] else
+                        Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(
+                                text: term.source,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const TextSpan(text: '  →  '),
+                              TextSpan(
+                                text: term.target,
+                                style: TextStyle(
+                                  color: theme.colorScheme.primary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       if (term.sourceAliases.isNotEmpty) ...[
                         const SizedBox(height: 3),
                         Text(
@@ -1401,7 +1530,7 @@ class _TermCard extends StatelessWidget {
                           style: theme.textTheme.labelSmall,
                         ),
                       ],
-                      if (term.note.trim().isNotEmpty) ...[
+                      if (!term.isGuidance && term.note.trim().isNotEmpty) ...[
                         const SizedBox(height: 3),
                         Text(
                           term.note,
@@ -1410,14 +1539,15 @@ class _TermCard extends StatelessWidget {
                           style: theme.textTheme.bodySmall,
                         ),
                       ],
-                      if (term.attributeSummary.isNotEmpty) ...[
+                      if (!term.isGuidance &&
+                          term.attributeSummary.isNotEmpty) ...[
                         const SizedBox(height: 3),
                         Text(
                           term.attributeSummary,
                           style: theme.textTheme.labelSmall,
                         ),
                       ],
-                      if (term.variants.isNotEmpty) ...[
+                      if (!term.isGuidance && term.variants.isNotEmpty) ...[
                         const SizedBox(height: 3),
                         Text(
                           '错误变体：${term.variants.map((variant) {

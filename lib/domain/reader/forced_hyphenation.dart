@@ -6,7 +6,7 @@ import 'hyphenator.dart';
 
 final LinkedHashMap<String, String> _forcedHyphenCache =
     LinkedHashMap<String, String>();
-const int _maxForcedHyphenCache = 512;
+const int _maxForcedHyphenCache = 1024;
 
 bool _isWordOrSoftHyphenCode(int code) =>
     (code >= 0x41 && code <= 0x5A) ||

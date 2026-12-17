@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:llamadart/llamadart.dart';
@@ -74,7 +75,9 @@ class LlamaTranslationEngine {
       device: tryGpu ? ComputeDevice.gpu : ComputeDevice.cpu,
       gpuLayers: tryGpu ? ModelParams.maxGpuLayers : 0,
       numberOfThreads: config.threads,
+      numberOfThreadsBatch: config.effectiveBatchThreads,
       batchSize: config.batchSize,
+      microBatchSize: config.effectiveMicroBatchSize,
       useMmap: true,
       flashAttention: config.effectiveFlashAttention
           ? FlashAttention.enabled
@@ -202,7 +205,7 @@ class LlamaTranslationEngine {
   Future<LlamaInferenceResult> generate({
     required List<LlamaChatMessage> messages,
     double temp = 0,
-    int maxTokens = 768,
+    int maxTokens = 1024,
     double topP = 0.6,
     int topK = 20,
     double penalty = 1.05,
@@ -212,13 +215,16 @@ class LlamaTranslationEngine {
     if (engine == null) {
       throw StateError('Llama engine is not loaded.');
     }
+    final effectiveMaxTokens = _loadedConfig == null
+        ? maxTokens
+        : math.min(maxTokens, math.max(128, _loadedConfig!.contextSize - 256));
     final sw = Stopwatch()..start();
     final completion = await engine
         .create(
           messages,
           params: GenerationParams(
             temp: temp,
-            maxTokens: maxTokens,
+            maxTokens: effectiveMaxTokens,
             topP: topP,
             topK: topK,
             penalty: penalty,
@@ -234,11 +240,15 @@ class LlamaTranslationEngine {
     );
   }
 
-  Future<String> translate({required String user}) async {
+  Future<String> translate({
+    required String user,
+    double temp = 0.0,
+  }) async {
     final res = await generate(
       messages: <LlamaChatMessage>[
         LlamaChatMessage.fromText(role: LlamaChatRole.user, text: user),
       ],
+      temp: temp,
     );
     return res.text;
   }

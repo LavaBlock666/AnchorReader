@@ -45,7 +45,7 @@ class _FakeEngine extends LlamaTranslationEngine {
   }
 
   @override
-  Future<String> translate({required String user}) async => '测试译文';
+  Future<String> translate({required String user, double temp = 0.0}) async => '测试译文';
 }
 
 Uint8List _buildMaliciousXlsx() {

@@ -126,14 +126,14 @@ void main() {
           type: EpubBlockType.paragraph,
           text: '“Bring all the kits before dawn.”',
         ),
-        // 8 + 9: interrupted dialogue ending in —” -> NEVER merge
+        // 8 + 9: interrupted dialogue ending in —” followed by capitalized narration -> NEVER merge
         EpubBlock(
           type: EpubBlockType.paragraph,
           text: '“If you only understood—”',
         ),
         EpubBlock(
           type: EpubBlockType.paragraph,
-          text: 'and then she turned away.',
+          text: 'Alderheart turned away.',
         ),
         // 10 + 11: scene-break marginTopEm >= 0.8 -> NEVER merge
         EpubBlock(

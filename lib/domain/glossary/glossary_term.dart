@@ -4,6 +4,24 @@ import 'term_type.dart';
 
 enum GlossaryScope { global, book, collection }
 
+enum GlossaryTermMode {
+  fixed('fixed', '固定译名'),
+  guidance('guidance', '译法建议');
+
+  const GlossaryTermMode(this.id, this.label);
+
+  final String id;
+  final String label;
+
+  static GlossaryTermMode fromId(String? raw) {
+    final clean = raw?.trim().toLowerCase() ?? '';
+    if (clean == 'guidance' || clean == '译法建议' || clean == '建议') {
+      return GlossaryTermMode.guidance;
+    }
+    return GlossaryTermMode.fixed;
+  }
+}
+
 class GlossaryTerm {
   const GlossaryTerm({
     required this.id,
@@ -13,6 +31,7 @@ class GlossaryTerm {
     required this.target,
     required this.typeKey,
     required this.typeLabel,
+    this.mode = GlossaryTermMode.fixed,
     this.groupName = '',
     required this.note,
     required this.priority,
@@ -33,6 +52,7 @@ class GlossaryTerm {
   final String target;
   final String typeKey;
   final String typeLabel;
+  final GlossaryTermMode mode;
   /// Display-only glossary group name (never injected into translation prompts).
   final String groupName;
   final String note;
@@ -55,6 +75,7 @@ class GlossaryTerm {
   }
 
   bool get isGlobal => scope == GlossaryScope.global;
+  bool get isGuidance => mode == GlossaryTermMode.guidance;
 
   String get scopeLabel => switch (scope) {
     GlossaryScope.book => '本书',
@@ -90,6 +111,7 @@ class GlossaryTerm {
     'source': source,
     'target': target,
     'typeKey': typeKey,
+    'mode': mode.id,
     'note': note,
     'caseSensitive': caseSensitive,
     'attributes': <String, String>{
@@ -106,6 +128,7 @@ class GlossaryTerm {
     String? target,
     String? typeKey,
     String? typeLabel,
+    GlossaryTermMode? mode,
     String? groupName,
     String? note,
     int? priority,
@@ -125,6 +148,7 @@ class GlossaryTerm {
       target: target ?? this.target,
       typeKey: typeKey ?? this.typeKey,
       typeLabel: typeLabel ?? this.typeLabel,
+      mode: mode ?? this.mode,
       groupName: groupName ?? this.groupName,
       note: note ?? this.note,
       priority: priority ?? this.priority,
@@ -147,6 +171,7 @@ class GlossaryTermDraft {
     required this.typeKey,
     required this.typeLabel,
     required this.scope,
+    this.mode = GlossaryTermMode.fixed,
     this.groupName = '',
     this.note = '',
     this.priority = 0,
@@ -162,6 +187,7 @@ class GlossaryTermDraft {
   final String typeKey;
   final String typeLabel;
   final GlossaryScope scope;
+  final GlossaryTermMode mode;
   final String groupName;
   final String note;
   final int priority;

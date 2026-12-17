@@ -65,6 +65,7 @@ class GlossaryTerms extends Table {
   TextColumn get source => text()();
   TextColumn get target => text()();
   TextColumn get type => text()();
+  TextColumn get mode => text().withDefault(const Constant('fixed'))();
   TextColumn get groupName => text().withDefault(const Constant(''))();
   TextColumn get note => text().withDefault(const Constant(''))();
   IntColumn get priority => integer().withDefault(const Constant(0))();

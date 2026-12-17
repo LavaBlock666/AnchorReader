@@ -357,10 +357,15 @@ class GlossaryRepository {
         throw ArgumentError('不再支持新建全局术语；请选择本书或本合集。');
     }
 
-    final attributes = <String, String>{
-      for (final entry in draft.attributes.entries)
-        if (entry.value.trim().isNotEmpty) entry.key: entry.value.trim(),
-    };
+    final isGuidance = draft.mode == GlossaryTermMode.guidance;
+    final attributes = isGuidance
+        ? const <String, String>{}
+        : <String, String>{
+            for (final entry in draft.attributes.entries)
+              if (entry.value.trim().isNotEmpty) entry.key: entry.value.trim(),
+          };
+    final effectiveVariants = isGuidance ? const <String>[] : draft.variants;
+    final effectiveNote = isGuidance ? '' : draft.note.trim();
     final sourceAliases = draft.sourceAliases
         .map((alias) => alias.trim())
         .where((alias) => alias.isNotEmpty)
@@ -374,8 +379,9 @@ class GlossaryRepository {
         source: draft.source.trim(),
         target: draft.target.trim(),
         type: draft.typeKey,
+        mode: Value(draft.mode.id),
         groupName: Value(draft.groupName.trim()),
-        note: Value(draft.note.trim()),
+        note: Value(effectiveNote),
         priority: Value(draft.priority),
         active: Value(draft.active),
         caseSensitive: Value(draft.caseSensitive),
@@ -391,17 +397,19 @@ class GlossaryRepository {
       ),
     );
 
-    await _recordOptionValues(
-      bookId: effectiveBookId,
-      collectionId: effectiveCollectionId,
-      typeKey: draft.typeKey,
-      attributes: attributes,
-    );
+    if (!isGuidance) {
+      await _recordOptionValues(
+        bookId: effectiveBookId,
+        collectionId: effectiveCollectionId,
+        typeKey: draft.typeKey,
+        attributes: attributes,
+      );
+    }
 
     await (_db.delete(_db.termVariants)
           ..where((variant) => variant.termId.equals(termId)))
         .go();
-    for (final variant in draft.variants) {
+    for (final variant in effectiveVariants) {
       final clean = variant.trim();
       if (clean.isEmpty) continue;
       await _db.into(_db.termVariants).insert(
@@ -1201,6 +1209,7 @@ class GlossaryRepository {
       target: row.target,
       typeKey: row.type,
       typeLabel: typeLabels[row.type] ?? termTypeLabelFor(row.type),
+      mode: GlossaryTermMode.fromId(row.mode),
       groupName: row.groupName,
       note: row.note,
       priority: row.priority,

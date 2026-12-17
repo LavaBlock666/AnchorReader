@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
@@ -101,9 +102,23 @@ class ModelRuntimeConfig {
   /// 开启 Q8_0 KV 量化时，llama.cpp 强制要求开启 FlashAttention。
   bool get effectiveFlashAttention => flashAttention || kvCacheQuantized;
 
+  /// Prefill / prompt batch evaluation threads, giving prompt evaluation
+  /// higher parallelism while preserving CPU headroom for Flutter UI threads.
+  int get effectiveBatchThreads => switch (preset) {
+        TranslationPerformancePreset.powerSaver => threads,
+        TranslationPerformancePreset.balanced => math.min(threads + 1, 4),
+        TranslationPerformancePreset.performance => math.min(threads + 2, 6),
+        TranslationPerformancePreset.custom => math.min(threads + 1, 6),
+      };
+
+  /// Micro-batch ceiling for physical decode chunks so prefill yields cleanly
+  /// and avoids spiking mobile scheduler latency.
+  int get effectiveMicroBatchSize => math.min(batchSize, 128);
+
   /// 影响底层模型与上下文重新创建的参数签名（不含纯队列策略如 cooldownMs）。
   String get engineSignature =>
-      '$threads|$contextSize|$batchSize|${effectiveFlashAttention ? 1 : 0}|'
+      '$threads|$effectiveBatchThreads|$contextSize|$batchSize|$effectiveMicroBatchSize|'
+      '${effectiveFlashAttention ? 1 : 0}|'
       '${kvCacheQuantized ? 1 : 0}|${experimentalVulkanGpu ? 1 : 0}';
 
   int get recommendedQueueSize => switch (preset) {

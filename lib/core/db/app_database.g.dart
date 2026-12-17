@@ -1625,6 +1625,16 @@ class $GlossaryTermsTable extends GlossaryTerms
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _modeMeta = const VerificationMeta('mode');
+  @override
+  late final GeneratedColumn<String> mode = GeneratedColumn<String>(
+    'mode',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('fixed'),
+  );
   static const VerificationMeta _groupNameMeta = const VerificationMeta(
     'groupName',
   );
@@ -1796,6 +1806,7 @@ class $GlossaryTermsTable extends GlossaryTerms
     source,
     target,
     type,
+    mode,
     groupName,
     note,
     priority,
@@ -1866,6 +1877,12 @@ class $GlossaryTermsTable extends GlossaryTerms
       );
     } else if (isInserting) {
       context.missing(_typeMeta);
+    }
+    if (data.containsKey('mode')) {
+      context.handle(
+        _modeMeta,
+        mode.isAcceptableOrUnknown(data['mode']!, _modeMeta),
+      );
     }
     if (data.containsKey('group_name')) {
       context.handle(
@@ -1994,6 +2011,10 @@ class $GlossaryTermsTable extends GlossaryTerms
         DriftSqlType.string,
         data['${effectivePrefix}type'],
       )!,
+      mode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}mode'],
+      )!,
       groupName: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}group_name'],
@@ -2066,6 +2087,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
   final String source;
   final String target;
   final String type;
+  final String mode;
   final String groupName;
   final String note;
   final int priority;
@@ -2087,6 +2109,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     required this.source,
     required this.target,
     required this.type,
+    required this.mode,
     required this.groupName,
     required this.note,
     required this.priority,
@@ -2115,6 +2138,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     map['source'] = Variable<String>(source);
     map['target'] = Variable<String>(target);
     map['type'] = Variable<String>(type);
+    map['mode'] = Variable<String>(mode);
     map['group_name'] = Variable<String>(groupName);
     map['note'] = Variable<String>(note);
     map['priority'] = Variable<int>(priority);
@@ -2152,6 +2176,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
       source: Value(source),
       target: Value(target),
       type: Value(type),
+      mode: Value(mode),
       groupName: Value(groupName),
       note: Value(note),
       priority: Value(priority),
@@ -2189,6 +2214,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
       source: serializer.fromJson<String>(json['source']),
       target: serializer.fromJson<String>(json['target']),
       type: serializer.fromJson<String>(json['type']),
+      mode: serializer.fromJson<String>(json['mode']),
       groupName: serializer.fromJson<String>(json['groupName']),
       note: serializer.fromJson<String>(json['note']),
       priority: serializer.fromJson<int>(json['priority']),
@@ -2215,6 +2241,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
       'source': serializer.toJson<String>(source),
       'target': serializer.toJson<String>(target),
       'type': serializer.toJson<String>(type),
+      'mode': serializer.toJson<String>(mode),
       'groupName': serializer.toJson<String>(groupName),
       'note': serializer.toJson<String>(note),
       'priority': serializer.toJson<int>(priority),
@@ -2239,6 +2266,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     String? source,
     String? target,
     String? type,
+    String? mode,
     String? groupName,
     String? note,
     int? priority,
@@ -2260,6 +2288,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     source: source ?? this.source,
     target: target ?? this.target,
     type: type ?? this.type,
+    mode: mode ?? this.mode,
     groupName: groupName ?? this.groupName,
     note: note ?? this.note,
     priority: priority ?? this.priority,
@@ -2285,6 +2314,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
       source: data.source.present ? data.source.value : this.source,
       target: data.target.present ? data.target.value : this.target,
       type: data.type.present ? data.type.value : this.type,
+      mode: data.mode.present ? data.mode.value : this.mode,
       groupName: data.groupName.present ? data.groupName.value : this.groupName,
       note: data.note.present ? data.note.value : this.note,
       priority: data.priority.present ? data.priority.value : this.priority,
@@ -2319,6 +2349,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
           ..write('source: $source, ')
           ..write('target: $target, ')
           ..write('type: $type, ')
+          ..write('mode: $mode, ')
           ..write('groupName: $groupName, ')
           ..write('note: $note, ')
           ..write('priority: $priority, ')
@@ -2338,13 +2369,14 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     id,
     bookId,
     collectionId,
     source,
     target,
     type,
+    mode,
     groupName,
     note,
     priority,
@@ -2359,7 +2391,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
     orgKind,
     createdAt,
     updatedAt,
-  );
+  ]);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2370,6 +2402,7 @@ class GlossaryTermRow extends DataClass implements Insertable<GlossaryTermRow> {
           other.source == this.source &&
           other.target == this.target &&
           other.type == this.type &&
+          other.mode == this.mode &&
           other.groupName == this.groupName &&
           other.note == this.note &&
           other.priority == this.priority &&
@@ -2393,6 +2426,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
   final Value<String> source;
   final Value<String> target;
   final Value<String> type;
+  final Value<String> mode;
   final Value<String> groupName;
   final Value<String> note;
   final Value<int> priority;
@@ -2415,6 +2449,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     this.source = const Value.absent(),
     this.target = const Value.absent(),
     this.type = const Value.absent(),
+    this.mode = const Value.absent(),
     this.groupName = const Value.absent(),
     this.note = const Value.absent(),
     this.priority = const Value.absent(),
@@ -2438,6 +2473,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     required String source,
     required String target,
     required String type,
+    this.mode = const Value.absent(),
     this.groupName = const Value.absent(),
     this.note = const Value.absent(),
     this.priority = const Value.absent(),
@@ -2466,6 +2502,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     Expression<String>? source,
     Expression<String>? target,
     Expression<String>? type,
+    Expression<String>? mode,
     Expression<String>? groupName,
     Expression<String>? note,
     Expression<int>? priority,
@@ -2489,6 +2526,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
       if (source != null) 'source': source,
       if (target != null) 'target': target,
       if (type != null) 'type': type,
+      if (mode != null) 'mode': mode,
       if (groupName != null) 'group_name': groupName,
       if (note != null) 'note': note,
       if (priority != null) 'priority': priority,
@@ -2514,6 +2552,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     Value<String>? source,
     Value<String>? target,
     Value<String>? type,
+    Value<String>? mode,
     Value<String>? groupName,
     Value<String>? note,
     Value<int>? priority,
@@ -2537,6 +2576,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
       source: source ?? this.source,
       target: target ?? this.target,
       type: type ?? this.type,
+      mode: mode ?? this.mode,
       groupName: groupName ?? this.groupName,
       note: note ?? this.note,
       priority: priority ?? this.priority,
@@ -2575,6 +2615,9 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
     }
     if (type.present) {
       map['type'] = Variable<String>(type.value);
+    }
+    if (mode.present) {
+      map['mode'] = Variable<String>(mode.value);
     }
     if (groupName.present) {
       map['group_name'] = Variable<String>(groupName.value);
@@ -2633,6 +2676,7 @@ class GlossaryTermsCompanion extends UpdateCompanion<GlossaryTermRow> {
           ..write('source: $source, ')
           ..write('target: $target, ')
           ..write('type: $type, ')
+          ..write('mode: $mode, ')
           ..write('groupName: $groupName, ')
           ..write('note: $note, ')
           ..write('priority: $priority, ')
@@ -10059,6 +10103,7 @@ typedef $$GlossaryTermsTableCreateCompanionBuilder =
       required String source,
       required String target,
       required String type,
+      Value<String> mode,
       Value<String> groupName,
       Value<String> note,
       Value<int> priority,
@@ -10083,6 +10128,7 @@ typedef $$GlossaryTermsTableUpdateCompanionBuilder =
       Value<String> source,
       Value<String> target,
       Value<String> type,
+      Value<String> mode,
       Value<String> groupName,
       Value<String> note,
       Value<int> priority,
@@ -10189,6 +10235,11 @@ class $$GlossaryTermsTableFilterComposer
 
   ColumnFilters<String> get type => $composableBuilder(
     column: $table.type,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mode => $composableBuilder(
+    column: $table.mode,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -10363,6 +10414,11 @@ class $$GlossaryTermsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get mode => $composableBuilder(
+    column: $table.mode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get groupName => $composableBuilder(
     column: $table.groupName,
     builder: (column) => ColumnOrderings(column),
@@ -10500,6 +10556,9 @@ class $$GlossaryTermsTableAnnotationComposer
 
   GeneratedColumn<String> get type =>
       $composableBuilder(column: $table.type, builder: (column) => column);
+
+  GeneratedColumn<String> get mode =>
+      $composableBuilder(column: $table.mode, builder: (column) => column);
 
   GeneratedColumn<String> get groupName =>
       $composableBuilder(column: $table.groupName, builder: (column) => column);
@@ -10661,6 +10720,7 @@ class $$GlossaryTermsTableTableManager
                 Value<String> source = const Value.absent(),
                 Value<String> target = const Value.absent(),
                 Value<String> type = const Value.absent(),
+                Value<String> mode = const Value.absent(),
                 Value<String> groupName = const Value.absent(),
                 Value<String> note = const Value.absent(),
                 Value<int> priority = const Value.absent(),
@@ -10683,6 +10743,7 @@ class $$GlossaryTermsTableTableManager
                 source: source,
                 target: target,
                 type: type,
+                mode: mode,
                 groupName: groupName,
                 note: note,
                 priority: priority,
@@ -10707,6 +10768,7 @@ class $$GlossaryTermsTableTableManager
                 required String source,
                 required String target,
                 required String type,
+                Value<String> mode = const Value.absent(),
                 Value<String> groupName = const Value.absent(),
                 Value<String> note = const Value.absent(),
                 Value<int> priority = const Value.absent(),
@@ -10729,6 +10791,7 @@ class $$GlossaryTermsTableTableManager
                 source: source,
                 target: target,
                 type: type,
+                mode: mode,
                 groupName: groupName,
                 note: note,
                 priority: priority,

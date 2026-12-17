@@ -31,6 +31,7 @@ class GlossaryViewFilter {
     this.typeKey,
     this.scope,
     this.groupName,
+    this.mode,
     this.activeFilter = GlossaryActiveFilter.all,
     this.sortOrder = GlossarySortOrder.updatedDesc,
     this.ascending = false,
@@ -40,6 +41,7 @@ class GlossaryViewFilter {
   final String? typeKey;
   final GlossaryScope? scope;
   final String? groupName;
+  final GlossaryTermMode? mode;
   final GlossaryActiveFilter activeFilter;
   final GlossarySortOrder sortOrder;
   final bool ascending;
@@ -48,6 +50,7 @@ class GlossaryViewFilter {
     var count = 0;
     if (scope != null) count++;
     if (groupName != null) count++;
+    if (mode != null) count++;
     if (typeKey != null) count++;
     if (activeFilter != GlossaryActiveFilter.all) count++;
     return count;
@@ -58,6 +61,7 @@ class GlossaryViewFilter {
       typeKey != null ||
       scope != null ||
       groupName != null ||
+      mode != null ||
       activeFilter != GlossaryActiveFilter.all;
 
   GlossaryViewFilter copyWith({
@@ -68,6 +72,8 @@ class GlossaryViewFilter {
     bool clearScope = false,
     String? groupName,
     bool clearGroupName = false,
+    GlossaryTermMode? mode,
+    bool clearMode = false,
     GlossaryActiveFilter? activeFilter,
     GlossarySortOrder? sortOrder,
     bool? ascending,
@@ -77,6 +83,7 @@ class GlossaryViewFilter {
       typeKey: clearTypeKey ? null : (typeKey ?? this.typeKey),
       scope: clearScope ? null : (scope ?? this.scope),
       groupName: clearGroupName ? null : (groupName ?? this.groupName),
+      mode: clearMode ? null : (mode ?? this.mode),
       activeFilter: activeFilter ?? this.activeFilter,
       sortOrder: sortOrder ?? this.sortOrder,
       ascending: ascending ?? this.ascending,
@@ -95,6 +102,7 @@ List<GlossaryTerm> filterAndSortGlossaryTerms(
   for (final term in terms) {
     if (filter.typeKey != null && term.typeKey != filter.typeKey) continue;
     if (filter.scope != null && term.scope != filter.scope) continue;
+    if (filter.mode != null && term.mode != filter.mode) continue;
     if (filter.groupName != null) {
       final cleanGroup = term.groupName.trim();
       if (filter.groupName == glossaryUngroupedFilter) {

@@ -172,6 +172,7 @@ class _GlossaryTermEditorSheetState extends State<_GlossaryTermEditorSheet> {
   late List<TermTypeDef> _types;
   late String _typeKey;
   late String _typeLabel;
+  late GlossaryTermMode _mode;
   late GlossaryScope _scope;
   List<_OptionDef> _options = const [];
   bool _loadingOptions = false;
@@ -203,6 +204,7 @@ class _GlossaryTermEditorSheetState extends State<_GlossaryTermEditorSheet> {
             !term.active);
     _types = List<TermTypeDef>.from(widget.types);
     _typeKey = term?.typeKey ?? widget.defaults.typeKey;
+    _mode = term?.mode ?? GlossaryTermMode.fixed;
     final matchingType = _types.where((t) => t.key == _typeKey).firstOrNull;
     if (matchingType != null) {
       _typeLabel = matchingType.label;
@@ -340,31 +342,38 @@ class _GlossaryTermEditorSheetState extends State<_GlossaryTermEditorSheet> {
   void _save() {
     final source = _source.text.trim();
     final target = _target.text.trim();
+    final isGuidance = _mode == GlossaryTermMode.guidance;
     if (source.isEmpty || target.isEmpty) {
-      showAppToast(context, '请填写源词和目标译名');
+      showAppToast(
+        context,
+        isGuidance ? '请填写源词和译法建议' : '请填写源词和目标译名',
+      );
       return;
     }
     final attributes = <String, String>{};
-    for (final option in _options) {
-      final value = _attributeControllers[option.key]?.text.trim() ?? '';
-      if (value.isNotEmpty) attributes[option.key] = value;
+    if (!isGuidance) {
+      for (final option in _options) {
+        final value = _attributeControllers[option.key]?.text.trim() ?? '';
+        if (value.isNotEmpty) attributes[option.key] = value;
+      }
     }
     Navigator.of(context).pop(
       GlossaryTermEditorResult(
         draft: GlossaryTermDraft(
           source: source,
           target: target,
-          typeKey: _typeKey,
-          typeLabel: _typeLabel,
+          typeKey: isGuidance ? 'term' : _typeKey,
+          typeLabel: isGuidance ? termTypeLabelFor('term') : _typeLabel,
+          mode: _mode,
           scope: _scope,
           groupName: _groupController.text.trim(),
-          note: _noteController.text.trim(),
+          note: isGuidance ? '' : _noteController.text.trim(),
           priority: widget.term?.priority ?? 0,
           active: _active,
           caseSensitive: _caseSensitive,
           attributes: attributes,
           sourceAliases: _splitTokens(_sourceAliases.text),
-          variants: _splitTokens(_variants.text),
+          variants: isGuidance ? const <String>[] : _splitTokens(_variants.text),
         ),
       ),
     );
@@ -427,6 +436,34 @@ class _GlossaryTermEditorSheetState extends State<_GlossaryTermEditorSheet> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    _sectionLabel(theme, '条目模式'),
+                    const SizedBox(height: 8),
+                    AppSegmentedButton<GlossaryTermMode>(
+                      segments: const [
+                        ButtonSegment(
+                          value: GlossaryTermMode.fixed,
+                          label: Text('固定译名'),
+                        ),
+                        ButtonSegment(
+                          value: GlossaryTermMode.guidance,
+                          label: Text('译法建议'),
+                        ),
+                      ],
+                      selected: {_mode},
+                      onSelectionChanged: (values) {
+                        setState(() => _mode = values.first);
+                      },
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _mode == GlossaryTermMode.guidance
+                          ? '命中源词时仅放入上下文供模型参考偏向，不强制替换也不高亮'
+                          : '命中源词时强制统一译名，支持误译纠偏与译文高亮',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
                     _sectionLabel(theme, '基本信息'),
                     const SizedBox(height: 10),
                     TextField(
@@ -438,31 +475,45 @@ class _GlossaryTermEditorSheetState extends State<_GlossaryTermEditorSheet> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    TextField(
-                      controller: _target,
-                      textInputAction: TextInputAction.next,
-                      decoration: _outlinedFieldDecoration(
-                        context,
-                        label: '目标译名',
+                    if (_mode == GlossaryTermMode.guidance)
+                      TextField(
+                        controller: _target,
+                        minLines: 2,
+                        maxLines: 4,
+                        decoration: _outlinedFieldDecoration(
+                          context,
+                          label: '译法建议',
+                          hintText: '如“偏向译为冷哼或嗤笑，视语境与语气灵活处理”',
+                          alignLabelWithHint: true,
+                        ),
+                      )
+                    else ...[
+                      TextField(
+                        controller: _target,
+                        textInputAction: TextInputAction.next,
+                        decoration: _outlinedFieldDecoration(
+                          context,
+                          label: '目标译名',
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      key: ValueKey(_typeKey),
-                      initialValue: _typeKey,
-                      decoration: _outlinedFieldDecoration(
-                        context,
-                        label: '类型',
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        key: ValueKey(_typeKey),
+                        initialValue: _typeKey,
+                        decoration: _outlinedFieldDecoration(
+                          context,
+                          label: '类型',
+                        ),
+                        items: [
+                          for (final type in _types)
+                            DropdownMenuItem(
+                              value: type.key,
+                              child: Text(type.label),
+                            ),
+                        ],
+                        onChanged: _changeType,
                       ),
-                      items: [
-                        for (final type in _types)
-                          DropdownMenuItem(
-                            value: type.key,
-                            child: Text(type.label),
-                          ),
-                      ],
-                      onChanged: _changeType,
-                    ),
+                    ],
                     const SizedBox(height: 12),
                     TextField(
                       controller: _groupController,
@@ -487,33 +538,35 @@ class _GlossaryTermEditorSheetState extends State<_GlossaryTermEditorSheet> {
                               ),
                       ),
                     ),
-                    if (_loadingOptions)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 12),
-                        child: LinearProgressIndicator(),
-                      )
-                    else
-                      for (final option in _options) ...[
-                        const SizedBox(height: 12),
-                        _OptionValueField(
-                          label: option.label,
-                          controller: _attributeControllers[option.key]!,
-                          suggestions:
-                              _optionValues[option.key] ?? const <String>[],
+                    if (_mode == GlossaryTermMode.fixed) ...[
+                      if (_loadingOptions)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: LinearProgressIndicator(),
+                        )
+                      else
+                        for (final option in _options) ...[
+                          const SizedBox(height: 12),
+                          _OptionValueField(
+                            label: option.label,
+                            controller: _attributeControllers[option.key]!,
+                            suggestions:
+                                _optionValues[option.key] ?? const <String>[],
+                          ),
+                        ],
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _noteController,
+                        minLines: 2,
+                        maxLines: 4,
+                        decoration: _outlinedFieldDecoration(
+                          context,
+                          label: '备注（可选）',
+                          hintText: '补充角色性别、身份或语境，开启注入后可传入翻译提示（建议 ≤40 字）',
+                          alignLabelWithHint: true,
                         ),
-                      ],
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _noteController,
-                      minLines: 2,
-                      maxLines: 4,
-                      decoration: _outlinedFieldDecoration(
-                        context,
-                        label: '备注（可选）',
-                        hintText: '补充角色性别、身份或语境，开启注入后可传入翻译提示（建议 ≤40 字）',
-                        alignLabelWithHint: true,
                       ),
-                    ),
+                    ],
                     const SizedBox(height: 16),
                     const Divider(height: 1),
                     const SizedBox(height: 12),
@@ -577,7 +630,9 @@ class _GlossaryTermEditorSheetState extends State<_GlossaryTermEditorSheet> {
                             ),
                           ),
                           subtitle: Text(
-                            '译名变体、错误变体、大小写与启用开关',
+                            _mode == GlossaryTermMode.guidance
+                                ? '英文别名、大小写与启用开关'
+                                : '译名变体、错误变体、大小写与启用开关',
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
@@ -592,15 +647,17 @@ class _GlossaryTermEditorSheetState extends State<_GlossaryTermEditorSheet> {
                                 hintText: '查词与翻译匹配时会与源词同等命中',
                               ),
                             ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              controller: _variants,
-                              decoration: _outlinedFieldDecoration(
-                                context,
-                                label: '错误变体（逗号分隔）',
-                                hintText: '后处理会把这些旧译名替换成目标译名',
+                            if (_mode == GlossaryTermMode.fixed) ...[
+                              const SizedBox(height: 12),
+                              TextField(
+                                controller: _variants,
+                                decoration: _outlinedFieldDecoration(
+                                  context,
+                                  label: '错误变体（逗号分隔）',
+                                  hintText: '后处理会把这些旧译名替换成目标译名',
+                                ),
                               ),
-                            ),
+                            ],
                             const SizedBox(height: 8),
                             SwitchListTile(
                               contentPadding: const EdgeInsets.symmetric(

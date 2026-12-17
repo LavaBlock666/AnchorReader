@@ -996,7 +996,10 @@ class SelectableRegionRegistry {
     }
 
     final sortedEntries = _entries.values.toList()
-      ..sort((a, b) => a.ref.order.compareTo(b.ref.order));
+      ..sort((a, b) {
+        final cmp = a.ref.order.compareTo(b.ref.order);
+        return cmp != 0 ? cmp : a.ref.sliceStart.compareTo(b.ref.sliceStart);
+      });
 
     final rects = <Rect>[];
     for (final entry in sortedEntries) {
@@ -1047,9 +1050,14 @@ class SelectableRegionRegistry {
     final hi = selection.last;
     Rect? startRect;
     Rect? endRect;
+    Rect? fallbackStartRect;
+    Rect? fallbackEndRect;
 
     final sortedEntries = _entries.values.toList()
-      ..sort((a, b) => a.ref.order.compareTo(b.ref.order));
+      ..sort((a, b) {
+        final cmp = a.ref.order.compareTo(b.ref.order);
+        return cmp != 0 ? cmp : a.ref.sliceStart.compareTo(b.ref.sliceStart);
+      });
 
     for (final entry in sortedEntries) {
       if (!entry.context.mounted) continue;
@@ -1090,28 +1098,35 @@ class SelectableRegionRegistry {
             handleBox.overlaps(expandedClip);
       }
 
-      if (startRect == null &&
-          entry.ref.id == lo.blockId &&
-          lo.start >= entry.ref.sliceStart &&
-          lo.start < entry.ref.sliceEnd) {
-        final mapped = MatrixUtils.transformRect(transform, boxes.first);
-        if (isHandleVisibleInClip(mapped, isStart: true)) {
-          startRect = mapped;
+      if (entry.ref.id == lo.blockId) {
+        final mappedStart = MatrixUtils.transformRect(transform, boxes.first);
+        if (isHandleVisibleInClip(mappedStart, isStart: true)) {
+          fallbackStartRect ??= mappedStart;
+          if (startRect == null &&
+              lo.start >= entry.ref.sliceStart &&
+              lo.start < entry.ref.sliceEnd) {
+            startRect = mappedStart;
+          }
         }
       }
 
-      if (endRect == null &&
-          entry.ref.id == hi.blockId &&
-          hi.end > entry.ref.sliceStart &&
-          hi.end <= math.min(entry.ref.sliceEnd, entry.ref.sourceText.length)) {
-        final mapped = MatrixUtils.transformRect(transform, boxes.last);
-        if (isHandleVisibleInClip(mapped, isStart: false)) {
-          endRect = mapped;
+      if (entry.ref.id == hi.blockId) {
+        final mappedEnd = MatrixUtils.transformRect(transform, boxes.last);
+        if (isHandleVisibleInClip(mappedEnd, isStart: false)) {
+          fallbackEndRect = mappedEnd;
+          if (endRect == null &&
+              hi.end > entry.ref.sliceStart &&
+              hi.end <= math.min(entry.ref.sliceEnd, entry.ref.sourceText.length)) {
+            endRect = mappedEnd;
+          }
         }
       }
     }
 
-    return (startRect: startRect, endRect: endRect);
+    return (
+      startRect: startRect ?? fallbackStartRect,
+      endRect: endRect ?? fallbackEndRect,
+    );
   }
 
   /// Computes local text-selection highlight rectangles inside [paragraph]

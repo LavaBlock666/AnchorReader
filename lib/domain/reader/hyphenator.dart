@@ -43,7 +43,7 @@ class Hyphenator {
 
   final LinkedHashMap<String, String> _paragraphCache =
       LinkedHashMap<String, String>();
-  static const int _maxCacheEntries = 512;
+  static const int _maxCacheEntries = 1024;
 
   static Hyphenator? _shared;
   static Future<Hyphenator>? _loading;

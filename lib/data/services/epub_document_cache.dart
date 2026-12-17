@@ -21,7 +21,7 @@ class EpubDocumentCache {
 
   static final EpubDocumentCache instance = EpubDocumentCache();
 
-  static const int cacheVersion = 1;
+  static const int cacheVersion = 3;
   static const int _maxL1Entries = 2;
 
   final Future<Directory> Function() _cacheDirectoryProvider;
