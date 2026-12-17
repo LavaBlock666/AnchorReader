@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/keyboard_inset_padding.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_edit_overlay_store.dart';
 import '../../data/repositories/book_repository.dart';
@@ -397,13 +398,8 @@ class _ParagraphEditorPageState extends State<ParagraphEditorPage> {
             builder: (sheetContext, setSheetState) {
               final cursor = controller.selection.baseOffset
                   .clamp(1, (block.text.length - 1).clamp(1, 1 << 20));
-              return Padding(
-                padding: EdgeInsets.fromLTRB(
-                  20,
-                  4,
-                  20,
-                  MediaQuery.viewInsetsOf(sheetContext).bottom + 20,
-                ),
+              return KeyboardInsetPadding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,

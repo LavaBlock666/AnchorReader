@@ -21,8 +21,9 @@ class AnchorReaderApp extends ConsumerWidget {
       unawaited(syncNativeLaunchTheme(AnchorColors.fromPreset(next)));
     });
     final preset = ref.watch(activeThemePresetProvider);
+    final uiFontFamily = ref.watch(activeUiFontFamilyProvider);
     final colors = AnchorColors.fromPreset(preset);
-    final theme = buildAnchorTheme(colors: colors);
+    final theme = buildAnchorTheme(colors: colors, fontFamily: uiFontFamily);
     return MaterialApp(
       title: 'AnchorReader',
       debugShowCheckedModeBanner: false,

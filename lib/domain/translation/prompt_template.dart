@@ -12,10 +12,6 @@ const List<String> promptTemplatePlaceholders = <String>[
 const String defaultPromptTemplate = '''【背景信息】
 {{worldbook}}
 
-【翻译要求】
-{{style}}
-{{preferences}}
-
 {{context}}
 
 {{glossary}}
@@ -23,7 +19,12 @@ const String defaultPromptTemplate = '''【背景信息】
 {{guidance}}
 
 【待翻译文本】
-{{source}}''';
+{{source}}
+
+【翻译任务】
+{{style}}
+{{preferences}}
+将【待翻译文本】翻译为中文，注意只需要输出翻译后的结果，不要额外解释。''';
 
 class PromptTemplateValidation {
   const PromptTemplateValidation({
@@ -86,17 +87,13 @@ String renderPromptTemplate({
     final tasks = [
       for (final item in taskItems)
         if (item.trim().isNotEmpty) item.trim(),
+      if (tag.isNotEmpty) tag,
     ];
-    final taskBlock = tasks.isEmpty
-        ? ''
-        : '【翻译要求】\n${[
-            for (var i = 0; i < tasks.length; i++) '${i + 1}、${tasks[i]}',
-          ].join('\n')}';
 
-    // Static prefix (worldbook + style + preferences) comes BEFORE dynamic
-    // per-sentence sections (context + glossary + guidance + tagClause + source)
-    // so llamadart KV-cache prefix reuse hits across consecutive sentences.
-    if (bg.isEmpty && taskBlock.isEmpty && ctx.isEmpty && tag.isEmpty) {
+    // Static prefix (worldbook) stays at the very top for llamadart KV-cache
+    // prefix reuse, while 【翻译任务】 sits right AFTER 【待翻译文本】 matching
+    // the official Hy-MT3 Personalization template for strongest adherence.
+    if (bg.isEmpty && tasks.isEmpty && ctx.isEmpty) {
       return [
         if (gl.isNotEmpty) gl,
         if (gd.isNotEmpty) gd,
@@ -104,14 +101,21 @@ String renderPromptTemplate({
       ].join('\n');
     }
 
+    final taskList = <String>[
+      ...tasks,
+      '将【待翻译文本】翻译为中文，注意只需要输出翻译后的结果，不要额外解释。',
+    ];
+    final taskBlock = '【翻译任务】\n${[
+      for (var i = 0; i < taskList.length; i++) '${i + 1}、${taskList[i]}',
+    ].join('\n')}';
+
     return [
       if (bg.isNotEmpty) bg,
-      if (taskBlock.isNotEmpty) taskBlock,
       if (ctx.isNotEmpty) ctx,
       if (gl.isNotEmpty) gl,
       if (gd.isNotEmpty) gd,
-      if (tag.isNotEmpty) '【格式要求】\n$tag',
-      '请将【待翻译文本】翻译为中文，注意只需要输出翻译后的结果，不要额外解释。\n\n【待翻译文本】\n$src',
+      '【待翻译文本】\n$src',
+      taskBlock,
     ].join('\n\n');
   }
 

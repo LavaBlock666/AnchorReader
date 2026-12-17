@@ -92,11 +92,11 @@ void main() {
       expect(find.text('底部居中'), findsOneWidget);
       expect(find.text('底部两侧'), findsOneWidget);
       expect(find.text('按·居中'), findsNothing);
-      expect(find.text('字体'), findsOneWidget);
-      final fontDropdown = tester.widget<DropdownButton<ReaderFontFamily>>(
-        find.byType(DropdownButton<ReaderFontFamily>),
+      expect(find.text('正文字体'), findsOneWidget);
+      final fontDropdown = tester.widget<DropdownButton<String>>(
+        find.byType(DropdownButton<String>).first,
       );
-      expect(fontDropdown.isExpanded, isFalse);
+      expect(fontDropdown.isExpanded, isTrue);
       expect(find.text('翻译模式'), findsNothing);
 
       // Toggling 左右翻页 OFF hides 书名与章节 and switches 阅读进度信息 to scroll options.

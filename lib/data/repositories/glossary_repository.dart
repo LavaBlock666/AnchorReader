@@ -333,8 +333,9 @@ class GlossaryRepository {
     required String? bookId,
     String? collectionId,
     required GlossaryTermDraft draft,
+    DateTime? timestampOverride,
   }) async {
-    final now = DateTime.now();
+    final now = timestampOverride ?? DateTime.now();
     final existing = id == null
         ? null
         : await (_db.select(_db.glossaryTerms)
@@ -691,6 +692,8 @@ class GlossaryRepository {
       var inserted = 0;
       var overwritten = 0;
       var skipped = 0;
+      final baseTime = DateTime.now();
+      var orderIndex = 0;
 
       for (final entry in entries) {
         final draft = entry.draft;
@@ -700,6 +703,8 @@ class GlossaryRepository {
           skipped++;
           continue;
         }
+        final entryTimestamp = baseTime.subtract(Duration(seconds: orderIndex));
+        orderIndex++;
 
         final GlossaryScope effectiveScope;
         if (entry.rawScope == 'collection' && collectionId != null) {
@@ -726,7 +731,7 @@ class GlossaryRepository {
               key: customKey,
               bookId: Value(bookId),
               label: label,
-              createdAt: DateTime.now(),
+              createdAt: entryTimestamp,
             ),
           );
           resolvedType = TermTypeDef(key: customKey, label: label);
@@ -739,6 +744,7 @@ class GlossaryRepository {
           target: cleanTarget,
           typeKey: resolvedType.key,
           typeLabel: resolvedType.label,
+          mode: draft.mode,
           scope: effectiveScope,
           groupName: draft.groupName.trim(),
           note: draft.note.trim(),
@@ -763,6 +769,7 @@ class GlossaryRepository {
             bookId: bookId,
             collectionId: collectionId,
             draft: normalizedDraft,
+            timestampOverride: entryTimestamp,
           );
           overwritten++;
         } else {
@@ -770,6 +777,7 @@ class GlossaryRepository {
             bookId: bookId,
             collectionId: collectionId,
             draft: normalizedDraft,
+            timestampOverride: entryTimestamp,
           );
           existingByKey[conflictKey] = created.id;
           inserted++;

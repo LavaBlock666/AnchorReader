@@ -440,7 +440,10 @@ void main() {
       final staticPrefix = p2.user.substring(0, ctxMarker);
       expect(p1.user, startsWith(staticPrefix));
       expect(staticPrefix, contains('【背景信息】'));
-      expect(staticPrefix, contains('【翻译要求】'));
+      expect(
+        p2.user.indexOf('【待翻译文本】'),
+        lessThan(p2.user.indexOf('【翻译任务】')),
+      );
     });
   });
 }

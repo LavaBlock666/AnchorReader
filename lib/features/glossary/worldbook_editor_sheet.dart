@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/widgets/keyboard_inset_padding.dart';
 import '../../domain/translation/worldbook_config.dart';
 import 'worldbook_tab_panel.dart';
 
@@ -16,13 +17,8 @@ Future<void> showWorldbookEditorSheet(
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
-    builder: (ctx) => Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        4,
-        20,
-        16 + MediaQuery.of(ctx).viewInsets.bottom,
-      ),
+    builder: (ctx) => KeyboardInsetPadding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
       child: SingleChildScrollView(
         child: WorldbookTabPanel(
           bookId: bookId,

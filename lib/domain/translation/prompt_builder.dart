@@ -42,7 +42,7 @@ class PromptBuildResult {
 /// message. No few-shot translation examples are used; only matched glossary
 /// entries are included, under the hard caps in [PromptBudget].
 class PromptBuilder {
-  static const String promptVersion = 'p0.2-v4';
+  static const String promptVersion = 'p0.2-v5';
 
   static String _collapseSingleLine(String raw) =>
       raw.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -169,11 +169,11 @@ class PromptBuilder {
 
     final tagClause = switch ((hasItalicTags, hasBoldTags)) {
       (true, true) =>
-        '原文中的<i></i>和<b></b>标签为格式分隔符，你必须在译文中保留等量的该标签包裹对应中文译词，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
+        '原文中的<i></i>和<b></b>标签为格式分隔符，你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
       (true, false) =>
-        '原文中的<i></i>标签为格式分隔符，你必须在译文中保留等量的该标签包裹对应中文译词，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
+        '原文中的<i></i>标签为格式分隔符，你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
       (false, true) =>
-        '原文中的<b></b>标签为格式分隔符，你必须在译文中保留等量的该标签包裹对应中文译词，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
+        '原文中的<b></b>标签为格式分隔符，你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
       (false, false) => '',
     };
 

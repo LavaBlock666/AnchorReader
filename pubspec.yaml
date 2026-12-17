@@ -82,6 +82,34 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  fonts:
+    - family: Literata
+      fonts:
+        - asset: assets/fonts/Literata-Variable.ttf
+        - asset: assets/fonts/Literata-Italic-Variable.ttf
+          style: italic
+    - family: EBGaramond
+      fonts:
+        - asset: assets/fonts/EBGaramond-Variable.ttf
+        - asset: assets/fonts/EBGaramond-Italic-Variable.ttf
+          style: italic
+    - family: Inter
+      fonts:
+        - asset: assets/fonts/Inter-Variable.ttf
+        - asset: assets/fonts/Inter-Italic-Variable.ttf
+          style: italic
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Variable.ttf
+        - asset: assets/fonts/JetBrainsMono-Italic-Variable.ttf
+          style: italic
+    - family: LXGWWenKai
+      fonts:
+        - asset: assets/fonts/LXGWWenKaiLite-Regular.ttf
+    - family: ZhuqueFangsong
+      fonts:
+        - asset: assets/fonts/ZhuqueFangsong-Regular.ttf
+
   # To add assets to your application, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg

@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
+import '../../domain/reader/font_config.dart';
 import '../../domain/reader/lookup_menu.dart';
 import '../../domain/reader/reader_display_config.dart';
 import '../../domain/reader/reader_preferences.dart';
@@ -65,6 +66,7 @@ class BookRepository {
   static const _scrollInfoModeKey = ReaderPreferences.scrollInfoModeKey;
   static const _themeKey = ReaderPreferences.themeKey;
   static const _customThemeKey = ReaderPreferences.customThemeKey;
+  static const _uiFontKey = ReaderPreferences.uiFontKey;
   static const _translationBlockStyleKey =
       ReaderPreferences.translationBlockStyleKey;
   static const _translationTypographyKey =
@@ -779,6 +781,17 @@ class BookRepository {
 
   Future<void> setThemeId(String id) =>
       _db.setSetting(_themeKey, normalizeThemeId(id));
+
+  Future<String> getUiFontId() async =>
+      AppFontCatalog.migrateLegacyFontId(
+        await _db.setting(_uiFontKey),
+        fallback: AppFontCatalog.systemId,
+      );
+
+  Future<void> setUiFontId(String fontId) => _db.setSetting(
+        _uiFontKey,
+        fontId.trim().isEmpty ? AppFontCatalog.systemId : fontId.trim(),
+      );
 
   Future<CustomThemeConfig> getCustomTheme() async =>
       CustomThemeConfig.parse(await _db.setting(_customThemeKey));

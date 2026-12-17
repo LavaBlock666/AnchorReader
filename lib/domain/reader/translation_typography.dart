@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'font_config.dart';
+
 /// 译文字体选项（仅影响译文显示与分页高度，不进入翻译缓存键）。
 enum TranslationFontFamily {
   followBody('跟随正文', null),
@@ -65,39 +67,76 @@ enum GlossaryHighlightStyle {
 @immutable
 class TranslationTypographyConfig {
   const TranslationTypographyConfig({
-    this.fontFamily = TranslationFontFamily.followBody,
+    TranslationFontFamily fontFamily = TranslationFontFamily.followBody,
+    String? fontId,
     this.fontSizeScale = 0.90,
     this.lineHeight = 1.6,
     this.indentMode = TranslationIndentMode.followBody,
     this.paddingPreset = TranslationPaddingPreset.standard,
     this.inheritSourceFormat = true,
+    this.italicMode = TranslationItalicMode.normal,
     this.glossaryHighlightStyle = GlossaryHighlightStyle.tint,
-  });
+  }) : fontId = fontId ??
+            (fontFamily == TranslationFontFamily.system
+                ? AppFontCatalog.systemId
+                : fontFamily == TranslationFontFamily.serif
+                    ? AppFontCatalog.systemSerifId
+                    : fontFamily == TranslationFontFamily.sansSerif
+                        ? AppFontCatalog.systemSansId
+                        : AppFontCatalog.followBodyId);
 
   static const defaults = TranslationTypographyConfig();
 
-  final TranslationFontFamily fontFamily;
+  final String fontId;
   final double fontSizeScale;
   final double lineHeight;
   final TranslationIndentMode indentMode;
   final TranslationPaddingPreset paddingPreset;
   final bool inheritSourceFormat;
+  final TranslationItalicMode italicMode;
   final GlossaryHighlightStyle glossaryHighlightStyle;
+
+  TranslationFontFamily get fontFamily => switch (fontId) {
+        AppFontCatalog.systemId => TranslationFontFamily.system,
+        AppFontCatalog.systemSerifId => TranslationFontFamily.serif,
+        AppFontCatalog.systemSansId => TranslationFontFamily.sansSerif,
+        _ => TranslationFontFamily.followBody,
+      };
 
   double resolveFontSize(double bodyFontSize) =>
       (bodyFontSize * fontSizeScale).clamp(11.0, 44.0).toDouble();
 
-  String? resolveFontFamily(String? bodyFontFamily) {
-    switch (fontFamily) {
-      case TranslationFontFamily.followBody:
-        return bodyFontFamily;
-      case TranslationFontFamily.system:
-        return null;
-      case TranslationFontFamily.serif:
-      case TranslationFontFamily.sansSerif:
-        return fontFamily.fontFamily;
+  String? resolveFontFamily(
+    String? bodyFontFamily, {
+    String bodyFontId = AppFontCatalog.systemId,
+    String uiFontId = AppFontCatalog.systemId,
+    List<CustomFontEntry> customFonts = const <CustomFontEntry>[],
+  }) {
+    if (fontId == AppFontCatalog.followBodyId && customFonts.isEmpty) {
+      return bodyFontFamily ??
+          AppFontCatalog.resolveBodyFontFamily(
+            bodyFontId,
+            uiFontId,
+            customFonts,
+          );
     }
+    return AppFontCatalog.resolveTranslationFontFamily(
+      fontId,
+      bodyFontId,
+      uiFontId,
+      customFonts,
+    );
   }
+
+  String resolveEffectiveFontId({
+    String bodyFontId = AppFontCatalog.systemId,
+    String uiFontId = AppFontCatalog.systemId,
+  }) =>
+      AppFontCatalog.resolveEffectiveTranslationFontId(
+        fontId,
+        bodyFontId,
+        uiFontId,
+      );
 
   double resolveIndentEm(double bodyIndentEm) {
     return bodyIndentEm.clamp(0.0, 4.0).toDouble();
@@ -133,15 +172,27 @@ class TranslationTypographyConfig {
 
   TranslationTypographyConfig copyWith({
     TranslationFontFamily? fontFamily,
+    String? fontId,
     double? fontSizeScale,
     double? lineHeight,
     TranslationIndentMode? indentMode,
     TranslationPaddingPreset? paddingPreset,
     bool? inheritSourceFormat,
+    TranslationItalicMode? italicMode,
     GlossaryHighlightStyle? glossaryHighlightStyle,
   }) {
+    final nextFontId = fontId ??
+        (fontFamily != null
+            ? (fontFamily == TranslationFontFamily.system
+                  ? AppFontCatalog.systemId
+                  : fontFamily == TranslationFontFamily.serif
+                      ? AppFontCatalog.systemSerifId
+                      : fontFamily == TranslationFontFamily.sansSerif
+                          ? AppFontCatalog.systemSansId
+                          : AppFontCatalog.followBodyId)
+            : this.fontId);
     return TranslationTypographyConfig(
-      fontFamily: fontFamily ?? this.fontFamily,
+      fontId: nextFontId,
       fontSizeScale: (fontSizeScale ?? this.fontSizeScale)
           .clamp(0.80, 1.20)
           .toDouble(),
@@ -149,18 +200,21 @@ class TranslationTypographyConfig {
       indentMode: indentMode ?? this.indentMode,
       paddingPreset: paddingPreset ?? this.paddingPreset,
       inheritSourceFormat: inheritSourceFormat ?? this.inheritSourceFormat,
+      italicMode: italicMode ?? this.italicMode,
       glossaryHighlightStyle:
           glossaryHighlightStyle ?? this.glossaryHighlightStyle,
     );
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
+        'fontId': fontId,
         'fontFamily': fontFamily.name,
         'fontSizeScale': fontSizeScale,
         'lineHeight': lineHeight,
         'indentMode': indentMode.name,
         'paddingPreset': paddingPreset.name,
         'inheritSourceFormat': inheritSourceFormat,
+        'italicMode': italicMode.name,
         'glossaryHighlightStyle': glossaryHighlightStyle.name,
       };
 
@@ -181,9 +235,10 @@ class TranslationTypographyConfig {
       }
 
       return TranslationTypographyConfig(
-        fontFamily:
-            enumValue('fontFamily', TranslationFontFamily.values) ??
-                defaults.fontFamily,
+        fontId: AppFontCatalog.migrateLegacyFontId(
+          (json['fontId'] as String?) ?? (json['fontFamily'] as String?),
+          fallback: defaults.fontId,
+        ),
         fontSizeScale: number('fontSizeScale', defaults.fontSizeScale)
             .clamp(0.80, 1.20)
             .toDouble(),
@@ -195,6 +250,7 @@ class TranslationTypographyConfig {
                 defaults.paddingPreset,
         inheritSourceFormat:
             json['inheritSourceFormat'] as bool? ?? defaults.inheritSourceFormat,
+        italicMode: TranslationItalicMode.fromId(json['italicMode'] as String?),
         glossaryHighlightStyle: enumValue(
               'glossaryHighlightStyle',
               GlossaryHighlightStyle.values,
@@ -210,23 +266,25 @@ class TranslationTypographyConfig {
   bool operator ==(Object other) {
     if (identical(this, other)) return true;
     return other is TranslationTypographyConfig &&
-        other.fontFamily == fontFamily &&
+        other.fontId == fontId &&
         other.fontSizeScale == fontSizeScale &&
         other.lineHeight == lineHeight &&
         other.indentMode == indentMode &&
         other.paddingPreset == paddingPreset &&
         other.inheritSourceFormat == inheritSourceFormat &&
+        other.italicMode == italicMode &&
         other.glossaryHighlightStyle == glossaryHighlightStyle;
   }
 
   @override
   int get hashCode => Object.hash(
-        fontFamily,
+        fontId,
         fontSizeScale,
         lineHeight,
         indentMode,
         paddingPreset,
         inheritSourceFormat,
+        italicMode,
         glossaryHighlightStyle,
       );
 }

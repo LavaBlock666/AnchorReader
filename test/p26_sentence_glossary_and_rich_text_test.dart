@@ -248,7 +248,7 @@ void main() {
       );
       expect(
         pTagged.user,
-        contains('原文中的<i></i>标签为格式分隔符，你必须在译文中保留等量的该标签包裹对应中文译词'),
+        contains('原文中的<i></i>标签为格式分隔符，你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。'),
       );
     });
   });
@@ -839,7 +839,7 @@ void main() {
       );
 
       expect(find.text('译文块按句展开'), findsOneWidget);
-      expect(find.text('句内局部斜体/粗体保留'), findsOneWidget);
+      expect(find.text('句内局部格式保留'), findsOneWidget);
       expect(find.text('上下文与世界书'), findsOneWidget);
       expect(find.text('按句拆分与渐进翻译'), findsOneWidget);
       expect(find.text('单句术语上限：12 条'), findsOneWidget);

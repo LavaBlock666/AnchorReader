@@ -6,6 +6,7 @@ import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/compact_option_row.dart';
 import '../../data/repositories/book_repository.dart';
 import '../../domain/reader/first_line_indent.dart';
+import '../../domain/reader/font_config.dart';
 import '../../domain/reader/lookup_menu.dart';
 import '../../domain/reader/reader_display_config.dart';
 import '../../domain/reader/reader_preferences.dart';
@@ -18,6 +19,7 @@ import '../../domain/translation/translation_style.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../../domain/theme/app_theme_config.dart';
 import '../favorites/lookup_menu_settings_page.dart';
+import 'font_picker_widgets.dart';
 import 'prompt_template_editor_page.dart';
 
 /// 阅读器设置与主页设置共用的三分段切换栏：「阅读」「布局」「翻译」。
@@ -137,6 +139,10 @@ class ReaderReadingSettingsSection extends StatefulWidget {
     required this.onThemeChanged,
     this.customTheme = CustomThemeConfig.defaults,
     this.onEditCustomTheme,
+    this.uiFontId = AppFontCatalog.systemId,
+    this.onUiFontChanged,
+    this.customFonts = const <CustomFontEntry>[],
+    this.onManageCustomFonts,
     required this.typography,
     required this.onTypographyChanged,
     required this.fontSize,
@@ -172,6 +178,10 @@ class ReaderReadingSettingsSection extends StatefulWidget {
   final ValueChanged<String> onThemeChanged;
   final CustomThemeConfig customTheme;
   final VoidCallback? onEditCustomTheme;
+  final String uiFontId;
+  final ValueChanged<String>? onUiFontChanged;
+  final List<CustomFontEntry> customFonts;
+  final VoidCallback? onManageCustomFonts;
   final TypographySettings typography;
   final ValueChanged<TypographySettings> onTypographyChanged;
   final double fontSize;
@@ -236,7 +246,8 @@ class _ReaderReadingSettingsSectionState
           .toDouble();
     }
     if (oldWidget.typography.fontWeight != widget.typography.fontWeight ||
-        oldWidget.typography.fontFamily != widget.typography.fontFamily) {
+        oldWidget.typography.fontId != widget.typography.fontId ||
+        oldWidget.uiFontId != widget.uiFontId) {
       _draftFontWeight = null;
     }
     if (oldWidget.brightness != widget.brightness) {
@@ -253,9 +264,20 @@ class _ReaderReadingSettingsSectionState
 
   @override
   Widget build(BuildContext context) {
-    final fontMeta = widget.typography.fontFamily;
+    final effectiveBodyFontId = AppFontCatalog.resolveEffectiveBodyFontId(
+      widget.typography.fontId,
+      widget.uiFontId,
+    );
+    final supportsWeight = AppFontCatalog.supportsFontWeightForId(
+      effectiveBodyFontId,
+      widget.customFonts,
+    );
+    final (minWeight, maxWeight) = AppFontCatalog.weightBoundsForId(
+      effectiveBodyFontId,
+      widget.customFonts,
+    );
     final activeWeight = (_draftFontWeight ?? widget.typography.fontWeight)
-        .clamp(fontMeta.minWeight, fontMeta.maxWeight);
+        .clamp(minWeight, maxWeight);
     final normalizedThemeId = normalizeThemeId(widget.themeId);
     final themeOptions = <AppThemePreset>[
       ...appThemePresets,
@@ -315,20 +337,40 @@ class _ReaderReadingSettingsSectionState
           },
         ),
         const SizedBox(height: 10),
-        SettingDropdownRow<ReaderFontFamily>(
-          label: '字体',
-          value: fontMeta,
-          items: [
-            for (final family in ReaderFontFamily.values)
-              DropdownMenuItem(
-                value: family,
-                child: Text(family.label),
-              ),
-          ],
+        if (widget.onUiFontChanged != null)
+          FontPickerDropdownRow(
+            label: '界面字体',
+            tier: FontPickerTier.ui,
+            value: widget.uiFontId,
+            customFonts: widget.customFonts,
+            onChanged: widget.onUiFontChanged!,
+          ),
+        FontPickerDropdownRow(
+          label: '正文字体',
+          tier: FontPickerTier.body,
+          value: widget.typography.fontId,
+          customFonts: widget.customFonts,
           onChanged: (value) => widget.onTypographyChanged(
-            widget.typography.copyWith(fontFamily: value),
+            widget.typography.copyWith(fontId: value),
           ),
         ),
+        if (widget.onManageCustomFonts != null)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: widget.onManageCustomFonts,
+              icon: const Icon(Icons.font_download_outlined, size: 16),
+              label: Text(
+                widget.customFonts.isEmpty
+                    ? '导入本地字体…'
+                    : '管理本地字体（${widget.customFonts.length}）',
+              ),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+            ),
+          ),
         const SizedBox(height: 8),
         Text('字号：${_draftFontSize.round()}'),
         Slider(
@@ -345,20 +387,19 @@ class _ReaderReadingSettingsSectionState
             widget.onFontSizeChanged(next);
           },
         ),
-        if (widget.typography.supportsFontWeight) ...[
+        if (supportsWeight) ...[
           Text('字重：$activeWeight'),
           Slider(
             value: activeWeight.toDouble(),
-            min: fontMeta.minWeight.toDouble(),
-            max: fontMeta.maxWeight.toDouble(),
-            divisions:
-                ((fontMeta.maxWeight - fontMeta.minWeight) ~/ 100).clamp(1, 10),
+            min: minWeight.toDouble(),
+            max: maxWeight.toDouble(),
+            divisions: ((maxWeight - minWeight) ~/ 100).clamp(1, 10),
             onChanged: (value) => setState(
               () => _draftFontWeight = (value / 100).round() * 100,
             ),
             onChangeEnd: (value) {
               final next = ((value / 100).round() * 100)
-                  .clamp(fontMeta.minWeight, fontMeta.maxWeight);
+                  .clamp(minWeight, maxWeight);
               setState(() => _draftFontWeight = null);
               widget.onTypographyChanged(
                 widget.typography.copyWith(fontWeight: next),
@@ -500,6 +541,10 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
     this.onTranslationOptionsChanged,
     this.bodyFontSize = 18.0,
     this.bodyFontFamily,
+    this.bodyFontId = AppFontCatalog.systemId,
+    this.uiFontId = AppFontCatalog.systemId,
+    this.customFonts = const <CustomFontEntry>[],
+    this.onManageCustomFonts,
     this.bodyIndentEm = 0.0,
     this.performancePreset,
     this.onPerformancePresetChanged,
@@ -529,6 +574,10 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
   final ValueChanged<TranslationOptionsConfig>? onTranslationOptionsChanged;
   final double bodyFontSize;
   final String? bodyFontFamily;
+  final String bodyFontId;
+  final String uiFontId;
+  final List<CustomFontEntry> customFonts;
+  final VoidCallback? onManageCustomFonts;
   final double bodyIndentEm;
   final LookupMenuConfig? lookupMenuConfig;
   final ValueChanged<LookupMenuConfig>? onLookupMenuConfigChanged;
@@ -780,6 +829,10 @@ class _ReaderTranslationSettingsSectionState
             final previewFontSize = previewConfig.resolveFontSize(
               widget.bodyFontSize,
             );
+            final effectiveTrFontId = previewConfig.resolveEffectiveFontId(
+              bodyFontId: widget.bodyFontId,
+              uiFontId: widget.uiFontId,
+            );
             final previewTextStyle = buildTranslationTextStyle(
               style: widget.translationBlockStyle,
               baseStyle: (theme.textTheme.bodyMedium ?? const TextStyle())
@@ -788,6 +841,9 @@ class _ReaderTranslationSettingsSectionState
                     height: previewConfig.lineHeight,
                     fontFamily: previewConfig.resolveFontFamily(
                       widget.bodyFontFamily,
+                      bodyFontId: widget.bodyFontId,
+                      uiFontId: widget.uiFontId,
+                      customFonts: widget.customFonts,
                     ),
                   ),
               colors: colors,
@@ -801,6 +857,12 @@ class _ReaderTranslationSettingsSectionState
               baseStyle: previewTextStyle,
               brandColor: colors.brand,
               isDark: colors.isDark,
+            );
+            final italicPreviewStyle = AppFontCatalog.applyTranslationItalicStyle(
+              previewTextStyle,
+              italicMode: previewConfig.italicMode,
+              effectiveTranslationFontId: effectiveTrFontId,
+              customFonts: widget.customFonts,
             );
             return Container(
               width: double.infinity,
@@ -817,6 +879,8 @@ class _ReaderTranslationSettingsSectionState
                     ?indentSpan,
                     const TextSpan(text: '译文样式预览：叫我'),
                     TextSpan(text: '以实玛利', style: termStyle),
+                    const TextSpan(text: '，'),
+                    TextSpan(text: '风轻声吹过', style: italicPreviewStyle),
                     const TextSpan(text: '。'),
                   ],
                 ),
@@ -826,20 +890,32 @@ class _ReaderTranslationSettingsSectionState
         ),
         if (widget.onTranslationTypographyChanged != null) ...[
           const SizedBox(height: 8),
-          SettingDropdownRow<TranslationFontFamily>(
+          FontPickerDropdownRow(
             label: '译文字体',
-            value: widget.translationTypography.fontFamily,
-            items: [
-              for (final family in TranslationFontFamily.values)
-                DropdownMenuItem(
-                  value: family,
-                  child: Text(family.label),
-                ),
-            ],
+            tier: FontPickerTier.translation,
+            value: widget.translationTypography.fontId,
+            customFonts: widget.customFonts,
             onChanged: (value) => widget.onTranslationTypographyChanged?.call(
-              widget.translationTypography.copyWith(fontFamily: value),
+              widget.translationTypography.copyWith(fontId: value),
             ),
           ),
+          if (widget.onManageCustomFonts != null)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: widget.onManageCustomFonts,
+                icon: const Icon(Icons.font_download_outlined, size: 16),
+                label: Text(
+                  widget.customFonts.isEmpty
+                      ? '导入本地字体…'
+                      : '管理本地字体（${widget.customFonts.length}）',
+                ),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+              ),
+            ),
           const SizedBox(height: 8),
           Text('译文字号比例：${(_draftFontSizeScale * 100).round()}%'),
           Slider(
@@ -898,6 +974,53 @@ class _ReaderTranslationSettingsSectionState
               widget.translationTypography.copyWith(inheritSourceFormat: value),
             ),
           ),
+          if (widget.translationTypography.inheritSourceFormat)
+            Padding(
+              padding: const EdgeInsets.only(left: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('句内局部格式保留'),
+                    subtitle: const Text('注入分隔符保留句中重点词斜体/粗体，异常自动降级纯文本'),
+                    value: widget.translationOptions.preserveInlineFormatTags,
+                    onChanged: widget.onTranslationOptionsChanged == null
+                        ? null
+                        : (value) => widget.onTranslationOptionsChanged!(
+                              widget.translationOptions.copyWith(
+                                preserveInlineFormatTags: value,
+                              ),
+                            ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text('译文斜体样式'),
+                  const SizedBox(height: 6),
+                  CompactOptionRow<TranslationItalicMode>(
+                    items: [
+                      for (final mode in TranslationItalicMode.values)
+                        CompactOptionItem<TranslationItalicMode>(
+                          value: mode,
+                          label: mode.label,
+                        ),
+                    ],
+                    selectedValue: widget.translationTypography.italicMode,
+                    onSelected: (mode) =>
+                        widget.onTranslationTypographyChanged?.call(
+                      widget.translationTypography.copyWith(italicMode: mode),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    widget.translationTypography.italicMode.description,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                  ),
+                  const SizedBox(height: 4),
+                ],
+              ),
+            ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('译文块按句展开'),
@@ -928,19 +1051,6 @@ class _ReaderTranslationSettingsSectionState
                         ),
               ),
             ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('句内局部斜体/粗体保留'),
-            subtitle: const Text('保留句中重点词斜体/粗体，异常自动降级纯文本'),
-            value: widget.translationOptions.preserveInlineFormatTags,
-            onChanged: widget.onTranslationOptionsChanged == null
-                ? null
-                : (value) => widget.onTranslationOptionsChanged!(
-                      widget.translationOptions.copyWith(
-                        preserveInlineFormatTags: value,
-                      ),
-                    ),
-          ),
           const SizedBox(height: 4),
           const Text('译文术语高亮'),
           const SizedBox(height: 6),

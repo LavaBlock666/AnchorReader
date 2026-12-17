@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import '../translation/translation_preference.dart';
+import '../translation/worldbook_config.dart';
 import 'glossary_term.dart';
 import 'term_type.dart';
 
@@ -23,6 +25,37 @@ class GlossaryImportEntry {
   final String? rawScope;
 }
 
+class GlossaryPreferenceRecord {
+  const GlossaryPreferenceRecord({
+    required this.scope,
+    required this.enabled,
+    required this.text,
+  });
+
+  final TranslationPreferenceScope scope;
+  final bool enabled;
+  final String text;
+}
+
+class GlossaryExtrasSnapshot {
+  const GlossaryExtrasSnapshot({
+    this.worldbook,
+    this.preferences = const <GlossaryPreferenceRecord>[],
+  });
+
+  final WorldbookData? worldbook;
+  final List<GlossaryPreferenceRecord> preferences;
+
+  bool get hasAnyContent {
+    final wb = worldbook;
+    final hasWb = wb != null &&
+        (wb.bookText.trim().isNotEmpty ||
+            wb.collectionText.trim().isNotEmpty ||
+            !wb.enabledForBook);
+    return hasWb || preferences.isNotEmpty;
+  }
+}
+
 class GlossaryParseResult {
   const GlossaryParseResult({
     required this.entries,
@@ -30,6 +63,7 @@ class GlossaryParseResult {
     required this.warnings,
     required this.detectedFormat,
     this.settings,
+    this.extras,
   });
 
   final List<GlossaryImportEntry> entries;
@@ -37,6 +71,7 @@ class GlossaryParseResult {
   final List<String> warnings;
   final String detectedFormat;
   final GlossaryBookSettingsSnapshot? settings;
+  final GlossaryExtrasSnapshot? extras;
 
   String get formatLabel => switch (detectedFormat) {
     'xlsx' => 'XLSX',
@@ -59,9 +94,74 @@ const List<String> glossaryFixedHeaders = <String>[
   'mode',
 ];
 
+const List<String> glossaryChineseFixedHeaders = <String>[
+  '原文',
+  '译名',
+  '类型',
+  '英文别名',
+  '区分大小写',
+  '错误变体',
+  '备注',
+  '是否启用',
+  '适用范围',
+  '分组',
+  '条目模式',
+];
+
+const List<String> glossaryExtrasSheetHeaders = <String>[
+  '类别',
+  '范围',
+  '是否启用',
+  '内容',
+];
+
 const String glossarySettingPrefix = '#SETTING';
 
-List<List<String>> encodeSettingRows(GlossaryBookSettingsSnapshot settings) {
+List<List<String>> glossaryExtrasToSheetRows({
+  GlossaryExtrasSnapshot? extras,
+  bool templateOnly = false,
+}) {
+  final rows = <List<String>>[
+    glossaryExtrasSheetHeaders,
+  ];
+  if (templateOnly || extras == null) {
+    return rows;
+  }
+  final wb = extras.worldbook;
+  if (wb != null) {
+    if (wb.collectionText.trim().isNotEmpty) {
+      rows.add(<String>[
+        '世界书',
+        '本合集',
+        wb.enabledForBook ? '是' : '否',
+        wb.collectionText.trim(),
+      ]);
+    }
+    if (wb.bookText.trim().isNotEmpty || !wb.enabledForBook) {
+      rows.add(<String>[
+        '世界书',
+        '本书',
+        wb.enabledForBook ? '是' : '否',
+        wb.bookText.trim(),
+      ]);
+    }
+  }
+  for (final pref in extras.preferences) {
+    if (pref.text.trim().isEmpty) continue;
+    rows.add(<String>[
+      '翻译偏好',
+      pref.scope.label,
+      pref.enabled ? '是' : '否',
+      pref.text.trim(),
+    ]);
+  }
+  return rows;
+}
+
+List<List<String>> encodeSettingRows(
+  GlossaryBookSettingsSnapshot settings, {
+  GlossaryExtrasSnapshot? extras,
+}) {
   final rows = <List<String>>[
     <String>[
       glossarySettingPrefix,
@@ -88,17 +188,55 @@ List<List<String>> encodeSettingRows(GlossaryBookSettingsSnapshot settings) {
       for (final opt in entry.value) '${opt.label}=${opt.defaultValue}',
     ]);
   }
+  if (extras != null) {
+    final wb = extras.worldbook;
+    if (wb != null) {
+      if (wb.collectionText.trim().isNotEmpty) {
+        rows.add(<String>[
+          glossarySettingPrefix,
+          'worldbook',
+          'collection',
+          wb.enabledForBook ? 'true' : 'false',
+          wb.collectionText.trim(),
+        ]);
+      }
+      if (wb.bookText.trim().isNotEmpty || !wb.enabledForBook) {
+        rows.add(<String>[
+          glossarySettingPrefix,
+          'worldbook',
+          'book',
+          wb.enabledForBook ? 'true' : 'false',
+          wb.bookText.trim(),
+        ]);
+      }
+    }
+    for (final pref in extras.preferences) {
+      if (pref.text.trim().isEmpty) continue;
+      rows.add(<String>[
+        glossarySettingPrefix,
+        'preference',
+        pref.scope.id,
+        pref.enabled ? 'true' : 'false',
+        pref.text.trim(),
+      ]);
+    }
+  }
   return rows;
 }
 
 List<List<String>> glossaryTermsToTableRows(
   List<GlossaryTerm> terms, {
   GlossaryBookSettingsSnapshot? settings,
+  GlossaryExtrasSnapshot? csvExtras,
   bool templateOnly = false,
+  bool chineseHeaders = false,
+  bool chineseValues = false,
 }) {
   final rows = <List<String>>[];
   if (settings != null) {
-    rows.addAll(encodeSettingRows(settings));
+    rows.addAll(encodeSettingRows(settings, extras: csvExtras));
+  } else if (csvExtras != null) {
+    rows.addAll(encodeExtrasOnlySettingRows(csvExtras));
   }
 
   final maxAttrPairs = terms.fold<int>(
@@ -110,10 +248,10 @@ List<List<String>> glossaryTermsToTableRows(
       : math.max(maxAttrPairs, 1);
 
   rows.add(<String>[
-    ...glossaryFixedHeaders,
+    ...(chineseHeaders ? glossaryChineseFixedHeaders : glossaryFixedHeaders),
     for (var i = 1; i <= pairCount; i++) ...<String>[
-      'attr${i}_name',
-      'attr${i}_value',
+      chineseHeaders ? '属性$i名称' : 'attr${i}_name',
+      chineseHeaders ? '属性$i值' : 'attr${i}_value',
     ],
   ]);
 
@@ -128,13 +266,17 @@ List<List<String>> glossaryTermsToTableRows(
       term.target,
       typeText,
       term.sourceAliases.join('|'),
-      term.caseSensitive ? 'true' : 'false',
+      chineseValues
+          ? (term.caseSensitive ? '是' : '否')
+          : (term.caseSensitive ? 'true' : 'false'),
       term.variants.join('|'),
       term.note,
-      term.active ? 'true' : 'false',
-      _scopeToken(term.scope),
+      chineseValues
+          ? (term.active ? '是' : '否')
+          : (term.active ? 'true' : 'false'),
+      chineseValues ? _chineseScopeLabel(term.scope) : _scopeToken(term.scope),
       term.groupName,
-      term.mode.id,
+      chineseValues ? term.mode.label : term.mode.id,
       for (final attr in term.visibleAttributes) ...<String>[
         attr.key,
         attr.value,
@@ -144,9 +286,46 @@ List<List<String>> glossaryTermsToTableRows(
   return rows;
 }
 
+List<List<String>> encodeExtrasOnlySettingRows(GlossaryExtrasSnapshot extras) {
+  final rows = <List<String>>[];
+  final wb = extras.worldbook;
+  if (wb != null) {
+    if (wb.collectionText.trim().isNotEmpty) {
+      rows.add(<String>[
+        glossarySettingPrefix,
+        'worldbook',
+        'collection',
+        wb.enabledForBook ? 'true' : 'false',
+        wb.collectionText.trim(),
+      ]);
+    }
+    if (wb.bookText.trim().isNotEmpty || !wb.enabledForBook) {
+      rows.add(<String>[
+        glossarySettingPrefix,
+        'worldbook',
+        'book',
+        wb.enabledForBook ? 'true' : 'false',
+        wb.bookText.trim(),
+      ]);
+    }
+  }
+  for (final pref in extras.preferences) {
+    if (pref.text.trim().isEmpty) continue;
+    rows.add(<String>[
+      glossarySettingPrefix,
+      'preference',
+      pref.scope.id,
+      pref.enabled ? 'true' : 'false',
+      pref.text.trim(),
+    ]);
+  }
+  return rows;
+}
+
 String encodeGlossaryCsv(
   List<GlossaryTerm> terms, {
   GlossaryBookSettingsSnapshot? settings,
+  GlossaryExtrasSnapshot? extras,
   bool includeBom = true,
   bool templateOnly = false,
 }) {
@@ -155,12 +334,19 @@ String encodeGlossaryCsv(
   for (final row in glossaryTermsToTableRows(
     terms,
     settings: settings,
+    csvExtras: extras,
     templateOnly: templateOnly,
   )) {
     buffer.writeln(row.map(_escapeCsvField).join(','));
   }
   return buffer.toString();
 }
+
+String _chineseScopeLabel(GlossaryScope scope) => switch (scope) {
+  GlossaryScope.collection => '本合集',
+  GlossaryScope.book => '本书',
+  GlossaryScope.global => '本书',
+};
 
 String _scopeToken(GlossaryScope scope) => switch (scope) {
   GlossaryScope.collection => 'collection',
@@ -224,7 +410,12 @@ bool _isSettingRow(List<String> row) =>
     row.isNotEmpty && row.first.trim().toUpperCase() == glossarySettingPrefix;
 
 GlossaryBookSettingsSnapshot? _parseSettingsRows(List<List<String>> settingRows) {
-  if (settingRows.isEmpty) return null;
+  final filtered = settingRows.where((r) {
+    if (r.length < 2) return false;
+    final sec = r[1].trim().toLowerCase();
+    return sec == 'defaults' || sec == 'types' || sec == 'options';
+  }).toList(growable: false);
+  if (filtered.isEmpty) return null;
   var defaultTypeLabel = '角色名';
   var defaultCaseSensitive = true;
   var defaultActive = true;
@@ -232,7 +423,7 @@ GlossaryBookSettingsSnapshot? _parseSettingsRows(List<List<String>> settingRows)
   final customTypes = <String>[];
   final optionsByTypeLabel = <String, List<GlossaryAttributeOptionDef>>{};
 
-  for (final row in settingRows) {
+  for (final row in filtered) {
     if (row.length < 2) continue;
     final section = row[1].trim().toLowerCase();
     if (section == 'defaults') {
@@ -303,16 +494,156 @@ GlossaryBookSettingsSnapshot? _parseSettingsRows(List<List<String>> settingRows)
   );
 }
 
+GlossaryExtrasSnapshot? _parseExtrasFromSettingRows(
+  List<List<String>> settingRows,
+) {
+  String bookWb = '';
+  String colWb = '';
+  var wbEnabled = true;
+  var hasWb = false;
+  final prefs = <GlossaryPreferenceRecord>[];
+
+  for (final row in settingRows) {
+    if (row.length < 2) continue;
+    final section = row[1].trim().toLowerCase();
+    if (section == 'worldbook') {
+      final scopeTok = row.length >= 3 ? row[2].trim().toLowerCase() : 'book';
+      final enabled = row.length >= 4
+          ? _readBool(row[3], defaultValue: true)
+          : true;
+      final content = row.length >= 5 ? row[4].trim() : '';
+      hasWb = true;
+      wbEnabled = enabled;
+      if (scopeTok == 'collection' || scopeTok == '合集' || scopeTok == '本合集') {
+        colWb = content;
+      } else {
+        bookWb = content;
+      }
+    } else if (section == 'preference') {
+      final scopeTok = row.length >= 3 ? row[2].trim().toLowerCase() : 'book';
+      final enabled = row.length >= 4
+          ? _readBool(row[3], defaultValue: true)
+          : true;
+      final text = row.length >= 5 ? row[4].trim() : '';
+      if (text.isEmpty) continue;
+      prefs.add(
+        GlossaryPreferenceRecord(
+          scope: _parsePrefScope(scopeTok),
+          enabled: enabled,
+          text: text,
+        ),
+      );
+    }
+  }
+
+  if (!hasWb && prefs.isEmpty) return null;
+  return GlossaryExtrasSnapshot(
+    worldbook: hasWb
+        ? WorldbookData(
+            bookText: bookWb,
+            collectionText: colWb,
+            enabledForBook: wbEnabled,
+          )
+        : null,
+    preferences: List<GlossaryPreferenceRecord>.unmodifiable(prefs),
+  );
+}
+
+GlossaryExtrasSnapshot? parseGlossaryExtrasSheetRows(List<List<String>> rows) {
+  final nonEmpty = rows
+      .where((row) => row.any((cell) => cell.trim().isNotEmpty))
+      .toList(growable: false);
+  if (nonEmpty.isEmpty) return null;
+
+  var start = 0;
+  var kindCol = 0;
+  var scopeCol = 1;
+  var enabledCol = 2;
+  var contentCol = 3;
+
+  final firstLower = nonEmpty.first.map((c) => c.trim().toLowerCase()).toList();
+  if (firstLower.contains('类别') ||
+      firstLower.contains('kind') ||
+      firstLower.contains('type') ||
+      firstLower.contains('内容') ||
+      firstLower.contains('content')) {
+    start = 1;
+    final foundKind = _findCol(firstLower, const ['类别', 'kind', 'type', '类型']);
+    final foundScope = _findCol(firstLower, const ['范围', 'scope', '适用范围']);
+    final foundEnabled = _findCol(firstLower, const ['是否启用', '启用', 'enabled', 'active']);
+    final foundContent = _findCol(firstLower, const ['内容', 'content', 'text', '文本']);
+    if (foundKind >= 0) kindCol = foundKind;
+    if (foundScope >= 0) scopeCol = foundScope;
+    if (foundEnabled >= 0) enabledCol = foundEnabled;
+    if (foundContent >= 0) contentCol = foundContent;
+  }
+
+  String bookWb = '';
+  String colWb = '';
+  var wbEnabled = true;
+  var hasWb = false;
+  final prefs = <GlossaryPreferenceRecord>[];
+
+  for (var i = start; i < nonEmpty.length; i++) {
+    final row = nonEmpty[i];
+    final kind = _cellAt(row, kindCol).trim().toLowerCase();
+    final scopeRaw = _cellAt(row, scopeCol).trim().toLowerCase();
+    final enabled = _readBool(_cellAt(row, enabledCol), defaultValue: true);
+    final content = _cellAt(row, contentCol).trim();
+    if (kind == '世界书' || kind == 'worldbook') {
+      hasWb = true;
+      wbEnabled = enabled;
+      if (scopeRaw == '本合集' || scopeRaw == '合集' || scopeRaw == 'collection') {
+        colWb = content;
+      } else {
+        bookWb = content;
+      }
+    } else if (kind == '翻译偏好' || kind == 'preference' || kind == '偏好') {
+      if (content.isEmpty) continue;
+      prefs.add(
+        GlossaryPreferenceRecord(
+          scope: _parsePrefScope(scopeRaw),
+          enabled: enabled,
+          text: content,
+        ),
+      );
+    }
+  }
+
+  if (!hasWb && prefs.isEmpty) return null;
+  return GlossaryExtrasSnapshot(
+    worldbook: hasWb
+        ? WorldbookData(
+            bookText: bookWb,
+            collectionText: colWb,
+            enabledForBook: wbEnabled,
+          )
+        : null,
+    preferences: List<GlossaryPreferenceRecord>.unmodifiable(prefs),
+  );
+}
+
+TranslationPreferenceScope _parsePrefScope(String lower) {
+  if (lower == 'global' || lower == '全局') {
+    return TranslationPreferenceScope.global;
+  }
+  if (lower == 'collection' || lower == '本合集' || lower == '合集') {
+    return TranslationPreferenceScope.collection;
+  }
+  return TranslationPreferenceScope.book;
+}
+
 GlossaryParseResult parseGlossaryTabularRows(
   List<List<String>> rows, {
   required GlossaryScope defaultScope,
   bool defaultCaseSensitive = true,
   required String detectedFormat,
+  GlossaryExtrasSnapshot? sheetExtras,
 }) {
   final nonEmpty = rows
       .where((row) => row.any((cell) => cell.trim().isNotEmpty))
       .toList(growable: false);
-  if (nonEmpty.isEmpty) {
+  if (nonEmpty.isEmpty && (sheetExtras == null || !sheetExtras.hasAnyContent)) {
     return GlossaryParseResult(
       entries: const <GlossaryImportEntry>[],
       skippedLines: 0,
@@ -331,6 +662,8 @@ GlossaryParseResult parseGlossaryTabularRows(
     }
   }
   final settings = _parseSettingsRows(settingRows);
+  final effectiveExtras =
+      sheetExtras ?? _parseExtrasFromSettingRows(settingRows);
 
   if (dataRows.isEmpty) {
     return GlossaryParseResult(
@@ -339,6 +672,7 @@ GlossaryParseResult parseGlossaryTabularRows(
       warnings: const <String>[],
       detectedFormat: detectedFormat,
       settings: settings,
+      extras: effectiveExtras,
     );
   }
 
@@ -371,11 +705,11 @@ GlossaryParseResult parseGlossaryTabularRows(
     typeCol = _findCol(header, const ['type', 'typekey', 'typelabel', '类型']);
     aliasesCol = _findCol(
       header,
-      const ['sourcealiases', 'source_aliases', 'aliases', '译名变体', '别名'],
+      const ['sourcealiases', 'source_aliases', 'aliases', '英文别名', '译名变体', '别名'],
     );
     caseCol = _findCol(
       header,
-      const ['casesensitive', 'case_sensitive', '强制匹配大小写', '大小写'],
+      const ['casesensitive', 'case_sensitive', '区分大小写', '强制匹配大小写', '大小写'],
     );
     variantsCol = _findCol(header, const ['variants', '错误变体', '变体']);
     noteCol = _findCol(header, const ['note', '备注', '笔记']);
@@ -396,6 +730,7 @@ GlossaryParseResult parseGlossaryTabularRows(
         warnings: warnings,
         detectedFormat: detectedFormat,
         settings: settings,
+        extras: effectiveExtras,
       );
     }
 
@@ -489,6 +824,7 @@ GlossaryParseResult parseGlossaryTabularRows(
     warnings: warnings,
     detectedFormat: detectedFormat,
     settings: settings,
+    extras: effectiveExtras,
   );
 }
 

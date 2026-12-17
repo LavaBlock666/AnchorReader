@@ -11,6 +11,7 @@ import '../data/repositories/translation_repository.dart';
 import '../data/repositories/word_favorites_repository.dart';
 import '../data/repositories/worldbook_repository.dart';
 import '../data/services/app_data_export_service.dart';
+import '../data/services/custom_font_service.dart';
 import '../data/services/llama_translation_engine.dart';
 import '../data/services/lookup_token_rules_store.dart';
 import '../data/services/model_manager.dart';
@@ -19,6 +20,7 @@ import '../data/services/translation_service.dart';
 import '../domain/glossary/glossary_term.dart';
 import '../domain/notes/unified_note.dart';
 import '../domain/translation/translation_preference.dart';
+import '../domain/reader/font_config.dart';
 import '../domain/reader/reader_preferences.dart';
 import '../domain/theme/app_theme_config.dart';
 
@@ -61,6 +63,10 @@ final wordFavoritesRepositoryProvider = Provider<WordFavoritesRepository>((ref) 
 
 final appDataExportServiceProvider = Provider<AppDataExportService>((ref) {
   return AppDataExportService(ref.watch(databaseProvider));
+});
+
+final customFontServiceProvider = Provider<CustomFontService>((ref) {
+  return CustomFontService(ref.watch(databaseProvider));
 });
 
 final worldbookRepositoryProvider = Provider<WorldbookRepository>((ref) {
@@ -107,10 +113,15 @@ final translationServiceProvider = Provider<TranslationService>((ref) {
     engine: ref.watch(llamaEngineProvider),
     initialRuntimeConfig: initialPrefs.modelRuntimeConfig,
     initialOptionsConfig: initialPrefs.translationOptions,
+    initialInheritSourceFormat:
+        initialPrefs.translationTypography.inheritSourceFormat,
   );
   final sub = bookRepo.watchReaderPreferences().listen((prefs) {
     service.updateRuntimeConfig(prefs.modelRuntimeConfig);
     service.updateOptionsConfig(prefs.translationOptions);
+    service.updateInheritSourceFormat(
+      prefs.translationTypography.inheritSourceFormat,
+    );
   });
   ref.onDispose(() {
     sub.cancel();
@@ -160,6 +171,12 @@ final activeThemePresetProvider = Provider<AppThemePreset>((ref) {
   final fallback = ref.watch(initialReaderPreferencesProvider);
   final prefs = ref.watch(readerPreferencesProvider).asData?.value ?? fallback;
   return resolveActiveThemePreset(prefs.themeId, prefs.customTheme);
+});
+
+final activeUiFontFamilyProvider = Provider<String?>((ref) {
+  final fallback = ref.watch(initialReaderPreferencesProvider);
+  final prefs = ref.watch(readerPreferencesProvider).asData?.value ?? fallback;
+  return AppFontCatalog.resolveUiFontFamily(prefs.uiFontId, prefs.customFonts);
 });
 
 final unifiedNotesProvider = StreamProvider<List<UnifiedNote>>((ref) {

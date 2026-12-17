@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:ui' show FontVariation, FontWeight;
 
+import 'font_config.dart';
+
 enum FirstLineIndentMode { followBook, custom }
 
 enum TypographyAlignMode { followBook, start, justify }
@@ -69,8 +71,14 @@ class TypographySettings {
     this.alignMode = TypographyAlignMode.followBook,
     this.headingAlignMode = HeadingAlignMode.center,
     this.firstLetterMode = FirstLetterMode.followBook,
-    this.fontFamily = ReaderFontFamily.system,
-  });
+    ReaderFontFamily fontFamily = ReaderFontFamily.system,
+    String? fontId,
+  }) : fontId = fontId ??
+            (fontFamily == ReaderFontFamily.serif
+                ? AppFontCatalog.systemSerifId
+                : fontFamily == ReaderFontFamily.sansSerif
+                    ? AppFontCatalog.systemSansId
+                    : AppFontCatalog.systemId);
 
   final double lineHeight;
   final double paragraphSpacingEm;
@@ -90,7 +98,13 @@ class TypographySettings {
   final TypographyAlignMode alignMode;
   final HeadingAlignMode headingAlignMode;
   final FirstLetterMode firstLetterMode;
-  final ReaderFontFamily fontFamily;
+  final String fontId;
+
+  ReaderFontFamily get fontFamily => switch (fontId) {
+        AppFontCatalog.systemSerifId => ReaderFontFamily.serif,
+        AppFontCatalog.systemSansId => ReaderFontFamily.sansSerif,
+        _ => ReaderFontFamily.system,
+      };
 
   static const defaults = TypographySettings();
 
@@ -132,7 +146,17 @@ class TypographySettings {
         FontVariation.weight((fontWeight + 200).clamp(600, 900).toDouble()),
       ];
 
-  bool get supportsFontWeight => fontFamily.supportsFontWeight;
+  bool supportsFontWeightForResolved({
+    String uiFontId = AppFontCatalog.systemId,
+    List<CustomFontEntry> customFonts = const <CustomFontEntry>[],
+  }) {
+    final effectiveId =
+        AppFontCatalog.resolveEffectiveBodyFontId(fontId, uiFontId);
+    return AppFontCatalog.supportsFontWeightForId(effectiveId, customFonts);
+  }
+
+  bool get supportsFontWeight =>
+      AppFontCatalog.supportsFontWeightForId(fontId, const <CustomFontEntry>[]);
 
   FontWeight? get effectiveTextFontWeight =>
       supportsFontWeight ? textFontWeight : null;
@@ -192,7 +216,16 @@ class TypographySettings {
     HeadingAlignMode? headingAlignMode,
     FirstLetterMode? firstLetterMode,
     ReaderFontFamily? fontFamily,
+    String? fontId,
   }) {
+    final nextFontId = fontId ??
+        (fontFamily != null
+            ? (fontFamily == ReaderFontFamily.serif
+                  ? AppFontCatalog.systemSerifId
+                  : fontFamily == ReaderFontFamily.sansSerif
+                      ? AppFontCatalog.systemSansId
+                      : AppFontCatalog.systemId)
+            : this.fontId);
     return TypographySettings(
       lineHeight: lineHeight ?? this.lineHeight,
       paragraphSpacingEm: paragraphSpacingEm ?? this.paragraphSpacingEm,
@@ -216,7 +249,7 @@ class TypographySettings {
       alignMode: alignMode ?? this.alignMode,
       headingAlignMode: headingAlignMode ?? this.headingAlignMode,
       firstLetterMode: firstLetterMode ?? this.firstLetterMode,
-      fontFamily: fontFamily ?? this.fontFamily,
+      fontId: nextFontId,
     );
   }
 
@@ -239,6 +272,7 @@ class TypographySettings {
         'alignMode': alignMode.name,
         'headingAlignMode': headingAlignMode.name,
         'firstLetterMode': firstLetterMode.name,
+        'fontId': fontId,
         'fontFamily': fontFamily.name,
       };
 
@@ -321,11 +355,10 @@ class TypographySettings {
               FirstLetterMode.values,
             ) ??
             defaults.firstLetterMode,
-        fontFamily: enumValue(
-              'fontFamily',
-              ReaderFontFamily.values,
-            ) ??
-            defaults.fontFamily,
+        fontId: AppFontCatalog.migrateLegacyFontId(
+          (json['fontId'] as String?) ?? (json['fontFamily'] as String?),
+          fallback: defaults.fontId,
+        ),
       );
     } catch (_) {
       return defaults;
@@ -354,7 +387,7 @@ class TypographySettings {
         other.alignMode == alignMode &&
         other.headingAlignMode == headingAlignMode &&
         other.firstLetterMode == firstLetterMode &&
-        other.fontFamily == fontFamily;
+        other.fontId == fontId;
   }
 
   @override
@@ -377,6 +410,6 @@ class TypographySettings {
         alignMode,
         headingAlignMode,
         firstLetterMode,
-        fontFamily,
+        fontId,
       );
 }

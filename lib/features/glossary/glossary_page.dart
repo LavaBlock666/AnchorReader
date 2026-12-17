@@ -10,11 +10,14 @@ import '../../app/providers.dart';
 import '../../core/widgets/app_segmented_button.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../data/repositories/glossary_repository.dart';
+import '../../data/repositories/translation_preferences_repository.dart';
+import '../../data/repositories/worldbook_repository.dart';
 import '../../domain/glossary/glossary_codec.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/glossary_view_filter.dart';
 import '../../domain/glossary/glossary_xlsx_codec.dart';
 import '../../domain/glossary/term_type.dart';
+import '../../domain/translation/translation_preference.dart';
 import '../../domain/translation/worldbook_config.dart';
 import 'glossary_settings_page.dart';
 import 'glossary_term_editor_dialog.dart';
@@ -833,30 +836,41 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage>
 
   Future<void> _openImportDialog() async {
     final repository = ref.read(glossaryRepositoryProvider);
+    final worldbookRepo = ref.read(worldbookRepositoryProvider);
+    final prefsRepo = ref.read(translationPreferencesRepositoryProvider);
     final defaults = await repository.getDefaults(bookId: widget.bookId);
     final col = _effectiveCollection();
     if (!mounted) return;
-    final outcome = await showDialog<
-        ({GlossaryImportSummary? summary, bool settingsApplied})>(
+    final outcome = await showDialog<({
+      GlossaryImportSummary? summary,
+      bool settingsApplied,
+      bool extrasApplied,
+    })>(
       context: context,
       builder: (_) => _ImportGlossaryDialog(
         bookId: widget.bookId,
         collectionId: col.id,
         repository: repository,
+        worldbookRepository: worldbookRepo,
+        preferencesRepository: prefsRepo,
         defaults: defaults,
       ),
     );
     if (outcome == null || !mounted) return;
     final summary = outcome.summary;
-    if (summary == null && outcome.settingsApplied) {
-      showAppToast(context, '已导入类型与选项设置');
+    final extraNote = [
+      if (outcome.settingsApplied) '类型与选项设置',
+      if (outcome.extrasApplied) '世界书/翻译偏好',
+    ].join('、');
+    if (summary == null && extraNote.isNotEmpty) {
+      showAppToast(context, '已导入$extraNote');
       return;
     }
     if (summary != null) {
-      final settingSuffix = outcome.settingsApplied ? '（已同步更新类型与选项设置）' : '';
+      final suffix = extraNote.isEmpty ? '' : '（已同步导入$extraNote）';
       showAppToast(
         context,
-        '导入完成：新增 ${summary.inserted} 条，覆盖 ${summary.overwritten} 条，跳过 ${summary.skipped} 条$settingSuffix',
+        '导入完成：新增 ${summary.inserted} 条，覆盖 ${summary.overwritten} 条，跳过 ${summary.skipped} 条$suffix',
       );
     }
   }
@@ -870,13 +884,19 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage>
       return;
     }
     final repository = ref.read(glossaryRepositoryProvider);
+    final worldbookRepo = ref.read(worldbookRepositoryProvider);
+    final prefsRepo = ref.read(translationPreferencesRepositoryProvider);
+    final col = _effectiveCollection();
     await showDialog<void>(
       context: context,
       builder: (_) => _ExportGlossaryDialog(
         bookId: widget.bookId,
         bookTitle: widget.bookTitle,
+        collectionId: col.id,
         terms: targets,
         repository: repository,
+        worldbookRepository: worldbookRepo,
+        preferencesRepository: prefsRepo,
       ),
     );
   }
@@ -1710,12 +1730,16 @@ class _ImportGlossaryDialog extends StatefulWidget {
     required this.bookId,
     required this.collectionId,
     required this.repository,
+    required this.worldbookRepository,
+    required this.preferencesRepository,
     required this.defaults,
   });
 
   final String bookId;
   final String? collectionId;
   final GlossaryRepository repository;
+  final WorldbookRepository worldbookRepository;
+  final TranslationPreferencesRepository preferencesRepository;
   final GlossaryDefaults defaults;
 
   @override
@@ -1731,6 +1755,7 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
           : GlossaryScope.book;
   GlossaryImportConflictPolicy _policy = GlossaryImportConflictPolicy.skip;
   bool _applySettings = true;
+  bool _applyExtras = true;
   String? _fileName;
   Uint8List? _xlsxBytes;
   bool _importing = false;
@@ -1788,9 +1813,91 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
     });
   }
 
+  Future<void> _applyImportedExtras(GlossaryExtrasSnapshot extras) async {
+    final wb = extras.worldbook;
+    if (wb != null) {
+      await widget.worldbookRepository.setEnabledForBook(
+        widget.bookId,
+        wb.enabledForBook,
+      );
+      if (wb.bookText.trim().isNotEmpty) {
+        await widget.worldbookRepository.saveBookText(
+          widget.bookId,
+          wb.bookText,
+        );
+      }
+      if (wb.collectionText.trim().isNotEmpty) {
+        if (widget.collectionId != null) {
+          await widget.worldbookRepository.saveCollectionText(
+            widget.collectionId!,
+            wb.collectionText,
+          );
+        } else if (wb.bookText.trim().isEmpty) {
+          await widget.worldbookRepository.saveBookText(
+            widget.bookId,
+            wb.collectionText,
+          );
+        }
+      }
+    }
+
+    if (extras.preferences.isNotEmpty) {
+      final current = await widget.preferencesRepository.loadForBook(
+        widget.bookId,
+        collectionId: widget.collectionId,
+      );
+      final existingByScope = <TranslationPreferenceScope, List<TranslationPreferenceItem>>{
+        TranslationPreferenceScope.global: current.global,
+        TranslationPreferenceScope.collection: current.collection,
+        TranslationPreferenceScope.book: current.book,
+      };
+      for (final pref in extras.preferences) {
+        final effectiveScope =
+            (pref.scope == TranslationPreferenceScope.collection &&
+                    widget.collectionId == null)
+                ? TranslationPreferenceScope.book
+                : pref.scope;
+        final existingList =
+            existingByScope[effectiveScope] ?? const <TranslationPreferenceItem>[];
+        final existing = existingList
+            .where((item) => item.text.trim() == pref.text.trim())
+            .firstOrNull;
+        if (existing != null) {
+          if (existing.enabled != pref.enabled) {
+            await widget.preferencesRepository.toggleItem(
+              scope: effectiveScope,
+              id: existing.id,
+              enabled: pref.enabled,
+              bookId: widget.bookId,
+              collectionId: widget.collectionId,
+            );
+          }
+        } else {
+          final created = await widget.preferencesRepository.upsertItem(
+            scope: effectiveScope,
+            text: pref.text,
+            enabled: pref.enabled,
+            bookId: widget.bookId,
+            collectionId: widget.collectionId,
+          );
+          if (created != null) {
+            existingByScope[effectiveScope] = [
+              ...existingList,
+              created,
+            ];
+          }
+        }
+      }
+    }
+  }
+
   Future<void> _submit(GlossaryParseResult parsed) async {
     final hasSettings = _applySettings && parsed.settings != null;
-    if ((parsed.entries.isEmpty && !hasSettings) || _importing) return;
+    final hasExtras =
+        _applyExtras && (parsed.extras?.hasAnyContent ?? false);
+    if ((parsed.entries.isEmpty && !hasSettings && !hasExtras) || _importing) {
+      return;
+    }
     setState(() => _importing = true);
     try {
       var settingsApplied = false;
@@ -1800,6 +1907,11 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
           parsed.settings!,
         );
         settingsApplied = true;
+      }
+      var extrasApplied = false;
+      if (hasExtras) {
+        await _applyImportedExtras(parsed.extras!);
+        extrasApplied = true;
       }
       GlossaryImportSummary? summary;
       if (parsed.entries.isNotEmpty) {
@@ -1815,6 +1927,7 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
       Navigator.of(context).pop((
         summary: summary,
         settingsApplied: settingsApplied,
+        extrasApplied: extrasApplied,
       ));
     } catch (error) {
       if (!mounted) return;
@@ -1843,6 +1956,7 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
     final parsed = _currentParsed();
     final theme = Theme.of(context);
     final hasCollection = widget.collectionId != null;
+    final hasExtras = parsed.extras?.hasAnyContent ?? false;
 
     return AlertDialog(
       title: const Text('批量导入术语'),
@@ -1904,7 +2018,7 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
                   decoration: const InputDecoration(
                     border: OutlineInputBorder(),
                     hintText:
-                        '支持 CSV、XLSX 文件，或每行一条（如 Arya -> 艾莉亚 / 原文\\t译名）',
+                        '支持 XLSX / CSV（中英文表头兼容），或每行一条（如 Arya -> 艾莉亚 / 原文\\t译名）',
                   ),
                 ),
               ],
@@ -1915,7 +2029,8 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
                     : parsed.warnings.isNotEmpty
                         ? parsed.warnings.first
                         : '已识别 ${parsed.entries.length} 条术语'
-                            '${parsed.settings != null ? '（含类型与选项设置）' : ''}'
+                            '${parsed.settings != null ? '、含类型设置' : ''}'
+                            '${hasExtras ? '、含世界书/偏好(${parsed.extras?.preferences.length ?? 0}条)' : ''}'
                             '（格式：${parsed.formatLabel}'
                             '${parsed.skippedLines > 0 ? '，跳过 ${parsed.skippedLines} 行' : ''}）',
                 style: theme.textTheme.bodySmall?.copyWith(
@@ -1934,6 +2049,20 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
                   title: const Text('同时导入文件中的类型与选项设置'),
                   subtitle: Text(
                     '包含自定义类型、附加选项默认值与新建默认值',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              ],
+              if (hasExtras) ...[
+                const SizedBox(height: 2),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _applyExtras,
+                  onChanged: (value) =>
+                      setState(() => _applyExtras = value ?? true),
+                  title: const Text('同时导入世界书与翻译偏好'),
+                  subtitle: Text(
+                    '覆盖本书/本合集世界书并追加新翻译偏好条目',
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
@@ -1988,14 +2117,15 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
         FilledButton(
           onPressed: (_importing ||
                   (parsed.entries.isEmpty &&
-                      !(_applySettings && parsed.settings != null)))
+                      !(_applySettings && parsed.settings != null) &&
+                      !(_applyExtras && hasExtras)))
               ? null
               : () => _submit(parsed),
           child: Text(
             _importing
                 ? '导入中…'
-                : parsed.entries.isEmpty && parsed.settings != null
-                    ? '仅导入设置'
+                : parsed.entries.isEmpty && (parsed.settings != null || hasExtras)
+                    ? '导入配置/世界书'
                     : '导入 ${parsed.entries.length} 条',
           ),
         ),
@@ -2008,14 +2138,20 @@ class _ExportGlossaryDialog extends StatefulWidget {
   const _ExportGlossaryDialog({
     required this.bookId,
     required this.bookTitle,
+    required this.collectionId,
     required this.terms,
     required this.repository,
+    required this.worldbookRepository,
+    required this.preferencesRepository,
   });
 
   final String bookId;
   final String bookTitle;
+  final String? collectionId;
   final List<GlossaryTerm> terms;
   final GlossaryRepository repository;
+  final WorldbookRepository worldbookRepository;
+  final TranslationPreferencesRepository preferencesRepository;
 
   @override
   State<_ExportGlossaryDialog> createState() => _ExportGlossaryDialogState();
@@ -2023,14 +2159,63 @@ class _ExportGlossaryDialog extends StatefulWidget {
 
 class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
   String _format = 'xlsx';
+  bool _includeExtras = true;
   bool _saving = false;
+
+  Future<({GlossaryBookSettingsSnapshot settings, GlossaryExtrasSnapshot? extras})>
+      _loadExportPayload() async {
+    final settings = await widget.repository.exportBookSettings(widget.bookId);
+    if (!_includeExtras) {
+      return (settings: settings, extras: null);
+    }
+    final wb = await widget.worldbookRepository.loadForBook(
+      widget.bookId,
+      collectionId: widget.collectionId,
+    );
+    final prefsData = await widget.preferencesRepository.loadForBook(
+      widget.bookId,
+      collectionId: widget.collectionId,
+    );
+    final prefRecords = <GlossaryPreferenceRecord>[
+      for (final item in prefsData.global)
+        GlossaryPreferenceRecord(
+          scope: TranslationPreferenceScope.global,
+          enabled: item.enabled,
+          text: item.text,
+        ),
+      for (final item in prefsData.collection)
+        GlossaryPreferenceRecord(
+          scope: TranslationPreferenceScope.collection,
+          enabled: item.enabled,
+          text: item.text,
+        ),
+      for (final item in prefsData.book)
+        GlossaryPreferenceRecord(
+          scope: TranslationPreferenceScope.book,
+          enabled: item.enabled,
+          text: item.text,
+        ),
+    ];
+    final extras = GlossaryExtrasSnapshot(
+      worldbook: wb,
+      preferences: prefRecords,
+    );
+    return (
+      settings: settings,
+      extras: extras.hasAnyContent ? extras : null,
+    );
+  }
 
   Future<void> _copyCsvToClipboard() async {
     if (widget.terms.isEmpty || _saving) return;
     setState(() => _saving = true);
     try {
-      final settings = await widget.repository.exportBookSettings(widget.bookId);
-      final content = encodeGlossaryCsv(widget.terms, settings: settings);
+      final payload = await _loadExportPayload();
+      final content = encodeGlossaryCsv(
+        widget.terms,
+        settings: payload.settings,
+        extras: payload.extras,
+      );
       await Clipboard.setData(ClipboardData(text: content));
       if (!mounted) return;
       Navigator.of(context).pop();
@@ -2047,7 +2232,7 @@ class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
     if (!templateOnly && widget.terms.isEmpty) return;
     setState(() => _saving = true);
     try {
-      final settings = await widget.repository.exportBookSettings(widget.bookId);
+      final payload = await _loadExportPayload();
       final now = DateTime.now();
       final dateTag =
           '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
@@ -2060,12 +2245,23 @@ class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
           ? '${prefix}_glossary_template_$dateTag.xlsx'
           : '${prefix}_glossary_$dateTag.$ext';
       final bytes = templateOnly
-          ? encodeGlossaryXlsxTemplate(settings: settings)
+          ? encodeGlossaryXlsxTemplate(
+              settings: payload.settings,
+              extras: payload.extras,
+            )
           : (ext == 'xlsx'
-              ? encodeGlossaryXlsx(widget.terms, settings: settings)
+              ? encodeGlossaryXlsx(
+                  widget.terms,
+                  settings: payload.settings,
+                  extras: payload.extras,
+                )
               : Uint8List.fromList(
                   utf8.encode(
-                    encodeGlossaryCsv(widget.terms, settings: settings),
+                    encodeGlossaryCsv(
+                      widget.terms,
+                      settings: payload.settings,
+                      extras: payload.extras,
+                    ),
                   ),
                 ));
       final mimeType = ext == 'xlsx'
@@ -2085,7 +2281,7 @@ class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
       Navigator.of(context).pop();
       showAppToast(
         context,
-        templateOnly ? '已保存导入模板' : '已导出 ${widget.terms.length} 条术语',
+        templateOnly ? '已保存中文双表导入模板' : '已导出 ${widget.terms.length} 条术语',
       );
     } catch (error) {
       if (!mounted) return;
@@ -2099,7 +2295,7 @@ class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
     final theme = Theme.of(context);
     final hasTerms = widget.terms.isNotEmpty;
     return AlertDialog(
-      title: const Text('批量导出术语'),
+      title: const Text('批量导出术语与设定'),
       content: SizedBox(
         width: 440,
         child: Column(
@@ -2108,15 +2304,28 @@ class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
           children: [
             Text(
               hasTerms
-                  ? '共 ${widget.terms.length} 条术语（含本书类型与选项设置、末尾拆列附加选项）'
-                  : '当前暂无术语，可先保存 XLSX 模板按格式填写后导入',
+                  ? '共 ${widget.terms.length} 条术语（XLSX 采用中文表头并附「世界书与翻译偏好」工作表）'
+                  : '当前暂无术语，可先保存中文双表 XLSX 模板按格式填写后导入',
               style: theme.textTheme.bodyMedium,
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _includeExtras,
+              onChanged: _saving
+                  ? null
+                  : (v) => setState(() => _includeExtras = v ?? true),
+              title: const Text('同时导出世界书与翻译偏好'),
+              subtitle: Text(
+                '含本书/合集世界书与全局/合集/本书翻译偏好',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+            const SizedBox(height: 8),
             AppSegmentedButton<String>(
               segments: const [
-                ButtonSegment(value: 'xlsx', label: Text('XLSX（Excel）')),
-                ButtonSegment(value: 'csv', label: Text('CSV（表格）')),
+                ButtonSegment(value: 'xlsx', label: Text('XLSX（双表中文）')),
+                ButtonSegment(value: 'csv', label: Text('CSV（兼容表格）')),
               ],
               selected: {_format},
               onSelectionChanged: (values) =>

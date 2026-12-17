@@ -15,6 +15,7 @@ import '../../data/services/lookup_token_rules_store.dart';
 import '../../data/services/model_manager.dart';
 import '../../data/services/system_status_service.dart';
 import '../../domain/notes/unified_note.dart';
+import '../../domain/reader/font_config.dart';
 import '../../domain/reader/lookup_menu.dart';
 import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/typography_settings.dart';
@@ -22,6 +23,7 @@ import '../../domain/theme/app_theme_config.dart';
 import '../../domain/translation/model_runtime_config.dart';
 import '../favorites/lookup_menu_settings_page.dart';
 import 'custom_theme_editor_page.dart';
+import 'font_picker_widgets.dart';
 import 'lookup_token_rules_editor_page.dart';
 import 'model_benchmark_page.dart';
 import 'reader_settings_widgets.dart';
@@ -244,6 +246,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           onThemeChanged: repo.setThemeId,
           customTheme: prefs.customTheme,
           onEditCustomTheme: () => _openCustomThemeEditor(prefs),
+          uiFontId: prefs.uiFontId,
+          onUiFontChanged: repo.setUiFontId,
+          customFonts: prefs.customFonts,
+          onManageCustomFonts: () => showCustomFontManagerDialog(
+            context,
+            customFontService: ref.read(customFontServiceProvider),
+          ),
           typography: prefs.typography,
           onTypographyChanged: repo.setTypography,
           fontSize: prefs.fontSize,
@@ -441,7 +450,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           activeModelKey: _activeModelKey,
           onTranslationOptionsChanged: repo.setTranslationOptions,
           bodyFontSize: prefs.fontSize,
-          bodyFontFamily: prefs.typography.fontFamily.fontFamily,
+          bodyFontFamily: AppFontCatalog.resolveBodyFontFamily(
+            prefs.typography.fontId,
+            prefs.uiFontId,
+            prefs.customFonts,
+          ),
+          bodyFontId: prefs.typography.fontId,
+          uiFontId: prefs.uiFontId,
+          customFonts: prefs.customFonts,
+          onManageCustomFonts: () => showCustomFontManagerDialog(
+            context,
+            customFontService: ref.read(customFontServiceProvider),
+          ),
           bodyIndentEm:
               prefs.typography.firstLineIndentMode == FirstLineIndentMode.custom
                   ? prefs.typography.firstLineIndentEm

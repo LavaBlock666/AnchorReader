@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/widgets/app_segmented_button.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/keyboard_inset_padding.dart';
 import '../../data/repositories/glossary_repository.dart';
 import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/term_type.dart';
@@ -392,11 +393,10 @@ class _GlossaryTermEditorSheetState extends State<_GlossaryTermEditorSheet> {
   Widget build(BuildContext context) {
     final hasCollection = widget.collectionId != null;
     final theme = Theme.of(context);
-    final media = MediaQuery.of(context);
-    return Padding(
-      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    return KeyboardInsetPadding(
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: media.size.height * 0.88),
+        constraints: BoxConstraints(maxHeight: screenHeight * 0.88),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

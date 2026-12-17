@@ -22,7 +22,10 @@ SystemUiOverlayStyle systemOverlayStyleForSurface(
   );
 }
 
-ThemeData buildAnchorTheme({AnchorColors colors = AnchorColors.light}) {
+ThemeData buildAnchorTheme({
+  AnchorColors colors = AnchorColors.light,
+  String? fontFamily,
+}) {
   final ink = colors.ink;
   final paper = colors.paper;
   final accent = colors.brand;
@@ -121,6 +124,7 @@ ThemeData buildAnchorTheme({AnchorColors colors = AnchorColors.light}) {
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
+    fontFamily: fontFamily,
     extensions: <ThemeExtension<dynamic>>[colors],
     colorScheme: scheme,
     scaffoldBackgroundColor: paper,

@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/widgets/keyboard_inset_padding.dart';
+
 /// 笔记编辑页返回结果，包含文本与可选的自定义修改时间。
 @immutable
 class WordNoteEditResult {
@@ -90,7 +92,6 @@ class _WordNotePageState extends State<WordNotePage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final timestamp = _timestamp;
     return Scaffold(
       resizeToAvoidBottomInset: false,
@@ -118,8 +119,8 @@ class _WordNotePageState extends State<WordNotePage> {
           ),
         ],
       ),
-      body: Padding(
-        padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + keyboard),
+      body: KeyboardInsetPadding(
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

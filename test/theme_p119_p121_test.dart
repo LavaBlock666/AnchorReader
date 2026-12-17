@@ -342,7 +342,7 @@ void main() {
       expect(editCustomTapped, 1);
 
       expect(find.text('译文样式'), findsOneWidget);
-      expect(find.text('译文样式预览：叫我以实玛利。'), findsOneWidget);
+      expect(find.text('译文样式预览：叫我以实玛利，风轻声吹过。'), findsOneWidget);
       for (final style in TranslationBlockStyle.values) {
         expect(find.text(style.label), findsOneWidget);
       }

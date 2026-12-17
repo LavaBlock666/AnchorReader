@@ -9,35 +9,82 @@ import 'glossary_term.dart';
 
 const int _maxXlsxColumns = 256;
 
-/// Encodes [terms] (with optional leading `#SETTING` rows from [settings])
-/// into an OOXML `.xlsx` workbook readable by Excel/WPS/Sheets.
+/// 将 [terms]（及可选 `#SETTING` / [extras] 世界书与翻译偏好）编码为双工作表
+/// OOXML `.xlsx` 工作簿（Sheet 1：`术语表`，中文表头与中文布尔/范围/模式值；
+/// Sheet 2：`世界书与翻译偏好`），兼容 Excel/WPS/Google Sheets。
 Uint8List encodeGlossaryXlsx(
   List<GlossaryTerm> terms, {
   GlossaryBookSettingsSnapshot? settings,
+  GlossaryExtrasSnapshot? extras,
 }) {
-  final rows = glossaryTermsToTableRows(terms, settings: settings);
-  return _buildXlsxFromRows(rows);
+  final termRows = glossaryTermsToTableRows(
+    terms,
+    settings: settings,
+    chineseHeaders: true,
+    chineseValues: true,
+  );
+  final extraRows = glossaryExtrasToSheetRows(extras: extras);
+  return _buildXlsxWorkbook(
+    sheets: <({String name, List<List<String>> rows})>[
+      (name: '术语表', rows: termRows),
+      (name: '世界书与翻译偏好', rows: extraRows),
+    ],
+  );
 }
 
-/// Encodes a fillable `.xlsx` template containing the current book's
-/// `#SETTING` rows and the column headers (with paired attribute columns).
+/// 生成可填写导入的 `.xlsx` 模板（包含当前书籍 `#SETTING` 配置、双表中文表头及属性对列）。
 Uint8List encodeGlossaryXlsxTemplate({
   required GlossaryBookSettingsSnapshot settings,
+  GlossaryExtrasSnapshot? extras,
 }) {
-  final rows = glossaryTermsToTableRows(
+  final termRows = glossaryTermsToTableRows(
     const <GlossaryTerm>[],
     settings: settings,
     templateOnly: true,
+    chineseHeaders: true,
+    chineseValues: true,
   );
-  return _buildXlsxFromRows(rows);
+  final extraRows = glossaryExtrasToSheetRows(
+    extras: extras,
+    templateOnly: extras == null,
+  );
+  return _buildXlsxWorkbook(
+    sheets: <({String name, List<List<String>> rows})>[
+      (name: '术语表', rows: termRows),
+      (name: '世界书与翻译偏好', rows: extraRows),
+    ],
+  );
 }
 
-Uint8List _buildXlsxFromRows(List<List<String>> rows) {
+Uint8List _buildXlsxWorkbook({
+  required List<({String name, List<List<String>> rows})> sheets,
+}) {
   final archive = Archive();
 
   void addXml(String path, String xml) {
     final bytes = utf8.encode(xml);
     archive.addFile(ArchiveFile(path, bytes.length, bytes));
+  }
+
+  final contentTypeOverrides = StringBuffer()
+    ..write(
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>',
+    );
+  final sheetElements = StringBuffer();
+  final relElements = StringBuffer();
+
+  for (var i = 0; i < sheets.length; i++) {
+    final idx = i + 1;
+    final escapedName = _escapeXmlText(_stripInvalidXmlChars(sheets[i].name));
+    contentTypeOverrides.write(
+      '<Override PartName="/xl/worksheets/sheet$idx.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>',
+    );
+    sheetElements.write(
+      '<sheet name="$escapedName" sheetId="$idx" r:id="rId$idx"/>',
+    );
+    relElements.write(
+      '<Relationship Id="rId$idx" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet$idx.xml"/>',
+    );
   }
 
   addXml(
@@ -46,8 +93,7 @@ Uint8List _buildXlsxFromRows(List<List<String>> rows) {
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
     '<Default Extension="xml" ContentType="application/xml"/>'
-    '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
-    '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+    '$contentTypeOverrides'
     '</Types>',
   );
 
@@ -64,7 +110,7 @@ Uint8List _buildXlsxFromRows(List<List<String>> rows) {
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
     'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-    '<sheets><sheet name="Glossary" sheetId="1" r:id="rId1"/></sheets>'
+    '<sheets>$sheetElements</sheets>'
     '</workbook>',
   );
 
@@ -72,37 +118,41 @@ Uint8List _buildXlsxFromRows(List<List<String>> rows) {
     'xl/_rels/workbook.xml.rels',
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+    '$relElements'
     '</Relationships>',
   );
 
-  final sheet = StringBuffer()
-    ..write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
-    ..write(
-      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
-    )
-    ..write('<sheetData>');
+  for (var i = 0; i < sheets.length; i++) {
+    final idx = i + 1;
+    final rows = sheets[i].rows;
+    final sheet = StringBuffer()
+      ..write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>')
+      ..write(
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+      )
+      ..write('<sheetData>');
 
-  for (var r = 0; r < rows.length; r++) {
-    final rowNumber = r + 1;
-    final row = rows[r];
-    sheet.write('<row r="$rowNumber">');
-    for (var c = 0; c < row.length; c++) {
-      final ref = '${_columnName(c)}$rowNumber';
-      final value = _escapeXmlText(_stripInvalidXmlChars(row[c]));
-      sheet.write('<c r="$ref" t="inlineStr"><is><t');
-      if (value.startsWith(' ') ||
-          value.endsWith(' ') ||
-          value.contains('\n')) {
-        sheet.write(' xml:space="preserve"');
+    for (var r = 0; r < rows.length; r++) {
+      final rowNumber = r + 1;
+      final row = rows[r];
+      sheet.write('<row r="$rowNumber">');
+      for (var c = 0; c < row.length; c++) {
+        final ref = '${_columnName(c)}$rowNumber';
+        final value = _escapeXmlText(_stripInvalidXmlChars(row[c]));
+        sheet.write('<c r="$ref" t="inlineStr"><is><t');
+        if (value.startsWith(' ') ||
+            value.endsWith(' ') ||
+            value.contains('\n')) {
+          sheet.write(' xml:space="preserve"');
+        }
+        sheet.write('>$value</t></is></c>');
       }
-      sheet.write('>$value</t></is></c>');
+      sheet.write('</row>');
     }
-    sheet.write('</row>');
-  }
 
-  sheet.write('</sheetData></worksheet>');
-  addXml('xl/worksheets/sheet1.xml', sheet.toString());
+    sheet.write('</sheetData></worksheet>');
+    addXml('xl/worksheets/sheet$idx.xml', sheet.toString());
+  }
 
   final encoded = ZipEncoder().encode(archive);
   return Uint8List.fromList(encoded);
@@ -135,9 +185,8 @@ GlossaryParseResult parseGlossaryXlsx(
       }
     }
 
-    final sheetPath = _resolveFirstSheetPath(byPath);
-    final sheetFile = byPath[sheetPath];
-    if (sheetFile == null) {
+    final sheetPaths = _resolveOrderedSheetPaths(byPath);
+    if (sheetPaths.isEmpty) {
       return const GlossaryParseResult(
         entries: <GlossaryImportEntry>[],
         skippedLines: 0,
@@ -146,32 +195,27 @@ GlossaryParseResult parseGlossaryXlsx(
       );
     }
 
-    final sheetDoc = XmlDocument.parse(
-      utf8.decode(sheetFile.content, allowMalformed: true),
-    );
-    final tableRows = <List<String>>[];
-
-    for (final rowEl in sheetDoc.findAllElements('row')) {
-      final cellsByIndex = <int, String>{};
-      var fallbackCol = 0;
-      var maxCol = -1;
-      for (final cellEl in rowEl.children.whereType<XmlElement>()) {
-        if (cellEl.name.local != 'c') continue;
-        final ref = cellEl.getAttribute('r');
-        final colIndex =
-            ref == null ? fallbackCol : (_parseColumnIndex(ref) ?? fallbackCol);
-        if (colIndex < 0 || colIndex >= _maxXlsxColumns) continue;
-        fallbackCol = colIndex + 1;
-        if (colIndex > maxCol) maxCol = colIndex;
-        cellsByIndex[colIndex] = _extractCellText(cellEl, sharedStrings);
-      }
-      if (maxCol < 0) continue;
-      final denseRow = List<String>.generate(
-        maxCol + 1,
-        (i) => cellsByIndex[i] ?? '',
-        growable: false,
+    final firstFile = byPath[sheetPaths.first];
+    if (firstFile == null) {
+      return const GlossaryParseResult(
+        entries: <GlossaryImportEntry>[],
+        skippedLines: 0,
+        warnings: <String>['XLSX 中未找到工作表内容'],
+        detectedFormat: 'xlsx',
       );
-      tableRows.add(denseRow);
+    }
+
+    final tableRows = _extractSheetRows(firstFile, sharedStrings);
+    GlossaryExtrasSnapshot? sheetExtras;
+    for (var s = 1; s < sheetPaths.length; s++) {
+      final extraFile = byPath[sheetPaths[s]];
+      if (extraFile == null) continue;
+      final extraRows = _extractSheetRows(extraFile, sharedStrings);
+      final parsedExtras = parseGlossaryExtrasSheetRows(extraRows);
+      if (parsedExtras != null) {
+        sheetExtras = parsedExtras;
+        break;
+      }
     }
 
     return parseGlossaryTabularRows(
@@ -179,6 +223,7 @@ GlossaryParseResult parseGlossaryXlsx(
       defaultScope: defaultScope,
       defaultCaseSensitive: defaultCaseSensitive,
       detectedFormat: 'xlsx',
+      sheetExtras: sheetExtras,
     );
   } catch (error) {
     return GlossaryParseResult(
@@ -190,7 +235,41 @@ GlossaryParseResult parseGlossaryXlsx(
   }
 }
 
-String _resolveFirstSheetPath(Map<String, ArchiveFile> byPath) {
+List<List<String>> _extractSheetRows(
+  ArchiveFile sheetFile,
+  List<String> sharedStrings,
+) {
+  final sheetDoc = XmlDocument.parse(
+    utf8.decode(sheetFile.content, allowMalformed: true),
+  );
+  final tableRows = <List<String>>[];
+  for (final rowEl in sheetDoc.findAllElements('row')) {
+    final cellsByIndex = <int, String>{};
+    var fallbackCol = 0;
+    var maxCol = -1;
+    for (final cellEl in rowEl.children.whereType<XmlElement>()) {
+      if (cellEl.name.local != 'c') continue;
+      final ref = cellEl.getAttribute('r');
+      final colIndex =
+          ref == null ? fallbackCol : (_parseColumnIndex(ref) ?? fallbackCol);
+      if (colIndex < 0 || colIndex >= _maxXlsxColumns) continue;
+      fallbackCol = colIndex + 1;
+      if (colIndex > maxCol) maxCol = colIndex;
+      cellsByIndex[colIndex] = _extractCellText(cellEl, sharedStrings);
+    }
+    if (maxCol < 0) continue;
+    final denseRow = List<String>.generate(
+      maxCol + 1,
+      (i) => cellsByIndex[i] ?? '',
+      growable: false,
+    );
+    tableRows.add(denseRow);
+  }
+  return tableRows;
+}
+
+List<String> _resolveOrderedSheetPaths(Map<String, ArchiveFile> byPath) {
+  final ordered = <String>[];
   final workbookFile = byPath['xl/workbook.xml'];
   final relsFile = byPath['xl/_rels/workbook.xml.rels'];
   if (workbookFile != null && relsFile != null) {
@@ -201,34 +280,38 @@ String _resolveFirstSheetPath(Map<String, ArchiveFile> byPath) {
       final rels = XmlDocument.parse(
         utf8.decode(relsFile.content, allowMalformed: true),
       );
-      final firstSheet = workbook.findAllElements('sheet').firstOrNull;
-      final rId = firstSheet?.getAttribute('r:id') ??
-          firstSheet?.attributes
-              .where((a) => a.name.local == 'id')
-              .map((a) => a.value)
-              .firstOrNull;
-      if (rId != null) {
-        for (final rel in rels.findAllElements('Relationship')) {
-          if (rel.getAttribute('Id') == rId) {
-            final target = (rel.getAttribute('Target') ?? '').trim();
-            if (target.isNotEmpty) {
-              var cleaned = target.replaceAll('\\', '/');
-              if (cleaned.startsWith('/')) cleaned = cleaned.substring(1);
-              if (!cleaned.startsWith('xl/')) cleaned = 'xl/$cleaned';
-              final norm = _normPath(cleaned);
-              if (byPath.containsKey(norm)) return norm;
-            }
+      final targetById = <String, String>{};
+      for (final rel in rels.findAllElements('Relationship')) {
+        final id = rel.getAttribute('Id');
+        final target = (rel.getAttribute('Target') ?? '').trim();
+        if (id != null && target.isNotEmpty) {
+          var cleaned = target.replaceAll('\\', '/');
+          if (cleaned.startsWith('/')) cleaned = cleaned.substring(1);
+          if (!cleaned.startsWith('xl/')) cleaned = 'xl/$cleaned';
+          targetById[id] = _normPath(cleaned);
+        }
+      }
+      for (final sheet in workbook.findAllElements('sheet')) {
+        final rId = sheet.getAttribute('r:id') ??
+            sheet.attributes
+                .where((a) => a.name.local == 'id')
+                .map((a) => a.value)
+                .firstOrNull;
+        if (rId != null) {
+          final resolved = targetById[rId];
+          if (resolved != null && byPath.containsKey(resolved)) {
+            ordered.add(resolved);
           }
         }
       }
     } catch (_) {}
   }
-  for (final key in byPath.keys) {
-    if (key.startsWith('xl/worksheets/') && key.endsWith('.xml')) {
-      return key;
-    }
-  }
-  return 'xl/worksheets/sheet1.xml';
+  if (ordered.isNotEmpty) return ordered;
+  final fallback = byPath.keys
+      .where((k) => k.startsWith('xl/worksheets/') && k.endsWith('.xml'))
+      .toList()
+    ..sort();
+  return fallback;
 }
 
 String _extractCellText(XmlElement cellEl, List<String> sharedStrings) {
@@ -297,7 +380,9 @@ String _stripInvalidXmlChars(String input) {
   return buf.toString();
 }
 
-String _escapeXmlText(String input) => input
+String _escapeXmlText(String text) => text
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;');

@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../theme/app_theme_config.dart';
 import '../translation/model_runtime_config.dart';
 import '../translation/translation_options_config.dart';
+import 'font_config.dart';
 import 'lookup_menu.dart';
 import 'reader_display_config.dart';
 import 'translation_block_style.dart';
@@ -15,6 +16,8 @@ class ReaderPreferences {
   const ReaderPreferences({
     this.themeId = defaultThemeId,
     this.customTheme = CustomThemeConfig.defaults,
+    this.uiFontId = AppFontCatalog.systemId,
+    this.customFonts = const <CustomFontEntry>[],
     this.translationBlockStyle = TranslationBlockStyle.quote,
     this.translationTypography = TranslationTypographyConfig.defaults,
     this.fontSize = 18.0,
@@ -54,6 +57,8 @@ class ReaderPreferences {
 
   static const themeKey = 'reader.theme';
   static const customThemeKey = 'reader.custom_theme.v1';
+  static const uiFontKey = 'reader.ui_font';
+  static const customFontsKey = 'reader.custom_fonts.v1';
   static const translationBlockStyleKey = 'reader.translation_block_style';
   static const translationTypographyKey = 'reader.translation_typography.v1';
   static const fontSizeKey = 'reader.font_size';
@@ -84,6 +89,8 @@ class ReaderPreferences {
 
   final String themeId;
   final CustomThemeConfig customTheme;
+  final String uiFontId;
+  final List<CustomFontEntry> customFonts;
   final TranslationBlockStyle translationBlockStyle;
   final TranslationTypographyConfig translationTypography;
   final double fontSize;
@@ -142,6 +149,11 @@ class ReaderPreferences {
     return ReaderPreferences(
       themeId: normalizeThemeId(map[themeKey]),
       customTheme: CustomThemeConfig.parse(map[customThemeKey]),
+      uiFontId: AppFontCatalog.migrateLegacyFontId(
+        map[uiFontKey],
+        fallback: AppFontCatalog.systemId,
+      ),
+      customFonts: CustomFontEntry.decodeList(map[customFontsKey]),
       translationBlockStyle: TranslationBlockStyle.fromId(
         map[translationBlockStyleKey],
       ),
@@ -181,6 +193,8 @@ class ReaderPreferences {
   ReaderPreferences copyWith({
     String? themeId,
     CustomThemeConfig? customTheme,
+    String? uiFontId,
+    List<CustomFontEntry>? customFonts,
     TranslationBlockStyle? translationBlockStyle,
     TranslationTypographyConfig? translationTypography,
     double? fontSize,
@@ -212,6 +226,8 @@ class ReaderPreferences {
     return ReaderPreferences(
       themeId: themeId == null ? this.themeId : normalizeThemeId(themeId),
       customTheme: customTheme ?? this.customTheme,
+      uiFontId: uiFontId ?? this.uiFontId,
+      customFonts: customFonts ?? this.customFonts,
       translationBlockStyle:
           translationBlockStyle ?? this.translationBlockStyle,
       translationTypography:
@@ -258,6 +274,8 @@ class ReaderPreferences {
     return other is ReaderPreferences &&
         other.themeId == themeId &&
         other.customTheme == customTheme &&
+        other.uiFontId == uiFontId &&
+        listEquals(other.customFonts, customFonts) &&
         other.translationBlockStyle == translationBlockStyle &&
         other.translationTypography == translationTypography &&
         other.fontSize == fontSize &&
@@ -291,6 +309,8 @@ class ReaderPreferences {
   int get hashCode => Object.hashAll([
         themeId,
         customTheme,
+        uiFontId,
+        Object.hashAll(customFonts),
         translationBlockStyle,
         translationTypography,
         fontSize,

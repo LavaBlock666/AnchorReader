@@ -756,7 +756,7 @@ Jon Snow = 琼恩·雪诺
       expect(find.text('保存'), findsOneWidget);
       expect(find.text('保存文件'), findsNothing);
 
-      await tester.tap(find.text('CSV（表格）'));
+      await tester.tap(find.text('CSV（兼容表格）'));
       await tester.pumpAndSettle();
       expect(find.text('复制'), findsOneWidget);
       expect(find.text('保存'), findsOneWidget);

@@ -18,6 +18,7 @@ import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_edit_overlay_store.dart';
 import '../../data/repositories/book_repository.dart';
 import '../../data/repositories/reader_annotation_repository.dart';
+import '../../data/services/custom_font_service.dart';
 import '../../data/services/epub_document_cache.dart';
 import '../../data/services/epub_parser_service.dart';
 import '../../data/services/dictionary_service.dart';
@@ -28,6 +29,7 @@ import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
 import '../favorites/word_note_page.dart';
 import '../settings/custom_theme_editor_page.dart';
+import '../settings/font_picker_widgets.dart';
 import '../settings/reader_settings_widgets.dart';
 import '../settings/typography_controls.dart';
 import '../../data/services/translation_queue.dart';
@@ -39,6 +41,7 @@ import '../../domain/reader/book_edit_overlay.dart';
 import '../../domain/reader/bookmark_target.dart';
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/first_line_indent.dart';
+import '../../domain/reader/font_config.dart';
 import '../../domain/reader/forced_hyphenation.dart';
 import '../../domain/reader/hyphenator.dart';
 import '../../domain/reader/image_layout.dart';
@@ -93,6 +96,7 @@ class CanvasReaderPage extends StatefulWidget {
     required this.glossaryRepository,
     this.annotationRepository,
     this.tokenRulesStore,
+    this.customFontService,
     required this.initialFontSize,
     required this.initialVerticalScroll,
   });
@@ -105,6 +109,7 @@ class CanvasReaderPage extends StatefulWidget {
   final GlossaryRepository glossaryRepository;
   final ReaderAnnotationRepository? annotationRepository;
   final LookupTokenRulesStore? tokenRulesStore;
+  final CustomFontService? customFontService;
   final double initialFontSize;
   final bool initialVerticalScroll;
 
@@ -172,6 +177,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   double _lastScrollViewportHeight = 0;
   String _themeId = defaultThemeId;
   CustomThemeConfig _customTheme = CustomThemeConfig.defaults;
+  String _uiFontId = AppFontCatalog.systemId;
+  List<CustomFontEntry> _customFonts = const <CustomFontEntry>[];
+  AnchorColors? _cachedReaderColors;
+  String? _cachedReaderUiFontFamily;
+  ThemeData? _cachedReaderTheme;
   TranslationBlockStyle _translationBlockStyle = TranslationBlockStyle.quote;
   TranslationTypographyConfig _translationTypography =
       TranslationTypographyConfig.defaults;
@@ -353,6 +363,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       final statusChanged = prefs.statusBarMode != _statusBarMode;
       final themeChanged =
           prefs.themeId != _themeId || prefs.customTheme != _customTheme;
+      final fontChanged = prefs.uiFontId != _uiFontId ||
+          !listEquals(prefs.customFonts, _customFonts);
+      final trFontOrItalicChanged =
+          prefs.translationTypography.fontId != _translationTypography.fontId ||
+              prefs.translationTypography.italicMode !=
+                  _translationTypography.italicMode;
       final linksChanged = prefs.suppressShortLinks != _suppressShortLinks;
       final advChanged = prefs.advancedMode != _advancedMode;
       final runtimeChanged = prefs.modelRuntimeConfig != _modelRuntimeConfig;
@@ -364,6 +380,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               prefs.translationOptions.sentenceMergeMode !=
                   _translationOptions.sentenceMergeMode);
       if (!themeChanged &&
+          !fontChanged &&
           prefs.translationBlockStyle == _translationBlockStyle &&
           prefs.translationTypography == _translationTypography &&
           !statusChanged &&
@@ -383,9 +400,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (optionsChanged) {
         widget.translationService.updateOptionsConfig(prefs.translationOptions);
       }
+      if (prefs.translationTypography.inheritSourceFormat !=
+          _translationTypography.inheritSourceFormat) {
+        widget.translationService.updateInheritSourceFormat(
+          prefs.translationTypography.inheritSourceFormat,
+        );
+      }
       setState(() {
         _themeId = prefs.themeId;
         _customTheme = prefs.customTheme;
+        _uiFontId = prefs.uiFontId;
+        _customFonts = prefs.customFonts;
         _translationBlockStyle = prefs.translationBlockStyle;
         _translationTypography = prefs.translationTypography;
         _statusBarMode = prefs.statusBarMode;
@@ -397,7 +422,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _modelRuntimeConfig = prefs.modelRuntimeConfig;
         _translationOptions = prefs.translationOptions;
         _lookupMenus = prefs.lookupMenus;
-        if (interleaveChanged && !_verticalScroll) {
+        if ((interleaveChanged || fontChanged || trFontOrItalicChanged) &&
+            !_verticalScroll) {
           _pagingRevision = -1;
         }
       });
@@ -3658,11 +3684,30 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
 
 
+  ThemeData _resolveReaderTheme(AnchorColors colors) {
+    final uiFontFamily = AppFontCatalog.resolveUiFontFamily(
+      _uiFontId,
+      _customFonts,
+    );
+    final cachedColors = _cachedReaderColors;
+    final cachedTheme = _cachedReaderTheme;
+    if (cachedColors == colors &&
+        _cachedReaderUiFontFamily == uiFontFamily &&
+        cachedTheme != null) {
+      return cachedTheme;
+    }
+    final built = buildAnchorTheme(colors: colors, fontFamily: uiFontFamily);
+    _cachedReaderColors = colors;
+    _cachedReaderUiFontFamily = uiFontFamily;
+    _cachedReaderTheme = built;
+    return built;
+  }
+
   @override
   Widget build(BuildContext context) {
     final doc = _doc;
     final colors = _effectiveAnchorColors(context);
-    final theme = buildAnchorTheme(colors: colors);
+    final theme = _resolveReaderTheme(colors);
     final screenSize = MediaQuery.sizeOf(context);
     final outerContext = context;
     final viewportClipTop = _viewportTopClip(outerContext);
@@ -3785,7 +3830,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           _resetToolbarTimer();
         }
       },
-      endDrawer: doc == null ? null : _buildSearchDrawer(),
+      endDrawer: doc == null
+          ? null
+          : RepaintBoundary(child: _buildSearchDrawer()),
       endDrawerEnableOpenDragGesture: false,
       onEndDrawerChanged: (open) {
         if (mounted) {
@@ -3822,15 +3869,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           key: _stackKey,
           children: [
             Positioned.fill(
-              child: _error != null
-                  ? Center(child: Text('解析失败：${_error ?? ''}'))
-                  : doc == null ||
-                          !_interactionLoaded ||
-                          !_progressLoaded
-                      ? const _LoadingIndicator()
-                      : _verticalScroll
-                          ? _buildScroll(doc, theme)
-                          : _buildPaged(doc, theme),
+              child: RepaintBoundary(
+                child: _error != null
+                    ? Center(child: Text('解析失败：${_error ?? ''}'))
+                    : doc == null ||
+                            !_interactionLoaded ||
+                            !_progressLoaded
+                        ? const _LoadingIndicator()
+                        : _verticalScroll
+                            ? _buildScroll(doc, theme)
+                            : _buildPaged(doc, theme),
+              ),
             ),
             if (!_verticalScroll &&
                 _topInfoPlacement == TopInfoPlacement.pageTop)
@@ -4124,7 +4173,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                     (_toolbarVisible ? _topToolbarHeight + 8 : 8),
                 left: 12,
                 right: 12,
-                child: _buildSearchSessionBar(theme),
+                child: RepaintBoundary(child: _buildSearchSessionBar(theme)),
               ),
             if (!_showEntryOverlay && _effectiveEdgePaging) ...[
               Positioned(
@@ -4406,6 +4455,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       final loadedOptions = prefs.translationOptions;
       widget.translationService.updateRuntimeConfig(loadedRuntime);
       widget.translationService.updateOptionsConfig(loadedOptions);
+      widget.translationService.updateInheritSourceFormat(
+        prefs.translationTypography.inheritSourceFormat,
+      );
       setState(() {
         _toolbarHideSeconds = prefs.toolbarHideSeconds;
         _volumePaging = prefs.volumePaging;
@@ -4424,6 +4476,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _translationQueueSize = prefs.translationQueueSize;
         _quickLookup = prefs.quickLookup;
         _customTheme = prefs.customTheme;
+        _uiFontId = prefs.uiFontId;
+        _customFonts = prefs.customFonts;
         _translationBlockStyle = prefs.translationBlockStyle;
         _statusBarMode = prefs.statusBarMode;
         _topInfoPlacement = prefs.topInfoPlacement;
@@ -5011,6 +5065,27 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                               customTheme: _customTheme,
                               onEditCustomTheme: () =>
                                   _openCustomThemeEditor(setSheetState),
+                              uiFontId: _uiFontId,
+                              onUiFontChanged: (fontId) async {
+                                setState(() {
+                                  _uiFontId = fontId;
+                                  if (!_verticalScroll) _pagingRevision = -1;
+                                });
+                                setSheetState(() {});
+                                await widget.repository.setUiFontId(fontId);
+                              },
+                              customFonts: _customFonts,
+                              onManageCustomFonts: widget.customFontService == null
+                                  ? null
+                                  : () async {
+                                      await showCustomFontManagerDialog(
+                                        this.context,
+                                        customFontService:
+                                            widget.customFontService!,
+                                        onUpdated: () => setSheetState(() {}),
+                                      );
+                                      setSheetState(() {});
+                                    },
                               typography: _typography,
                               onTypographyChanged: (next) async {
                                 final future = _updateTypography(next);
@@ -5284,10 +5359,22 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                               },
                               translationTypography: _translationTypography,
                               onTranslationTypographyChanged: (config) async {
-                                setState(
-                                  () => _translationTypography = config,
-                                );
+                                final layoutChanged =
+                                    config.fontId !=
+                                            _translationTypography.fontId ||
+                                        config.italicMode !=
+                                            _translationTypography.italicMode;
+                                setState(() {
+                                  _translationTypography = config;
+                                  if (layoutChanged && !_verticalScroll) {
+                                    _pagingRevision = -1;
+                                  }
+                                });
                                 setSheetState(() {});
+                                widget.translationService
+                                    .updateInheritSourceFormat(
+                                      config.inheritSourceFormat,
+                                    );
                                 await widget.repository
                                     .setTranslationTypography(config);
                               },
@@ -5320,6 +5407,20 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                               },
                               bodyFontSize: _fontSize,
                               bodyFontFamily: _readerFontFamily,
+                              bodyFontId: _typography.fontId,
+                              uiFontId: _uiFontId,
+                              customFonts: _customFonts,
+                              onManageCustomFonts: widget.customFontService == null
+                                  ? null
+                                  : () async {
+                                      await showCustomFontManagerDialog(
+                                        this.context,
+                                        customFontService:
+                                            widget.customFontService!,
+                                        onUpdated: () => setSheetState(() {}),
+                                      );
+                                      setSheetState(() {});
+                                    },
                               bodyIndentEm: _typography.firstLineIndentMode ==
                                       FirstLineIndentMode.custom
                                   ? _typography.firstLineIndentEm
@@ -6454,6 +6555,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               ),
               child: ScrollablePositionedList.builder(
                 itemCount: _totalBlocks + 1,
+                addSemanticIndexes: false,
                 initialScrollIndex: jump ?? 0,
                 initialAlignment: alignment,
                 itemScrollController: _itemScrollController,
@@ -7993,7 +8095,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
   }
 
-  String? get _readerFontFamily => _typography.fontFamily.fontFamily;
+  String? get _readerFontFamily => AppFontCatalog.resolveBodyFontFamily(
+        _typography.fontId,
+        _uiFontId,
+        _customFonts,
+      );
+
+  String get _effectiveTranslationFontId =>
+      _translationTypography.resolveEffectiveFontId(
+        bodyFontId: _typography.fontId,
+        uiFontId: _uiFontId,
+      );
 
   bool get _preserveFirstLetterStyle =>
       _typography.firstLetterMode == FirstLetterMode.followBook;
@@ -8061,7 +8173,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final base = (theme.textTheme.bodyMedium ?? const TextStyle()).copyWith(
       fontSize: _translationTypography.resolveFontSize(_fontSize),
       height: _translationTypography.lineHeight,
-      fontFamily: _translationTypography.resolveFontFamily(_readerFontFamily),
+      fontFamily: _translationTypography.resolveFontFamily(
+        _readerFontFamily,
+        bodyFontId: _typography.fontId,
+        uiFontId: _uiFontId,
+        customFonts: _customFonts,
+      ),
       fontWeight: _typography.effectiveTextFontWeight,
       fontVariations: _typography.effectiveTextFontVariations,
     );
@@ -8069,13 +8186,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       return base;
     }
     final inherited = detectWholeBlockStyle(sourceBlock);
-    return base.copyWith(
-      fontStyle: inherited.italic ? FontStyle.italic : null,
+    var styled = base.copyWith(
       fontWeight: inherited.bold ? _typography.effectiveBoldFontWeight : null,
       fontVariations:
           inherited.bold ? _typography.effectiveBoldFontVariations : null,
       decoration: inherited.underline ? TextDecoration.underline : null,
     );
+    if (inherited.italic) {
+      styled = AppFontCatalog.applyTranslationItalicStyle(
+        styled,
+        italicMode: _translationTypography.italicMode,
+        effectiveTranslationFontId: _effectiveTranslationFontId,
+        customFonts: _customFonts,
+      );
+    }
+    return styled;
   }
 
   double _translationIndentEm({EpubBlock? sourceBlock}) {
@@ -8553,6 +8678,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             isDark: colors.isDark,
             boldFontWeight: _typography.effectiveBoldFontWeight,
             boldFontVariations: _typography.effectiveBoldFontVariations,
+            italicMode: _translationTypography.italicMode,
+            effectiveTranslationFontId: _effectiveTranslationFontId,
+            customFonts: _customFonts,
             onTap: () {
               if (_activeLookupSnapshot != null) {
                 _closeLookupPopup();
@@ -8776,6 +8904,9 @@ class _TranslationText extends StatefulWidget {
     this.isDark = false,
     this.boldFontWeight = FontWeight.bold,
     this.boldFontVariations,
+    this.italicMode = TranslationItalicMode.normal,
+    this.effectiveTranslationFontId = AppFontCatalog.systemId,
+    this.customFonts = const <CustomFontEntry>[],
     this.onTermTap,
   });
 
@@ -8788,6 +8919,9 @@ class _TranslationText extends StatefulWidget {
   final bool isDark;
   final FontWeight boldFontWeight;
   final List<FontVariation>? boldFontVariations;
+  final TranslationItalicMode italicMode;
+  final String effectiveTranslationFontId;
+  final List<CustomFontEntry> customFonts;
   final VoidCallback onTap;
   final ValueChanged<GlossaryTerm>? onTermTap;
 
@@ -8876,11 +9010,18 @@ class _TranslationTextState extends State<_TranslationText> {
         var segStyle = widget.style;
         if (!seg.flags.isEmpty) {
           segStyle = segStyle.copyWith(
-            fontStyle: seg.flags.italic ? FontStyle.italic : null,
             fontWeight: seg.flags.bold ? widget.boldFontWeight : null,
             fontVariations: seg.flags.bold ? widget.boldFontVariations : null,
             decoration: seg.flags.underline ? TextDecoration.underline : null,
           );
+          if (seg.flags.italic) {
+            segStyle = AppFontCatalog.applyTranslationItalicStyle(
+              segStyle,
+              italicMode: widget.italicMode,
+              effectiveTranslationFontId: widget.effectiveTranslationFontId,
+              customFonts: widget.customFonts,
+            );
+          }
         }
         final hasTermHighlight = seg.term != null &&
             widget.highlightStyle != GlossaryHighlightStyle.off;

@@ -72,7 +72,7 @@ class _TypographyControlsState extends State<TypographyControls> {
   void _resetLayoutDefaults() {
     // 字体与字重属于「阅读 -> 显示」，重置布局时不覆盖它们。
     final reset = TypographySettings.defaults.copyWith(
-      fontFamily: _draft.fontFamily,
+      fontId: _draft.fontId,
       fontWeight: _draft.fontWeight,
     );
     _commit(reset);

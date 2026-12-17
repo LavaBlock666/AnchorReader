@@ -328,7 +328,7 @@ void main() {
       );
       expect(minimal.user, isNot(contains('【背景信息】')));
       expect(minimal.user, isNot(contains('参考下面的翻译：')));
-      expect(minimal.user, isNot(contains('【翻译要求】')));
+      expect(minimal.user, isNot(contains('【翻译任务】')));
 
       final withPrefsAndStyle = PromptBuilder().build(
         sourceText: '“Move <i>fast</i>,” he muttered.',
@@ -338,17 +338,17 @@ void main() {
         hasItalicTags: true,
       );
       expect(withPrefsAndStyle.user, isNot(contains('【背景信息】')));
-      expect(withPrefsAndStyle.user, contains('【翻译要求】'));
+      expect(withPrefsAndStyle.user, contains('【翻译任务】'));
       expect(withPrefsAndStyle.user, contains('1、注意翻译的风格要严格符合【自然口语】'));
       expect(withPrefsAndStyle.user, contains('2、人物对话自然口语化'));
       expect(withPrefsAndStyle.user, contains('3、英文习语尽量意译'));
-      expect(withPrefsAndStyle.user, contains('【格式要求】\n原文中的<i></i>标签为格式分隔符'));
-      expect(withPrefsAndStyle.user, contains('请将【待翻译文本】翻译为中文'));
+      expect(withPrefsAndStyle.user, contains('4、原文中的<i></i>标签为格式分隔符'));
+      expect(withPrefsAndStyle.user, contains('5、将【待翻译文本】翻译为中文'));
       expect(withPrefsAndStyle.user, contains('【待翻译文本】\n“Move <i>fast</i>,” he muttered.'));
-      // Verify static prefix appears strictly before dynamic format clause & source.
+      // Verify 【待翻译文本】 appears before post-source 【翻译任务】.
       expect(
-        withPrefsAndStyle.user.indexOf('【翻译要求】'),
-        lessThan(withPrefsAndStyle.user.indexOf('【格式要求】')),
+        withPrefsAndStyle.user.indexOf('【待翻译文本】'),
+        lessThan(withPrefsAndStyle.user.indexOf('【翻译任务】')),
       );
     });
 

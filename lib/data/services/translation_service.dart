@@ -72,6 +72,7 @@ class TranslationService {
     SystemStatusService? systemStatusService,
     ModelRuntimeConfig? initialRuntimeConfig,
     TranslationOptionsConfig? initialOptionsConfig,
+    bool initialInheritSourceFormat = true,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleeper,
   }) : _modelManager = modelManager,
@@ -86,6 +87,7 @@ class TranslationService {
        _systemStatusService = systemStatusService ?? const SystemStatusService(),
        _runtimeConfig = initialRuntimeConfig ?? ModelRuntimeConfig.defaults,
        _optionsConfig = initialOptionsConfig ?? TranslationOptionsConfig.defaults,
+       _inheritSourceFormat = initialInheritSourceFormat,
        _clock = clock ?? DateTime.now,
        _customSleeper = sleeper;
 
@@ -106,6 +108,7 @@ class TranslationService {
 
   ModelRuntimeConfig _runtimeConfig;
   TranslationOptionsConfig _optionsConfig;
+  bool _inheritSourceFormat;
   File? _modelFile;
   String? _modelId;
   String? _loadedSignature;
@@ -134,8 +137,15 @@ class TranslationService {
     }
   }
 
+  bool get effectivePreserveInlineFormatTags =>
+      _inheritSourceFormat && _optionsConfig.preserveInlineFormatTags;
+
   void updateOptionsConfig(TranslationOptionsConfig next) {
     _optionsConfig = next;
+  }
+
+  void updateInheritSourceFormat(bool next) {
+    _inheritSourceFormat = next;
   }
 
   Future<ThermalSnapshot> readThermalStatus({bool force = false}) async {
@@ -507,7 +517,7 @@ class TranslationService {
               slice.end,
             )
           : QuoteContinuationPosition.none;
-      final tagged = (_optionsConfig.preserveInlineFormatTags && inlinesAligned)
+      final tagged = (effectivePreserveInlineFormatTags && inlinesAligned)
           ? injectInlineFormatTags(
               text: blockText,
               inlines: blockInlines,
@@ -559,7 +569,7 @@ class TranslationService {
       'split': _optionsConfig.sentenceSplitEnabled,
       if (_optionsConfig.sentenceSplitEnabled)
         'merge': _optionsConfig.sentenceMergeMode.id,
-      'tags': _optionsConfig.preserveInlineFormatTags,
+      'tags': effectivePreserveInlineFormatTags,
       if (effectiveWorldbook.isNotEmpty) 'worldbook': effectiveWorldbook,
       if (activePreferences.isNotEmpty) 'preferences': activePreferences,
       if (trimmedCustomTemplate.isNotEmpty) 'template': trimmedCustomTemplate,
@@ -926,7 +936,7 @@ class TranslationService {
                 slice.end,
               )
             : QuoteContinuationPosition.none;
-        final tagged = (_optionsConfig.preserveInlineFormatTags && inlinesAligned)
+        final tagged = (effectivePreserveInlineFormatTags && inlinesAligned)
             ? injectInlineFormatTags(
                 text: rawSource,
                 inlines: inlines,
@@ -1015,7 +1025,7 @@ class TranslationService {
         'split': _optionsConfig.sentenceSplitEnabled,
         if (_optionsConfig.sentenceSplitEnabled)
           'merge': _optionsConfig.sentenceMergeMode.id,
-        'tags': _optionsConfig.preserveInlineFormatTags,
+        'tags': effectivePreserveInlineFormatTags,
         if (effectiveWorldbook.isNotEmpty) 'worldbook': effectiveWorldbook,
         if (activePreferences.isNotEmpty) 'preferences': activePreferences,
         if (trimmedCustomTemplate.isNotEmpty) 'template': trimmedCustomTemplate,

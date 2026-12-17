@@ -11,6 +11,7 @@ import 'app/providers.dart';
 import 'app/theme.dart';
 import 'core/db/app_database.dart';
 import 'data/repositories/book_repository.dart';
+import 'data/services/custom_font_service.dart';
 import 'data/services/launch_theme_sync.dart';
 import 'domain/theme/app_theme_config.dart';
 
@@ -21,6 +22,7 @@ Future<void> main() async {
     const [DeviceOrientation.portraitUp],
   );
   final db = AppDatabase();
+  await CustomFontService(db).loadAllRegisteredFonts();
   final initialPrefs = await BookRepository(db).getReaderPreferences();
   final initialPreset = resolveActiveThemePreset(
     initialPrefs.themeId,

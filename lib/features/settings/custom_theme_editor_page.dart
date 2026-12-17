@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/palette.dart';
 import '../../app/theme.dart';
 import '../../core/widgets/app_toast.dart';
+import '../../core/widgets/keyboard_inset_padding.dart';
 import '../../domain/reader/translation_block_style.dart';
 import '../../domain/theme/app_theme_config.dart';
 import 'reader_settings_widgets.dart';
@@ -223,7 +224,6 @@ class _CustomThemeEditorPageState extends State<CustomThemeEditorPage> {
       previewColors.ink,
     );
     final lowContrast = contrast < 3.0;
-    final keyboardBottom = MediaQuery.viewInsetsOf(context).bottom;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: systemOverlayStyleForSurface(
@@ -244,13 +244,9 @@ class _CustomThemeEditorPageState extends State<CustomThemeEditorPage> {
         body: Column(
           children: [
             Expanded(
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  8,
-                  16,
-                  24 + keyboardBottom,
-                ),
+              child: KeyboardInsetPadding(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                 children: [
                   _buildLivePreview(
                     previewTheme: previewTheme,
@@ -319,6 +315,7 @@ class _CustomThemeEditorPageState extends State<CustomThemeEditorPage> {
                     ),
                   ),
                 ],
+                ),
               ),
             ),
             SafeArea(
