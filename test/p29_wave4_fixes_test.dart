@@ -107,7 +107,7 @@ void main() {
     test('GlossaryRepository persists guidance mode, clears variants when switched, and filters by mode', () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
-      expect(db.schemaVersion, 11);
+      expect(db.schemaVersion, 12);
 
       await db.insertBook(
         BooksCompanion.insert(

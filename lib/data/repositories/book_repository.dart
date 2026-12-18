@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
+import '../../domain/library/shelf_sort.dart';
 import '../../domain/reader/font_config.dart';
 import '../../domain/reader/lookup_menu.dart';
 import '../../domain/reader/reader_display_config.dart';
@@ -84,6 +85,7 @@ class BookRepository {
   static const _advancedModeKey = ReaderPreferences.advancedModeKey;
   static const _modelRuntimeConfigKey = ReaderPreferences.modelRuntimeConfigKey;
   static const _translationOptionsKey = ReaderPreferences.translationOptionsKey;
+  static const _shelfSortKey = ShelfSortConfig.settingKey;
   static String _paragraphRepairKey(String bookId) =>
       'book.paragraph_repair.$bookId';
 
@@ -97,6 +99,14 @@ class BookRepository {
         _db.collections,
         _db.collections.id.equalsExp(_db.books.collectionId),
       ),
+      leftOuterJoin(
+        _db.bookTagLinks,
+        _db.bookTagLinks.bookId.equalsExp(_db.books.id),
+      ),
+      leftOuterJoin(
+        _db.bookTags,
+        _db.bookTags.id.equalsExp(_db.bookTagLinks.tagId),
+      ),
     ]);
     query.orderBy([
       OrderingTerm(
@@ -104,19 +114,161 @@ class BookRepository {
         mode: OrderingMode.desc,
       ),
       OrderingTerm(expression: _db.books.addedAt, mode: OrderingMode.desc),
+      OrderingTerm(expression: _db.bookTags.createdAt, mode: OrderingMode.asc),
+      OrderingTerm(expression: _db.bookTags.name, mode: OrderingMode.asc),
     ]);
 
-    return query.watch().map(
-      (rows) => rows
-          .map(
-            (row) => _mapBook(
-              row.readTable(_db.books),
-              row.readTableOrNull(_db.readingProgress),
-              row.readTableOrNull(_db.collections),
-            ),
-          )
-          .toList(growable: false),
+    return query.watch().map((rows) {
+      final order = <String>[];
+      final bookMap = <String, BookRow>{};
+      final progressMap = <String, ReadingProgressRow?>{};
+      final collectionMap = <String, CollectionRow?>{};
+      final tagsMap = <String, List<BookTag>>{};
+      final seenTagIds = <String, Set<String>>{};
+
+      for (final row in rows) {
+        final book = row.readTable(_db.books);
+        if (!bookMap.containsKey(book.id)) {
+          order.add(book.id);
+          bookMap[book.id] = book;
+          progressMap[book.id] = row.readTableOrNull(_db.readingProgress);
+          collectionMap[book.id] = row.readTableOrNull(_db.collections);
+          tagsMap[book.id] = <BookTag>[];
+          seenTagIds[book.id] = <String>{};
+        }
+        final tagRow = row.readTableOrNull(_db.bookTags);
+        if (tagRow != null && seenTagIds[book.id]!.add(tagRow.id)) {
+          tagsMap[book.id]!.add(BookTag(id: tagRow.id, name: tagRow.name));
+        }
+      }
+
+      return [
+        for (final id in order)
+          _mapBook(
+            bookMap[id]!,
+            progressMap[id],
+            collectionMap[id],
+            tags: tagsMap[id] ?? const <BookTag>[],
+          ),
+      ];
+    });
+  }
+
+  Stream<List<BookTagRow>> watchTags() {
+    final query = _db.select(_db.bookTags)
+      ..orderBy([
+        (tag) => OrderingTerm(expression: tag.createdAt),
+        (tag) => OrderingTerm(expression: tag.name),
+      ]);
+    return query.watch();
+  }
+
+  Future<List<BookTagRow>> tags() async {
+    final query = _db.select(_db.bookTags)
+      ..orderBy([
+        (tag) => OrderingTerm(expression: tag.createdAt),
+        (tag) => OrderingTerm(expression: tag.name),
+      ]);
+    return query.get();
+  }
+
+  Future<BookTagRow> createTag(String name) async {
+    final clean = name.trim();
+    if (clean.isEmpty) throw ArgumentError('标签名称不能为空。');
+    final existing = await (_db.select(_db.bookTags)
+          ..where((tag) => tag.name.equals(clean))
+          ..limit(1))
+        .getSingleOrNull();
+    if (existing != null) {
+      throw ArgumentError('标签“$clean”已存在。');
+    }
+    final id = _uuid.v4();
+    await _db.into(_db.bookTags).insert(
+      BookTagsCompanion.insert(
+        id: id,
+        name: clean,
+        createdAt: DateTime.now(),
+      ),
     );
+    return (_db.select(_db.bookTags)..where((tag) => tag.id.equals(id)))
+        .getSingle();
+  }
+
+  Future<void> renameTag(String id, String name) async {
+    final clean = name.trim();
+    if (clean.isEmpty) throw ArgumentError('标签名称不能为空。');
+    final existing = await (_db.select(_db.bookTags)
+          ..where((tag) => tag.name.equals(clean) & tag.id.isNotValue(id))
+          ..limit(1))
+        .getSingleOrNull();
+    if (existing != null) {
+      throw ArgumentError('标签“$clean”已存在。');
+    }
+    await (_db.update(_db.bookTags)..where((tag) => tag.id.equals(id))).write(
+      BookTagsCompanion(name: Value(clean)),
+    );
+  }
+
+  Future<void> deleteTag(String id) async {
+    await (_db.delete(_db.bookTags)..where((tag) => tag.id.equals(id))).go();
+  }
+
+  Future<void> setBookTags(String bookId, Iterable<String> tagIds) async {
+    final uniqueIds = tagIds.map((e) => e.trim()).where((e) => e.isNotEmpty).toSet();
+    await _db.transaction(() async {
+      await (_db.delete(_db.bookTagLinks)
+            ..where((link) => link.bookId.equals(bookId)))
+          .go();
+      if (uniqueIds.isEmpty) return;
+      final now = DateTime.now();
+      for (final tagId in uniqueIds) {
+        await _db.into(_db.bookTagLinks).insert(
+          BookTagLinksCompanion.insert(
+            bookId: bookId,
+            tagId: tagId,
+            createdAt: now,
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
+    });
+  }
+
+  Future<List<BookTag>> _tagsForBook(String bookId) async {
+    final query = _db.select(_db.bookTagLinks).join([
+      innerJoin(
+        _db.bookTags,
+        _db.bookTags.id.equalsExp(_db.bookTagLinks.tagId),
+      ),
+    ])
+      ..where(_db.bookTagLinks.bookId.equals(bookId))
+      ..orderBy([
+        OrderingTerm(expression: _db.bookTags.createdAt),
+        OrderingTerm(expression: _db.bookTags.name),
+      ]);
+    final rows = await query.get();
+    return [
+      for (final row in rows)
+        () {
+          final tag = row.readTable(_db.bookTags);
+          return BookTag(id: tag.id, name: tag.name);
+        }(),
+    ];
+  }
+
+  Future<ShelfSortConfig> getShelfSort() async {
+    return ShelfSortConfig.decode(await _db.setting(_shelfSortKey));
+  }
+
+  Stream<ShelfSortConfig> watchShelfSort() {
+    return (_db.select(_db.appSettings)
+          ..where((s) => s.key.equals(_shelfSortKey)))
+        .watchSingleOrNull()
+        .map((row) => ShelfSortConfig.decode(row?.value));
+  }
+
+  Future<void> setShelfSort(ShelfSortConfig config) {
+    return _db.setSetting(_shelfSortKey, config.encode());
   }
 
   Stream<List<CollectionRow>> watchCollections() {
@@ -273,7 +425,8 @@ class BookRepository {
                 (collection) => collection.id.equals(book.collectionId!),
               ))
             .getSingleOrNull();
-    return _mapBook(book, progress, collection);
+    final bookTags = await _tagsForBook(id);
+    return _mapBook(book, progress, collection, tags: bookTags);
   }
 
   Future<ShelfBook?> findSampleBook() async {
@@ -286,7 +439,13 @@ class BookRepository {
                 (collection) => collection.id.equals(book.collectionId!),
               ))
             .getSingleOrNull();
-    return _mapBook(book, await _db.progressFor(book.id), collection);
+    final bookTags = await _tagsForBook(book.id);
+    return _mapBook(
+      book,
+      await _db.progressFor(book.id),
+      collection,
+      tags: bookTags,
+    );
   }
 
   Future<void> ensureSampleBook() async {
@@ -970,8 +1129,9 @@ class BookRepository {
   ShelfBook _mapBook(
     BookRow book,
     ReadingProgressRow? progress,
-    CollectionRow? collection,
-  ) {
+    CollectionRow? collection, {
+    List<BookTag> tags = const <BookTag>[],
+  }) {
     return ShelfBook(
       id: book.id,
       title: book.title,
@@ -988,6 +1148,7 @@ class BookRepository {
       cfiEnd: progress?.cfiEnd,
       progress: progress?.progress ?? 0,
       chapterTitle: progress?.chapterTitle,
+      tags: tags,
     );
   }
 }

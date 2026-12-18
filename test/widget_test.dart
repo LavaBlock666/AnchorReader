@@ -2,6 +2,7 @@ import 'package:anchor_reader/app/providers.dart';
 import 'package:anchor_reader/app/theme.dart';
 import 'package:anchor_reader/core/db/app_database.dart';
 import 'package:anchor_reader/data/models/shelf_book.dart';
+import 'package:anchor_reader/domain/library/shelf_sort.dart';
 import 'package:anchor_reader/features/library/library_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,6 +39,12 @@ void main() {
               const <CollectionRow>[],
             ),
           ),
+          bookTagsProvider.overrideWith(
+            (ref) => Stream<List<BookTagRow>>.value(const <BookTagRow>[]),
+          ),
+          shelfSortProvider.overrideWith(
+            (ref) => Stream<ShelfSortConfig>.value(ShelfSortConfig.defaults),
+          ),
         ],
         child: MaterialApp(
           theme: buildAnchorTheme(),
@@ -71,6 +78,12 @@ void main() {
           collectionsProvider.overrideWith(
             (ref) => Stream<List<CollectionRow>>.value([collection]),
           ),
+          bookTagsProvider.overrideWith(
+            (ref) => Stream<List<BookTagRow>>.value(const <BookTagRow>[]),
+          ),
+          shelfSortProvider.overrideWith(
+            (ref) => Stream<ShelfSortConfig>.value(ShelfSortConfig.defaults),
+          ),
         ],
         child: MaterialApp(
           theme: buildAnchorTheme(),
@@ -95,6 +108,12 @@ void main() {
             (ref) => Stream<List<CollectionRow>>.value(
               const <CollectionRow>[],
             ),
+          ),
+          bookTagsProvider.overrideWith(
+            (ref) => Stream<List<BookTagRow>>.value(const <BookTagRow>[]),
+          ),
+          shelfSortProvider.overrideWith(
+            (ref) => Stream<ShelfSortConfig>.value(ShelfSortConfig.defaults),
           ),
         ],
         child: MaterialApp(

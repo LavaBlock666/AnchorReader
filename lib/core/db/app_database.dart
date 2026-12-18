@@ -21,6 +21,8 @@ part 'app_database.g.dart';
     UnifiedNotes,
     ReaderHighlights,
     Bookmarks,
+    BookTags,
+    BookTagLinks,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -29,7 +31,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 11;
+  int get schemaVersion => 12;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -77,11 +79,123 @@ class AppDatabase extends _$AppDatabase {
       if (from < 11) {
         await m.addColumn(glossaryTerms, glossaryTerms.mode);
       }
+      if (from < 12) {
+        await _deduplicateWordFavoritesForV12();
+        await customStatement(
+          'CREATE UNIQUE INDEX IF NOT EXISTS idx_word_favorites_word '
+          'ON word_favorites (word)',
+        );
+        await m.createTable(bookTags);
+        await m.createTable(bookTagLinks);
+      }
     },
     beforeOpen: (details) async {
       await customStatement('PRAGMA foreign_keys = ON');
     },
   );
+
+  /// Losslessly deduplicates `word_favorites` before adding the case-sensitive
+  /// unique index in schema v12.
+  ///
+  /// - Trims surrounding whitespace and removes blank entries.
+  /// - Preserves exact case (e.g. `Black` and `black` remain distinct).
+  /// - When duplicates exist for the same trimmed word, keeps the row with the
+  ///   richest translation/phonetic and latest `created_at`, merging missing
+  ///   fields from redundant rows before deleting them.
+  Future<void> _deduplicateWordFavoritesForV12() async {
+    final rows = await customSelect(
+      'SELECT id, word, phonetic, translation, created_at '
+      'FROM word_favorites ORDER BY id ASC',
+    ).get();
+    if (rows.isEmpty) return;
+
+    final groups = <String, List<QueryRow>>{};
+    final deleteIds = <int>[];
+    for (final row in rows) {
+      final trimmed = row.read<String>('word').trim();
+      if (trimmed.isEmpty) {
+        deleteIds.add(row.read<int>('id'));
+        continue;
+      }
+      groups.putIfAbsent(trimmed, () => <QueryRow>[]).add(row);
+    }
+
+    int scoreRow(QueryRow row) {
+      final hasTranslation =
+          row.read<String>('translation').trim().isNotEmpty ? 2 : 0;
+      final hasPhonetic =
+          row.read<String>('phonetic').trim().isNotEmpty ? 1 : 0;
+      return hasTranslation + hasPhonetic;
+    }
+
+    int createdAtValue(QueryRow row) {
+      final raw = row.data['created_at'];
+      if (raw is int) return raw;
+      if (raw is num) return raw.toInt();
+      if (raw is String) {
+        final parsedInt = int.tryParse(raw);
+        if (parsedInt != null) return parsedInt;
+        return DateTime.tryParse(raw)?.millisecondsSinceEpoch ?? 0;
+      }
+      return 0;
+    }
+
+    final updates =
+        <({int id, String word, String phonetic, String translation})>[];
+
+    for (final entry in groups.entries) {
+      final trimmed = entry.key;
+      final list = entry.value;
+      list.sort((a, b) {
+        final scoreCmp = scoreRow(b).compareTo(scoreRow(a));
+        if (scoreCmp != 0) return scoreCmp;
+        final timeCmp = createdAtValue(b).compareTo(createdAtValue(a));
+        if (timeCmp != 0) return timeCmp;
+        return b.read<int>('id').compareTo(a.read<int>('id'));
+      });
+
+      final keeper = list.first;
+      final keeperId = keeper.read<int>('id');
+      final origWord = keeper.read<String>('word');
+      var mergedPhonetic = keeper.read<String>('phonetic');
+      var mergedTranslation = keeper.read<String>('translation');
+
+      for (var i = 1; i < list.length; i++) {
+        final dup = list[i];
+        deleteIds.add(dup.read<int>('id'));
+        if (mergedPhonetic.trim().isEmpty) {
+          final candidate = dup.read<String>('phonetic');
+          if (candidate.trim().isNotEmpty) mergedPhonetic = candidate;
+        }
+        if (mergedTranslation.trim().isEmpty) {
+          final candidate = dup.read<String>('translation');
+          if (candidate.trim().isNotEmpty) mergedTranslation = candidate;
+        }
+      }
+
+      if (origWord != trimmed ||
+          mergedPhonetic != keeper.read<String>('phonetic') ||
+          mergedTranslation != keeper.read<String>('translation')) {
+        updates.add((
+          id: keeperId,
+          word: trimmed,
+          phonetic: mergedPhonetic,
+          translation: mergedTranslation,
+        ));
+      }
+    }
+
+    for (final id in deleteIds) {
+      await customStatement('DELETE FROM word_favorites WHERE id = ?', [id]);
+    }
+    for (final update in updates) {
+      await customStatement(
+        'UPDATE word_favorites SET word = ?, phonetic = ?, translation = ? '
+        'WHERE id = ?',
+        [update.word, update.phonetic, update.translation, update.id],
+      );
+    }
+  }
 
   Stream<List<BookRow>> watchBooks() {
     final query = select(books)

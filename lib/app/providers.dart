@@ -18,6 +18,7 @@ import '../data/services/model_manager.dart';
 import '../data/services/dictionary_service.dart';
 import '../data/services/translation_service.dart';
 import '../domain/glossary/glossary_term.dart';
+import '../domain/library/shelf_sort.dart';
 import '../domain/notes/unified_note.dart';
 import '../domain/translation/translation_preference.dart';
 import '../domain/reader/font_config.dart';
@@ -136,6 +137,14 @@ final shelfProvider = StreamProvider<List<ShelfBook>>((ref) {
 
 final collectionsProvider = StreamProvider<List<CollectionRow>>((ref) {
   return ref.watch(bookRepositoryProvider).watchCollections();
+});
+
+final bookTagsProvider = StreamProvider<List<BookTagRow>>((ref) {
+  return ref.watch(bookRepositoryProvider).watchTags();
+});
+
+final shelfSortProvider = StreamProvider<ShelfSortConfig>((ref) {
+  return ref.watch(bookRepositoryProvider).watchShelfSort();
 });
 
 final glossaryTermsProvider =

@@ -8,6 +8,7 @@ import 'package:anchor_reader/core/db/app_database.dart';
 import 'package:anchor_reader/data/models/shelf_book.dart';
 import 'package:anchor_reader/data/repositories/book_repository.dart';
 import 'package:anchor_reader/data/services/epub_parser_service.dart';
+import 'package:anchor_reader/domain/library/shelf_sort.dart';
 import 'package:anchor_reader/domain/reader/image_layout.dart';
 import 'package:anchor_reader/features/library/library_page.dart';
 import 'package:anchor_reader/features/reader/image_preview_page.dart';
@@ -496,6 +497,12 @@ void main() {
               (ref) => Stream<List<CollectionRow>>.value(
                 const <CollectionRow>[],
               ),
+            ),
+            bookTagsProvider.overrideWith(
+              (ref) => Stream<List<BookTagRow>>.value(const <BookTagRow>[]),
+            ),
+            shelfSortProvider.overrideWith(
+              (ref) => Stream<ShelfSortConfig>.value(ShelfSortConfig.defaults),
             ),
           ],
           child: MaterialApp(

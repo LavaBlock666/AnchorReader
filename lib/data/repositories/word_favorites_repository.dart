@@ -44,11 +44,6 @@ class WordFavoritesRepository {
   }) async {
     final normalized = word.trim();
     if (normalized.isEmpty) return;
-    final existing = await (_db.select(_db.wordFavorites)
-          ..where((t) => t.word.equals(normalized))
-          ..limit(1))
-        .get();
-    if (existing.isNotEmpty) return;
     await _db.into(_db.wordFavorites).insert(
       WordFavoritesCompanion.insert(
         word: normalized,
@@ -57,6 +52,7 @@ class WordFavoritesRepository {
         bookId: const Value(null),
         createdAt: DateTime.now(),
       ),
+      mode: InsertMode.insertOrIgnore,
     );
   }
 
