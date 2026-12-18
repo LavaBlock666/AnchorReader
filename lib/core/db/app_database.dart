@@ -80,7 +80,11 @@ class AppDatabase extends _$AppDatabase {
         await m.addColumn(glossaryTerms, glossaryTerms.mode);
       }
       if (from < 12) {
-        await _deduplicateWordFavoritesForV12();
+        if (await _tableExists('word_favorites')) {
+          await _deduplicateWordFavoritesForV12();
+        } else {
+          await m.createTable(wordFavorites);
+        }
         await customStatement(
           'CREATE UNIQUE INDEX IF NOT EXISTS idx_word_favorites_word '
           'ON word_favorites (word)',
@@ -93,6 +97,14 @@ class AppDatabase extends _$AppDatabase {
       await customStatement('PRAGMA foreign_keys = ON');
     },
   );
+
+  Future<bool> _tableExists(String tableName) async {
+    final rows = await customSelect(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1",
+      variables: [Variable<String>(tableName)],
+    ).get();
+    return rows.isNotEmpty;
+  }
 
   /// Losslessly deduplicates `word_favorites` before adding the case-sensitive
   /// unique index in schema v12.

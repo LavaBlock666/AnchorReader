@@ -380,38 +380,39 @@ void main() {
 
     testWidgets('LibraryPage supports persisted sorting, multi-tag filtering, and tag management', (tester) async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
-      addTearDown(db.close);
       final repo = BookRepository(db);
 
       final t1 = DateTime(2026, 12, 1);
       final t2 = DateTime(2026, 12, 10);
-      await db.insertBook(
-        BooksCompanion.insert(
-          id: 'b-z',
-          title: 'Zeta Chronicles',
-          filePath: '/tmp/z.epub',
-          fileSha256: 'sha-z',
-          fileSize: 100,
-          addedAt: t2,
-          lastOpenedAt: Value(t2),
-        ),
-      );
-      await db.insertBook(
-        BooksCompanion.insert(
-          id: 'b-a',
-          title: 'Alpha Tale',
-          filePath: '/tmp/a.epub',
-          fileSha256: 'sha-a',
-          fileSize: 100,
-          addedAt: t1,
-          lastOpenedAt: Value(t1),
-        ),
-      );
+      await tester.runAsync(() async {
+        await db.insertBook(
+          BooksCompanion.insert(
+            id: 'b-z',
+            title: 'Zeta Chronicles',
+            filePath: '/tmp/z.epub',
+            fileSha256: 'sha-z',
+            fileSize: 100,
+            addedAt: t2,
+            lastOpenedAt: Value(t2),
+          ),
+        );
+        await db.insertBook(
+          BooksCompanion.insert(
+            id: 'b-a',
+            title: 'Alpha Tale',
+            filePath: '/tmp/a.epub',
+            fileSha256: 'sha-a',
+            fileSize: 100,
+            addedAt: t1,
+            lastOpenedAt: Value(t1),
+          ),
+        );
 
-      final tagFantasy = await repo.createTag('奇幻');
-      final tagStudy = await repo.createTag('精读');
-      await repo.setBookTags('b-a', [tagFantasy.id, tagStudy.id]);
-      await repo.setBookTags('b-z', [tagFantasy.id]);
+        final tagFantasy = await repo.createTag('奇幻');
+        final tagStudy = await repo.createTag('精读');
+        await repo.setBookTags('b-a', [tagFantasy.id, tagStudy.id]);
+        await repo.setBookTags('b-z', [tagFantasy.id]);
+      });
 
       await tester.pumpWidget(
         ProviderScope(
@@ -446,7 +447,7 @@ void main() {
         lessThan(tester.getTopLeft(find.text('Zeta Chronicles')).dy),
       );
       expect(
-        await repo.getShelfSort(),
+        await tester.runAsync(repo.getShelfSort),
         const ShelfSortConfig(field: ShelfSortField.title, descending: false),
       );
 
@@ -462,6 +463,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Zeta Chronicles'), findsOneWidget);
       expect(find.text('2 本'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.runAsync(db.close);
     });
   });
 }
