@@ -1061,21 +1061,54 @@ class BookRepository {
   ) async {
     final row = await _db.bookById(bookId);
     if (row == null) return null;
+    final digest = sha256.convert(patchedBytes).toString();
+    final conflict = await _db.bookBySha256(digest);
+    if (conflict != null && conflict.id != bookId) {
+      throw StateError('修改后的书籍内容与书架中已有《${conflict.title}》重复，已取消覆盖。');
+    }
+
     final targetFile = File(row.filePath);
     await targetFile.parent.create(recursive: true);
     final tmpFile = File('${row.filePath}.tmp');
-    await tmpFile.writeAsBytes(patchedBytes, flush: true);
-    if (await targetFile.exists()) {
-      await targetFile.delete();
+    final backupFile = File('${row.filePath}.bak');
+    var backupCreated = false;
+    var replacedTarget = false;
+    try {
+      await tmpFile.writeAsBytes(patchedBytes, flush: true);
+      if (await backupFile.exists()) {
+        await backupFile.delete();
+      }
+      if (await targetFile.exists()) {
+        await targetFile.rename(backupFile.path);
+        backupCreated = true;
+      }
+      await tmpFile.rename(targetFile.path);
+      replacedTarget = true;
+      await _db.updateBookFileMetadata(
+        bookId: bookId,
+        fileSha256: digest,
+        fileSize: patchedBytes.length,
+      );
+      if (backupCreated && await backupFile.exists()) {
+        await backupFile.delete();
+      }
+    } catch (_) {
+      if (await tmpFile.exists()) {
+        try {
+          await tmpFile.delete();
+        } catch (_) {}
+      }
+      if (backupCreated && await backupFile.exists()) {
+        try {
+          if (replacedTarget && await targetFile.exists()) {
+            await targetFile.delete();
+          }
+          await backupFile.rename(targetFile.path);
+        } catch (_) {}
+      }
+      rethrow;
     }
-    await tmpFile.rename(targetFile.path);
     await EpubDocumentCache.instance.invalidate(row.filePath);
-    final digest = sha256.convert(patchedBytes).toString();
-    await _db.updateBookFileMetadata(
-      bookId: bookId,
-      fileSha256: digest,
-      fileSize: patchedBytes.length,
-    );
     return findBook(bookId);
   }
 

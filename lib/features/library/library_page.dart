@@ -328,6 +328,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             if (raw.isEmpty) return;
             try {
               final created = await repository.createTag(raw);
+              if (!dialogContext.mounted) return;
               newTagController.clear();
               setDialogState(() {
                 tagsList.add(created);
@@ -335,7 +336,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               });
             } catch (error) {
               if (dialogContext.mounted) {
-                showAppToast(dialogContext, '$error');
+                showAppToast(dialogContext, _formatUserError(error));
               }
             }
           }
@@ -434,6 +435,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     showAppToast(context, '已更新《${book.title}》的标签');
   }
 
+  String _formatUserError(Object error) =>
+      error is ArgumentError ? '${error.message}' : '$error';
+
   Future<void> _manageTags(List<ShelfBook> allBooks) async {
     final repository = ref.read(bookRepositoryProvider);
     final initialTags = await repository.tags();
@@ -458,11 +462,12 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             if (raw.isEmpty) return;
             try {
               final created = await repository.createTag(raw);
+              if (!dialogContext.mounted) return;
               newTagController.clear();
               setDialogState(() => tagsList.add(created));
             } catch (error) {
               if (dialogContext.mounted) {
-                showAppToast(dialogContext, '$error');
+                showAppToast(dialogContext, _formatUserError(error));
               }
             }
           }
@@ -481,6 +486,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             try {
               await repository.renameTag(tag.id, renamed);
               final refreshed = await repository.tags();
+              if (!dialogContext.mounted) return;
               setDialogState(() {
                 tagsList
                   ..clear()
@@ -488,7 +494,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               });
             } catch (error) {
               if (dialogContext.mounted) {
-                showAppToast(dialogContext, '$error');
+                showAppToast(dialogContext, _formatUserError(error));
               }
             }
           }
@@ -519,6 +525,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             if (mounted) {
               setState(() => _selectedTagIds.remove(tag.id));
             }
+            if (!dialogContext.mounted) return;
             setDialogState(() {
               tagsList.removeWhere((item) => item.id == tag.id);
             });

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -156,9 +157,16 @@ class _CustomFontManagerDialogState extends State<_CustomFontManagerDialog> {
         if (mounted) setState(() => _busy = false);
         return;
       }
-      final bytes = picked.path != null
-          ? await File(picked.path!).readAsBytes()
-          : await picked.readAsBytes();
+      final Uint8List bytes;
+      if (picked.path != null) {
+        final file = File(picked.path!);
+        if (await file.length() > CustomFontService.maxFontBytes) {
+          throw const FormatException('字体文件超过 64 MB 大小上限');
+        }
+        bytes = await file.readAsBytes();
+      } else {
+        bytes = await picked.readAsBytes();
+      }
       final entry = await widget.service.importFontBytes(
         originalFileName: picked.name,
         bytes: bytes,
@@ -170,7 +178,8 @@ class _CustomFontManagerDialogState extends State<_CustomFontManagerDialog> {
       }
     } catch (error) {
       if (mounted) {
-        showAppToast(context, '导入字体失败：$error');
+        final msg = error is FormatException ? error.message : '$error';
+        showAppToast(context, '导入字体失败：$msg');
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -179,6 +188,27 @@ class _CustomFontManagerDialogState extends State<_CustomFontManagerDialog> {
 
   Future<void> _deleteEntry(CustomFontEntry entry) async {
     if (_busy) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (confirmContext) => AlertDialog(
+        title: const Text('移除自定义字体'),
+        content: Text(
+          '确定移除字体“${entry.displayName}”？\n'
+          '正使用该字体的界面、正文或译文将自动回退至默认字体。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(confirmContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(confirmContext).pop(true),
+            child: const Text('移除'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
     setState(() => _busy = true);
     try {
       await widget.service.deleteCustomFont(entry.id);

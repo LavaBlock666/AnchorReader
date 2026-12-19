@@ -95,12 +95,17 @@ class CustomFontService {
     }
   }
 
+  static const int maxFontBytes = 64 * 1024 * 1024;
+
   /// 校验并导入本地字体字节，持久保存后立刻完成运行时注册。
   Future<CustomFontEntry> importFontBytes({
     required String originalFileName,
     required Uint8List bytes,
     String? customDisplayName,
   }) async {
+    if (bytes.length > maxFontBytes) {
+      throw const FormatException('字体文件超过 64 MB 大小上限');
+    }
     if (!hasValidFontSignature(bytes)) {
       throw const FormatException('所选文件不是有效的 TTF / OTF 字体文件');
     }
@@ -118,25 +123,38 @@ class CustomFontService {
 
     final dir = await _fontsDir();
     final destFile = File(p.join(dir.path, storedFileName));
-    await destFile.writeAsBytes(bytes, flush: true);
+    var registered = false;
+    try {
+      await destFile.writeAsBytes(bytes, flush: true);
+      await _fontRegistrar(familyName, bytes);
+      registered = true;
+      _loadedFamilies.add(familyName);
 
-    await _fontRegistrar(familyName, bytes);
-    _loadedFamilies.add(familyName);
-
-    final entry = CustomFontEntry(
-      id: id,
-      displayName: displayName,
-      fileName: storedFileName,
-      familyName: familyName,
-      addedAt: DateTime.now().millisecondsSinceEpoch,
-    );
-    final existing = await listCustomFonts();
-    final updated = <CustomFontEntry>[...existing, entry];
-    await _db.setSetting(
-      ReaderPreferences.customFontsKey,
-      CustomFontEntry.encodeList(updated),
-    );
-    return entry;
+      final entry = CustomFontEntry(
+        id: id,
+        displayName: displayName,
+        fileName: storedFileName,
+        familyName: familyName,
+        addedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+      final existing = await listCustomFonts();
+      final updated = <CustomFontEntry>[...existing, entry];
+      await _db.setSetting(
+        ReaderPreferences.customFontsKey,
+        CustomFontEntry.encodeList(updated),
+      );
+      return entry;
+    } catch (_) {
+      if (registered) {
+        _loadedFamilies.remove(familyName);
+      }
+      if (await destFile.exists()) {
+        try {
+          await destFile.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
   }
 
   /// 删除已导入字体及其本地副本；若正在被任何层级引用则安全回退。

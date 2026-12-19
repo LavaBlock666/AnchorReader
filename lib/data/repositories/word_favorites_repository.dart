@@ -29,8 +29,10 @@ class WordFavoritesRepository {
   }
 
   Future<bool> isFavorite(String word, {String? bookId}) async {
+    final normalized = word.trim();
+    if (normalized.isEmpty) return false;
     final rows = await (_db.select(_db.wordFavorites)
-          ..where((t) => t.word.equals(word))
+          ..where((t) => t.word.equals(normalized))
           ..limit(1))
         .get();
     return rows.isNotEmpty;
@@ -68,8 +70,10 @@ class WordFavoritesRepository {
     required String translation,
     String? bookId,
   }) async {
+    final normalized = word.trim();
+    if (normalized.isEmpty) return;
     final query = _db.update(_db.wordFavorites);
-    query.where((t) => t.word.equals(word));
+    query.where((t) => t.word.equals(normalized));
     await query.write(
       WordFavoritesCompanion(
         phonetic: Value(phonetic),
@@ -79,8 +83,10 @@ class WordFavoritesRepository {
   }
 
   Future<void> updateTranslation(String word, String translation) async {
+    final normalized = word.trim();
+    if (normalized.isEmpty) return;
     await (_db.update(_db.wordFavorites)
-          ..where((t) => t.word.equals(word)))
+          ..where((t) => t.word.equals(normalized)))
         .write(WordFavoritesCompanion(translation: Value(translation)));
   }
 
@@ -104,8 +110,10 @@ class WordFavoritesRepository {
   }
 
   Future<void> removeWord(String word) async {
+    final normalized = word.trim();
+    if (normalized.isEmpty) return;
     await (_db.delete(_db.wordFavorites)
-          ..where((t) => t.word.equals(word)))
+          ..where((t) => t.word.equals(normalized)))
         .go();
   }
 }
