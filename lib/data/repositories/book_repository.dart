@@ -14,6 +14,7 @@ import '../../core/db/app_database.dart';
 import '../../domain/library/shelf_sort.dart';
 import '../../domain/reader/font_config.dart';
 import '../../domain/reader/lookup_menu.dart';
+import '../../domain/reader/reader_annotations.dart';
 import '../../domain/reader/reader_display_config.dart';
 import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/translation_block_style.dart';
@@ -83,6 +84,8 @@ class BookRepository {
   static const _quickLookupKey = ReaderPreferences.quickLookupKey;
   static const _suppressShortLinksKey = ReaderPreferences.suppressShortLinksKey;
   static const _advancedModeKey = ReaderPreferences.advancedModeKey;
+  static const _defaultHighlightColorKey =
+      ReaderPreferences.defaultHighlightColorKey;
   static const _modelRuntimeConfigKey = ReaderPreferences.modelRuntimeConfigKey;
   static const _translationOptionsKey = ReaderPreferences.translationOptionsKey;
   static const _shelfSortKey = ShelfSortConfig.settingKey;
@@ -940,6 +943,12 @@ class BookRepository {
 
   Future<void> setThemeId(String id) =>
       _db.setSetting(_themeKey, normalizeThemeId(id));
+
+  Future<HighlightColor> getDefaultHighlightColor() async =>
+      HighlightColor.fromId(await _db.setting(_defaultHighlightColorKey));
+
+  Future<void> setDefaultHighlightColor(HighlightColor color) =>
+      _db.setSetting(_defaultHighlightColorKey, color.id);
 
   Future<String> getUiFontId() async =>
       AppFontCatalog.migrateLegacyFontId(

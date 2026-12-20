@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
+import '../../domain/reader/annotation_remap.dart';
 import '../../domain/reader/reader_annotations.dart';
 
 class ReaderAnnotationRepository {
@@ -123,6 +124,50 @@ class ReaderAnnotationRepository {
         updatedAt: Value(DateTime.now()),
       ),
     );
+  }
+
+  /// Batch-updates highlight block/offset anchors after paragraph edits or
+  /// repair toggles without touching `updatedAt` or user note text.
+  Future<void> batchUpdateHighlightAnchors(
+    List<HighlightAnchorUpdate> updates,
+  ) async {
+    if (updates.isEmpty) return;
+    await _db.transaction(() async {
+      for (final u in updates) {
+        await (_db.update(_db.readerHighlights)..where((h) => h.id.equals(u.id)))
+            .write(
+          ReaderHighlightsCompanion(
+            chapter: Value(u.chapter),
+            startBlock: Value(u.startBlock),
+            startOffset: Value(u.startOffset),
+            endBlock: Value(u.endBlock),
+            endOffset: Value(u.endOffset),
+            chapterTitle: Value(u.chapterTitle),
+          ),
+        );
+      }
+    });
+  }
+
+  /// Batch-updates bookmark block/offset anchors after paragraph edits or
+  /// repair toggles.
+  Future<void> batchUpdateBookmarkAnchors(
+    List<BookmarkAnchorUpdate> updates,
+  ) async {
+    if (updates.isEmpty) return;
+    await _db.transaction(() async {
+      for (final u in updates) {
+        await (_db.update(_db.bookmarks)..where((b) => b.id.equals(u.id)))
+            .write(
+          BookmarksCompanion(
+            chapter: Value(u.chapter),
+            block: Value(u.block),
+            offset: Value(u.offset),
+            chapterTitle: Value(u.chapterTitle),
+          ),
+        );
+      }
+    });
   }
 
   Future<void> deleteHighlight(String id) async {

@@ -233,7 +233,8 @@ void main() {
       await tester.runAsync(db.close);
     });
 
-    testWidgets('HighlightActionBar and HighlightColorDropdown expose 编辑/颜色/删除 and all 5 colors', (tester) async {
+    testWidgets('HighlightActionBar and HighlightColorDropdown expose 复制/编辑/颜色/删除 and all 5 colors', (tester) async {
+      var copied = false;
       var edited = false;
       var toggledColors = false;
       var deleted = false;
@@ -249,6 +250,7 @@ void main() {
                 HighlightActionBar(
                   activeColor: HighlightColor.amber,
                   colorDropdownOpen: true,
+                  onCopy: () => copied = true,
                   onEdit: () => edited = true,
                   onToggleColors: () => toggledColors = true,
                   onDelete: () => deleted = true,
@@ -264,9 +266,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.tap(find.text('复制'));
       await tester.tap(find.text('编辑'));
       await tester.tap(find.text('颜色'));
       await tester.tap(find.text('删除'));
+      expect(copied, isTrue);
       expect(edited, isTrue);
       expect(toggledColors, isTrue);
       expect(deleted, isTrue);

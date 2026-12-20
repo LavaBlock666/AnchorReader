@@ -46,6 +46,7 @@ import '../../domain/reader/forced_hyphenation.dart';
 import '../../domain/reader/hyphenator.dart';
 import '../../domain/reader/image_layout.dart';
 import '../../domain/reader/inline_link_filter.dart';
+import '../../domain/reader/annotation_remap.dart';
 import '../../domain/reader/paragraph_repair.dart';
 import '../../domain/reader/translation_remap.dart';
 import '../../domain/reader/reader_interaction.dart';
@@ -223,6 +224,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _highlightColorDropdownOpen = false;
   List<TextHighlight> _highlights = const <TextHighlight>[];
   List<ReaderBookmark> _bookmarks = const <ReaderBookmark>[];
+  HighlightColor _defaultHighlightColor = HighlightColor.amber;
   StreamSubscription<List<TextHighlight>>? _highlightsSub;
   StreamSubscription<List<ReaderBookmark>>? _bookmarksSub;
   int _drawerTab = 0;
@@ -287,6 +289,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       const <BookSearchChapterGroup>[];
   bool _searchTruncated = false;
   int _searchActiveIndex = -1;
+  ReadingLocator? _searchOriginLocator;
   Timer? _searchDebounce;
   bool _modalOpen = false;
   Timer? _tapTimer;
@@ -371,6 +374,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   _translationTypography.italicMode;
       final linksChanged = prefs.suppressShortLinks != _suppressShortLinks;
       final advChanged = prefs.advancedMode != _advancedMode;
+      final defaultHighlightChanged =
+          prefs.defaultHighlightColor != _defaultHighlightColor;
       final runtimeChanged = prefs.modelRuntimeConfig != _modelRuntimeConfig;
       final optionsChanged = prefs.translationOptions != _translationOptions;
       final lookupMenusChanged = prefs.lookupMenus != _lookupMenus;
@@ -386,6 +391,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           !statusChanged &&
           !linksChanged &&
           !advChanged &&
+          !defaultHighlightChanged &&
           !runtimeChanged &&
           !optionsChanged &&
           !lookupMenusChanged &&
@@ -419,6 +425,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _scrollInfoMode = prefs.scrollInfoMode;
         _suppressShortLinks = prefs.suppressShortLinks;
         _advancedMode = prefs.advancedMode;
+        _defaultHighlightColor = prefs.defaultHighlightColor;
         _modelRuntimeConfig = prefs.modelRuntimeConfig;
         _translationOptions = prefs.translationOptions;
         _lookupMenus = prefs.lookupMenus;
@@ -557,19 +564,76 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     super.dispose();
   }
 
-  String _resolveChapterTitle(EpubDocument doc, int chapter, int block) {
-    final idx = activeTocIndex(
-      doc: doc,
-      currentChapter: chapter,
-      currentBlock: block,
+  String _resolveChapterTitle(EpubDocument doc, int chapter, int block) =>
+      resolveLogicalChapterTitleForLocation(doc, chapter, block);
+
+  void _remapAndPersistAnnotations(EpubDocument oldDoc, EpubDocument newDoc) {
+    if (_highlights.isEmpty && _bookmarks.isEmpty) return;
+    final remapped = computeAnnotationRemapUpdates(
+      oldDoc: oldDoc,
+      newDoc: newDoc,
+      highlights: _highlights,
+      bookmarks: _bookmarks,
     );
-    if (idx >= 0 && idx < doc.toc.length && doc.toc[idx].chapter == chapter) {
-      return doc.toc[idx].title;
+    if (remapped.highlightUpdates.isNotEmpty) {
+      final byId = <String, HighlightAnchorUpdate>{
+        for (final u in remapped.highlightUpdates) u.id: u,
+      };
+      _highlights = [
+        for (final h in _highlights)
+          if (byId[h.id] case final u?)
+            TextHighlight(
+              id: h.id,
+              bookId: h.bookId,
+              chapter: u.chapter,
+              startBlock: u.startBlock,
+              startOffset: u.startOffset,
+              endBlock: u.endBlock,
+              endOffset: u.endOffset,
+              selectedText: h.selectedText,
+              note: h.note,
+              color: h.color,
+              chapterTitle: u.chapterTitle,
+              noteId: h.noteId,
+              createdAt: h.createdAt,
+              updatedAt: h.updatedAt,
+            )
+          else
+            h,
+      ];
+      unawaited(
+        widget.annotationRepository?.batchUpdateHighlightAnchors(
+          remapped.highlightUpdates,
+        ),
+      );
     }
-    if (chapter >= 0 && chapter < doc.chapters.length) {
-      return doc.chapters[chapter].title;
+    if (remapped.bookmarkUpdates.isNotEmpty) {
+      final byId = <String, BookmarkAnchorUpdate>{
+        for (final u in remapped.bookmarkUpdates) u.id: u,
+      };
+      _bookmarks = [
+        for (final b in _bookmarks)
+          if (byId[b.id] case final u?)
+            ReaderBookmark(
+              id: b.id,
+              bookId: b.bookId,
+              chapter: u.chapter,
+              block: u.block,
+              offset: u.offset,
+              chapterTitle: u.chapterTitle,
+              excerpt: b.excerpt,
+              progress: b.progress,
+              createdAt: b.createdAt,
+            )
+          else
+            b,
+      ];
+      unawaited(
+        widget.annotationRepository?.batchUpdateBookmarkAnchors(
+          remapped.bookmarkUpdates,
+        ),
+      );
     }
-    return '';
   }
 
   int _currentTocIndexForReader(EpubDocument doc) {
@@ -628,6 +692,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         deferredTranslations: _deferredTranslations,
         deferredSentenceTranslations: _deferredSentenceTranslations,
       );
+      _remapAndPersistAnnotations(oldDoc, effectiveDoc);
       if (changedChapters.isNotEmpty) {
         widget.translationService.cancelPending(abortActive: true);
         _autoInFlight.clear();
@@ -667,6 +732,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _doc = effectiveDoc;
       _pagingRevision = -1;
     });
+    if (oldDoc != null) {
+      _syncPersistentHighlights();
+    }
     if (preserveLocator != null && effectiveDoc.chapters.isNotEmpty) {
       final ch = preserveLocator.chapter.clamp(
         0,
@@ -2098,6 +2166,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       endOffset: selection.last.end,
       selectedText: text,
       note: result.text,
+      color: _defaultHighlightColor,
       chapterTitle: _resolveChapterTitle(doc, startLoc.chapter, startLoc.block),
       timestamp: result.timestamp,
     );
@@ -2115,22 +2184,41 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     return (chapter: ch, block: blk);
   }
 
-  ReaderTextSelection _selectionForHighlight(TextHighlight h) {
-    final sameBlock = h.startBlock == h.endBlock;
-    final startOrder = _globalBlockIndex(h.chapter, h.startBlock) * 256;
-    final endOrder = _globalBlockIndex(h.chapter, h.endBlock) * 256;
+  ReaderTextSelection _selectionForResolvedHighlight(
+    ResolvedHighlightRange r,
+  ) {
+    final sameBlock = r.startBlock == r.endBlock;
+    final startOrder = _globalBlockIndex(r.chapter, r.startBlock) * 256;
+    final endOrder = _globalBlockIndex(r.chapter, r.endBlock) * 256;
     return ReaderTextSelection(
       anchor: ReaderSelectionEndpoint(
-        blockId: 'ch${h.chapter}_b${h.startBlock}_c0',
+        blockId: 'ch${r.chapter}_b${r.startBlock}_c0',
         order: startOrder,
-        start: h.startOffset,
-        end: sameBlock ? h.endOffset : h.startOffset + 1,
+        start: r.startOffset,
+        end: sameBlock ? r.endOffset : r.startOffset + 1,
       ),
       focus: ReaderSelectionEndpoint(
-        blockId: 'ch${h.chapter}_b${h.endBlock}_c0',
+        blockId: 'ch${r.chapter}_b${r.endBlock}_c0',
         order: endOrder,
-        start: sameBlock ? h.startOffset : math.max(0, h.endOffset - 1),
-        end: h.endOffset,
+        start: sameBlock ? r.startOffset : math.max(0, r.endOffset - 1),
+        end: r.endOffset,
+      ),
+    );
+  }
+
+  ReaderTextSelection _selectionForHighlight(TextHighlight h) {
+    final doc = _doc;
+    final resolved = doc == null ? null : resolveHighlightRange(doc, h);
+    if (resolved != null) {
+      return _selectionForResolvedHighlight(resolved);
+    }
+    return _selectionForResolvedHighlight(
+      ResolvedHighlightRange(
+        chapter: h.chapter,
+        startBlock: h.startBlock,
+        startOffset: h.startOffset,
+        endBlock: h.endBlock,
+        endOffset: h.endOffset,
       ),
     );
   }
@@ -2144,12 +2232,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final isDark = _effectiveAnchorColors().isDark;
     final spans = <PersistentHighlightSpan>[];
     for (final h in _highlights) {
-      if (h.chapter < 0 || h.chapter >= doc.chapters.length) continue;
+      final resolved = resolveHighlightRange(doc, h);
+      if (resolved == null) continue;
       spans.add(
         PersistentHighlightSpan(
           id: h.id,
           color: h.color.fillColor(isDark),
-          selection: _selectionForHighlight(h),
+          selection: _selectionForResolvedHighlight(resolved),
         ),
       );
     }
@@ -2198,6 +2287,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _highlightMenuAnchorRects = rects;
       _highlightColorDropdownOpen = false;
     });
+  }
+
+  Future<void> _copyHighlightMenuText(TextHighlight highlight) async {
+    _closeHighlightMenu();
+    final text = highlight.selectedText;
+    if (text.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    showAppToast(context, '已复制');
   }
 
   Future<void> _editHighlightMenuNote(TextHighlight highlight) async {
@@ -4117,6 +4215,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                 activeColor: activeHighlight.color,
                                 colorDropdownOpen:
                                     _highlightColorDropdownOpen,
+                                onCopy: () => unawaited(
+                                  _copyHighlightMenuText(activeHighlight),
+                                ),
                                 onEdit: () => unawaited(
                                   _editHighlightMenuNote(activeHighlight),
                                 ),
@@ -4486,6 +4587,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _suppressShortLinks = prefs.suppressShortLinks;
         _translationTypography = prefs.translationTypography;
         _advancedMode = prefs.advancedMode;
+        _defaultHighlightColor = prefs.defaultHighlightColor;
         _modelRuntimeConfig = loadedRuntime;
         _translationOptions = loadedOptions;
         _interactionLoaded = true;
@@ -5211,6 +5313,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                 await widget.repository
                                     .setSuppressShortLinks(value);
                               },
+                              defaultHighlightColor: _defaultHighlightColor,
+                              onDefaultHighlightColorChanged: (color) async {
+                                setState(() => _defaultHighlightColor = color);
+                                setSheetState(() {});
+                                await widget.repository
+                                    .setDefaultHighlightColor(color);
+                              },
                             ),
                           if (settingsSection == 1) ...[
                             TypographyControls(
@@ -5531,11 +5640,31 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       onSelectBookmark: (bookmark) {
         Navigator.of(context).maybePop();
         setState(() => _tocOpen = false);
+        final resolved = resolveBookmarkLocation(doc, bookmark);
+        if (resolved.relocated) {
+          final nextTitle = resolveLogicalChapterTitleForLocation(
+            doc,
+            resolved.chapter,
+            resolved.block,
+            fallbackTitle: bookmark.chapterTitle,
+          );
+          unawaited(
+            widget.annotationRepository?.batchUpdateBookmarkAnchors([
+              BookmarkAnchorUpdate(
+                id: bookmark.id,
+                chapter: resolved.chapter,
+                block: resolved.block,
+                offset: resolved.offset,
+                chapterTitle: nextTitle,
+              ),
+            ]),
+          );
+        }
         _jumpToLocator(
           ReadingLocator(
-            chapter: bookmark.chapter,
-            block: bookmark.block,
-            offset: bookmark.offset,
+            chapter: resolved.chapter,
+            block: resolved.block,
+            offset: resolved.offset,
           ),
         );
       },
@@ -5552,13 +5681,46 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       onSelectHighlight: (highlight) {
         Navigator.of(context).maybePop();
         setState(() => _tocOpen = false);
-        _jumpToLocator(
-          ReadingLocator(
-            chapter: highlight.chapter,
-            block: highlight.startBlock,
-            offset: highlight.startOffset,
-          ),
-        );
+        final resolved = resolveHighlightRange(doc, highlight);
+        if (resolved != null) {
+          if (resolved.relocated) {
+            final nextTitle = resolveLogicalChapterTitleForLocation(
+              doc,
+              resolved.chapter,
+              resolved.startBlock,
+              fallbackTitle: highlight.chapterTitle,
+            );
+            unawaited(
+              widget.annotationRepository?.batchUpdateHighlightAnchors([
+                HighlightAnchorUpdate(
+                  id: highlight.id,
+                  chapter: resolved.chapter,
+                  startBlock: resolved.startBlock,
+                  startOffset: resolved.startOffset,
+                  endBlock: resolved.endBlock,
+                  endOffset: resolved.endOffset,
+                  chapterTitle: nextTitle,
+                ),
+              ]),
+            );
+          }
+          _jumpToLocator(
+            ReadingLocator(
+              chapter: resolved.chapter,
+              block: resolved.startBlock,
+              offset: resolved.startOffset,
+            ),
+          );
+        } else {
+          showAppToast(context, '未找到对应原文位置，已跳转至原记录处');
+          _jumpToLocator(
+            ReadingLocator(
+              chapter: highlight.chapter,
+              block: highlight.startBlock,
+              offset: highlight.startOffset,
+            ),
+          );
+        }
       },
       onEditHighlightNote: (highlight) async {
         final result = await Navigator.of(context).push<WordNoteEditResult>(
@@ -5755,6 +5917,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _quickJumpHistory.reset();
     _modalOpen = true;
     _toolbarTimer?.cancel();
+    if (!_searchSessionActive || _searchOriginLocator == null) {
+      _searchOriginLocator = _captureLocator();
+    }
     final wasTranslating = _translationMode;
     if (wasTranslating) {
       widget.translationService.cancelPending(abortActive: true);
@@ -5799,12 +5964,26 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       chapterStarts: _chapterStart,
       progressIndex: _scrollProgressIndex,
     );
+    final origin = _searchOriginLocator ?? _captureLocator();
+    final nearest = findNearestSearchMatchIndex(
+      matches: res.matches,
+      chapterStarts: _chapterStart,
+      currentChapter: origin.chapter,
+      currentBlock: origin.block,
+      currentOffset: origin.offset,
+    );
     setState(() {
       _searchMatches = res.matches;
       _searchGroups = res.groups;
       _searchTruncated = res.truncated;
-      _searchActiveIndex = -1;
+      _searchActiveIndex = nearest;
     });
+    if (nearest >= 0) {
+      _applySearchMatchAt(nearest);
+    } else {
+      setState(() => _searchHighlightSelection = null);
+      _syncBodyHighlight();
+    }
   }
 
   void _clearSearchResults() {
@@ -5815,6 +5994,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _searchGroups = const <BookSearchChapterGroup>[];
       _searchTruncated = false;
       _searchActiveIndex = -1;
+      _searchOriginLocator = null;
       _searchSessionActive = false;
       _searchHighlightSelection = null;
     });
@@ -5877,6 +6057,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         chapterStarts: _chapterStart,
         progressIndex: _scrollProgressIndex,
       );
+      final origin = _searchOriginLocator ??= _captureLocator();
+      final nearest = findNearestSearchMatchIndex(
+        matches: res.matches,
+        chapterStarts: _chapterStart,
+        currentChapter: origin.chapter,
+        currentBlock: origin.block,
+        currentOffset: origin.offset,
+      );
       setState(() {
         _searchMatches = res.matches;
         _searchGroups = res.groups;
@@ -5887,8 +6075,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           _searchHighlightSelection = null;
         }
       });
-      if (res.matches.isNotEmpty) {
-        _applySearchMatchAt(0);
+      if (nearest >= 0) {
+        _applySearchMatchAt(nearest);
       } else {
         _syncBodyHighlight();
       }
@@ -5914,6 +6102,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     setState(() {
       _searchSessionActive = false;
       _searchHighlightSelection = null;
+      _searchOriginLocator = null;
     });
     _syncBodyHighlight();
   }
@@ -11002,6 +11191,7 @@ class _TocDrawerState extends State<_TocDrawer> {
   final ScrollController _controller = ScrollController();
   _ReadingNoteSortField _noteSortField = _ReadingNoteSortField.time;
   bool _noteSortDescending = true;
+  HighlightColor? _noteColorFilter;
 
   @override
   void initState() {
@@ -11178,6 +11368,27 @@ class _TocDrawerState extends State<_TocDrawer> {
     );
   }
 
+  String _bookmarkChapterTitle(ReaderBookmark bookmark) {
+    final resolved = resolveBookmarkLocation(widget.doc, bookmark);
+    return resolveLogicalChapterTitleForLocation(
+      widget.doc,
+      resolved.chapter,
+      resolved.block,
+      fallbackTitle: bookmark.chapterTitle,
+    );
+  }
+
+  String _highlightChapterTitle(
+    TextHighlight highlight,
+    ResolvedHighlightRange? resolved,
+  ) =>
+      resolveLogicalChapterTitleForLocation(
+        widget.doc,
+        resolved?.chapter ?? highlight.chapter,
+        resolved?.startBlock ?? highlight.startBlock,
+        fallbackTitle: highlight.chapterTitle,
+      );
+
   Widget _buildBookmarksTab(ThemeData theme, ColorScheme scheme) {
     if (widget.bookmarks.isEmpty) {
       return Center(
@@ -11200,9 +11411,7 @@ class _TocDrawerState extends State<_TocDrawer> {
         return ListTile(
           onTap: () => widget.onSelectBookmark(bookmark),
           title: Text(
-            bookmark.chapterTitle.isEmpty
-                ? '第 ${bookmark.chapter + 1} 章'
-                : bookmark.chapterTitle,
+            _bookmarkChapterTitle(bookmark),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -11249,29 +11458,38 @@ class _TocDrawerState extends State<_TocDrawer> {
         ),
       );
     }
-    final sorted = List<TextHighlight>.from(widget.highlights);
+    final resolvedById = <String, ResolvedHighlightRange?>{
+      for (final h in widget.highlights) h.id: resolveHighlightRange(widget.doc, h),
+    };
+    final filtered = _noteColorFilter == null
+        ? List<TextHighlight>.from(widget.highlights)
+        : widget.highlights
+            .where((h) => h.color == _noteColorFilter)
+            .toList();
+    final sorted = filtered;
     sorted.sort((a, b) {
+      final ra = resolvedById[a.id];
+      final rb = resolvedById[b.id];
+      final aCh = ra?.chapter ?? a.chapter;
+      final aBlk = ra?.startBlock ?? a.startBlock;
+      final aOff = ra?.startOffset ?? a.startOffset;
+      final bCh = rb?.chapter ?? b.chapter;
+      final bBlk = rb?.startBlock ?? b.startBlock;
+      final bOff = rb?.startOffset ?? b.startOffset;
       int cmp;
       switch (_noteSortField) {
         case _ReadingNoteSortField.time:
           cmp = a.updatedAt.compareTo(b.updatedAt);
-          if (cmp == 0) {
-            cmp = a.chapter.compareTo(b.chapter);
-          }
-          if (cmp == 0) {
-            cmp = a.startBlock.compareTo(b.startBlock);
-          }
+          if (cmp == 0) cmp = aCh.compareTo(bCh);
+          if (cmp == 0) cmp = aBlk.compareTo(bBlk);
         case _ReadingNoteSortField.chapter:
-          cmp = a.chapter.compareTo(b.chapter);
-          if (cmp == 0) {
-            cmp = a.startBlock.compareTo(b.startBlock);
-          }
-          if (cmp == 0) {
-            cmp = a.startOffset.compareTo(b.startOffset);
-          }
-          if (cmp == 0) {
-            cmp = a.updatedAt.compareTo(b.updatedAt);
-          }
+          final aToc = logicalTocSortKey(widget.doc, aCh, aBlk);
+          final bToc = logicalTocSortKey(widget.doc, bCh, bBlk);
+          cmp = aToc.compareTo(bToc);
+          if (cmp == 0) cmp = aCh.compareTo(bCh);
+          if (cmp == 0) cmp = aBlk.compareTo(bBlk);
+          if (cmp == 0) cmp = aOff.compareTo(bOff);
+          if (cmp == 0) cmp = a.updatedAt.compareTo(b.updatedAt);
       }
       return _noteSortDescending ? -cmp : cmp;
     });
@@ -11306,74 +11524,140 @@ class _TocDrawerState extends State<_TocDrawer> {
             ],
           ),
         ),
-        const Divider(height: 1),
-        Expanded(
-          child: ListView.separated(
-            itemCount: sorted.length,
-            separatorBuilder: (_, _) => const Divider(height: 1),
-            itemBuilder: (context, index) {
-              final highlight = sorted[index];
-              return InkWell(
-                onTap: () => widget.onSelectHighlight(highlight),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Container(
-                        width: 4,
-                        height: 44,
-                        margin: const EdgeInsets.only(top: 2, right: 10),
-                        decoration: BoxDecoration(
-                          color: highlight.color.swatchColor,
-                          borderRadius: BorderRadius.circular(2),
+        SizedBox(
+          height: 40,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+            child: Row(
+              children: [
+                FilterChip(
+                  label: const Text('全部'),
+                  selected: _noteColorFilter == null,
+                  showCheckmark: false,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => setState(() => _noteColorFilter = null),
+                ),
+                for (final color in HighlightColor.values) ...[
+                  const SizedBox(width: 6),
+                  FilterChip(
+                    key: ValueKey<String>('note_color_filter_${color.id}'),
+                    avatar: Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: color.swatchColor,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: scheme.outlineVariant,
+                          width: 0.7,
                         ),
                       ),
-                      Expanded(
-                        child: Column(
+                    ),
+                    label: Text(color.label),
+                    selected: _noteColorFilter == color,
+                    showCheckmark: false,
+                    visualDensity: VisualDensity.compact,
+                    onSelected: (selected) => setState(
+                      () => _noteColorFilter = selected ? color : null,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const Divider(height: 1),
+        Expanded(
+          child: sorted.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '当前颜色下暂无阅读笔记',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: () =>
+                            setState(() => _noteColorFilter = null),
+                        child: const Text('显示全部'),
+                      ),
+                    ],
+                  ),
+                )
+              : ListView.separated(
+                  itemCount: sorted.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final highlight = sorted[index];
+                    final resolved = resolvedById[highlight.id];
+                    final chapterLabel =
+                        _highlightChapterTitle(highlight, resolved);
+                    return InkWell(
+                      onTap: () => widget.onSelectHighlight(highlight),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                        child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              highlight.selectedText,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
+                            Container(
+                              width: 4,
+                              height: 44,
+                              margin: const EdgeInsets.only(top: 2, right: 10),
+                              decoration: BoxDecoration(
+                                color: highlight.color.swatchColor,
+                                borderRadius: BorderRadius.circular(2),
                               ),
                             ),
-                            if (highlight.note.isNotEmpty) ...[
-                              const SizedBox(height: 4),
-                              Text(
-                                highlight.note,
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall,
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    highlight.selectedText,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (highlight.note.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      highlight.note,
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                  ],
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '$chapterLabel · ${_formatDate(highlight.updatedAt)}',
+                                    style: theme.textTheme.labelSmall,
+                                  ),
+                                ],
                               ),
-                            ],
-                            const SizedBox(height: 4),
-                            Text(
-                              '${highlight.chapterTitle.isEmpty ? '第 ${highlight.chapter + 1} 章' : highlight.chapterTitle} · ${_formatDate(highlight.updatedAt)}',
-                              style: theme.textTheme.labelSmall,
+                            ),
+                            IconButton(
+                              tooltip: '编辑笔记',
+                              onPressed: () =>
+                                  widget.onEditHighlightNote(highlight),
+                              icon: const Icon(Icons.edit_outlined, size: 19),
+                            ),
+                            IconButton(
+                              tooltip: '删除高亮',
+                              onPressed: () =>
+                                  widget.onDeleteHighlight(highlight),
+                              icon: const Icon(Icons.delete_outline, size: 19),
                             ),
                           ],
                         ),
                       ),
-                      IconButton(
-                        tooltip: '编辑笔记',
-                        onPressed: () => widget.onEditHighlightNote(highlight),
-                        icon: const Icon(Icons.edit_outlined, size: 19),
-                      ),
-                      IconButton(
-                        tooltip: '删除高亮',
-                        onPressed: () => widget.onDeleteHighlight(highlight),
-                        icon: const Icon(Icons.delete_outline, size: 19),
-                      ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
-              );
-            },
-          ),
         ),
       ],
     );

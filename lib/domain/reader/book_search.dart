@@ -198,3 +198,61 @@ List<int> _computeChapterStarts(EpubDocument doc) {
 
 String _normalizeSnippetSegment(String raw) =>
     raw.replaceAll(RegExp(r'[\r\n\t]+'), ' ');
+
+/// Finds the match in [matches] closest to `(currentChapter, currentBlock,
+/// currentOffset)` using bidirectional `(globalBlock, charOffset)` distance.
+///
+/// Ties are broken in favor of matches at or after the current position.
+int findNearestSearchMatchIndex({
+  required List<BookSearchMatch> matches,
+  required List<int> chapterStarts,
+  required int currentChapter,
+  required int currentBlock,
+  int currentOffset = 0,
+}) {
+  if (matches.isEmpty) return -1;
+  int globalOf(int ch, int blk) {
+    if (chapterStarts.length >= 2) {
+      final c = ch.clamp(0, chapterStarts.length - 2);
+      return chapterStarts[c] + blk;
+    }
+    return ch * 100000 + blk;
+  }
+
+  final currentGlobal = globalOf(currentChapter, currentBlock);
+  var bestIndex = 0;
+  var bestBlockDist = 1 << 30;
+  var bestOffsetDist = 1 << 30;
+  var bestIsForwardOrAt = false;
+
+  for (var i = 0; i < matches.length; i++) {
+    final m = matches[i];
+    final mGlobal = globalOf(m.chapter, m.block);
+    final blockDiff = mGlobal - currentGlobal;
+    final blockDist = blockDiff.abs();
+    final offsetDiff = blockDiff == 0 ? (m.start - currentOffset) : 0;
+    final offsetDist = blockDiff == 0 ? offsetDiff.abs() : 0;
+    final isForwardOrAt = blockDiff > 0 || (blockDiff == 0 && offsetDiff >= 0);
+
+    var better = false;
+    if (blockDist < bestBlockDist) {
+      better = true;
+    } else if (blockDist == bestBlockDist) {
+      if (offsetDist < bestOffsetDist) {
+        better = true;
+      } else if (offsetDist == bestOffsetDist &&
+          isForwardOrAt &&
+          !bestIsForwardOrAt) {
+        better = true;
+      }
+    }
+
+    if (better) {
+      bestIndex = i;
+      bestBlockDist = blockDist;
+      bestOffsetDist = offsetDist;
+      bestIsForwardOrAt = isForwardOrAt;
+    }
+  }
+  return bestIndex;
+}

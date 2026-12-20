@@ -281,6 +281,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           onQuickLookupChanged: repo.setQuickLookup,
           suppressShortLinks: prefs.suppressShortLinks,
           onSuppressShortLinksChanged: repo.setSuppressShortLinks,
+          defaultHighlightColor: prefs.defaultHighlightColor,
+          onDefaultHighlightColorChanged: repo.setDefaultHighlightColor,
         ),
         const SizedBox(height: 16),
         Card(

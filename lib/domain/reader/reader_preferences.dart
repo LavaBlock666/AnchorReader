@@ -5,6 +5,7 @@ import '../translation/model_runtime_config.dart';
 import '../translation/translation_options_config.dart';
 import 'font_config.dart';
 import 'lookup_menu.dart';
+import 'reader_annotations.dart';
 import 'reader_display_config.dart';
 import 'translation_block_style.dart';
 import 'translation_typography.dart';
@@ -42,6 +43,7 @@ class ReaderPreferences {
     this.quickLookup = true,
     this.suppressShortLinks = true,
     this.advancedMode = false,
+    this.defaultHighlightColor = HighlightColor.amber,
     this.modelRuntimeConfig = ModelRuntimeConfig.defaults,
     this.translationOptions = TranslationOptionsConfig.defaults,
     this.lookupMenus = const LookupMenuConfig(
@@ -83,6 +85,7 @@ class ReaderPreferences {
   static const quickLookupKey = 'reader.quick_lookup';
   static const suppressShortLinksKey = 'reader.suppress_short_links';
   static const advancedModeKey = 'reader.advanced_mode';
+  static const defaultHighlightColorKey = 'reader.default_highlight_color';
   static const modelRuntimeConfigKey = 'reader.model_runtime.v1';
   static const translationOptionsKey = 'reader.translation_options.v1';
   static const lookupMenusKey = 'reader.lookup_menus';
@@ -115,6 +118,7 @@ class ReaderPreferences {
   final bool quickLookup;
   final bool suppressShortLinks;
   final bool advancedMode;
+  final HighlightColor defaultHighlightColor;
   final ModelRuntimeConfig modelRuntimeConfig;
   final TranslationOptionsConfig translationOptions;
   final LookupMenuConfig lookupMenus;
@@ -182,6 +186,8 @@ class ReaderPreferences {
       quickLookup: map[quickLookupKey] != '0',
       suppressShortLinks: map[suppressShortLinksKey] != '0',
       advancedMode: map[advancedModeKey] == '1',
+      defaultHighlightColor:
+          HighlightColor.fromId(map[defaultHighlightColorKey]),
       modelRuntimeConfig: ModelRuntimeConfig.parse(map[modelRuntimeConfigKey]),
       translationOptions: TranslationOptionsConfig.parse(
         map[translationOptionsKey],
@@ -219,6 +225,7 @@ class ReaderPreferences {
     bool? quickLookup,
     bool? suppressShortLinks,
     bool? advancedMode,
+    HighlightColor? defaultHighlightColor,
     ModelRuntimeConfig? modelRuntimeConfig,
     TranslationOptionsConfig? translationOptions,
     LookupMenuConfig? lookupMenus,
@@ -262,6 +269,8 @@ class ReaderPreferences {
       quickLookup: quickLookup ?? this.quickLookup,
       suppressShortLinks: suppressShortLinks ?? this.suppressShortLinks,
       advancedMode: advancedMode ?? this.advancedMode,
+      defaultHighlightColor:
+          defaultHighlightColor ?? this.defaultHighlightColor,
       modelRuntimeConfig: modelRuntimeConfig ?? this.modelRuntimeConfig,
       translationOptions: translationOptions ?? this.translationOptions,
       lookupMenus: lookupMenus ?? this.lookupMenus,
@@ -300,6 +309,7 @@ class ReaderPreferences {
         other.quickLookup == quickLookup &&
         other.suppressShortLinks == suppressShortLinks &&
         other.advancedMode == advancedMode &&
+        other.defaultHighlightColor == defaultHighlightColor &&
         other.modelRuntimeConfig == modelRuntimeConfig &&
         other.translationOptions == translationOptions &&
         other.lookupMenus == lookupMenus;
@@ -335,6 +345,7 @@ class ReaderPreferences {
         quickLookup,
         suppressShortLinks,
         advancedMode,
+        defaultHighlightColor,
         modelRuntimeConfig,
         translationOptions,
         lookupMenus,

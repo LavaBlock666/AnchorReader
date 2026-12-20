@@ -107,12 +107,13 @@ class SelectionActionBar extends StatelessWidget {
 }
 
 /// Floating pill bar shown when long-pressing an existing persistent highlight:
-/// 「编辑」「颜色」「删除」 matching [SelectionActionBar]'s visual style.
+/// 「复制」「编辑」「颜色」「删除」 matching [SelectionActionBar]'s visual style.
 class HighlightActionBar extends StatelessWidget {
   const HighlightActionBar({
     super.key,
     required this.activeColor,
     required this.colorDropdownOpen,
+    required this.onCopy,
     required this.onEdit,
     required this.onToggleColors,
     required this.onDelete,
@@ -120,11 +121,12 @@ class HighlightActionBar extends StatelessWidget {
 
   final HighlightColor activeColor;
   final bool colorDropdownOpen;
+  final VoidCallback onCopy;
   final VoidCallback onEdit;
   final VoidCallback onToggleColors;
   final VoidCallback onDelete;
 
-  static Size estimateSize() => const Size(220, 44);
+  static Size estimateSize() => const Size(290, 44);
 
   @override
   Widget build(BuildContext context) {
@@ -156,6 +158,13 @@ class HighlightActionBar extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              _ActionButton(
+                icon: Icons.copy_rounded,
+                label: '复制',
+                color: foreground,
+                onTap: onCopy,
+              ),
+              _BarDivider(color: dividerColor),
               _ActionButton(
                 icon: Icons.edit_outlined,
                 label: '编辑',

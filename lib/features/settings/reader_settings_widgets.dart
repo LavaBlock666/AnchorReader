@@ -8,6 +8,7 @@ import '../../data/repositories/book_repository.dart';
 import '../../domain/reader/first_line_indent.dart';
 import '../../domain/reader/font_config.dart';
 import '../../domain/reader/lookup_menu.dart';
+import '../../domain/reader/reader_annotations.dart';
 import '../../domain/reader/reader_display_config.dart';
 import '../../domain/reader/reader_preferences.dart';
 import '../../domain/reader/translation_block_style.dart';
@@ -172,6 +173,8 @@ class ReaderReadingSettingsSection extends StatefulWidget {
     this.onQuickLookupChanged,
     this.suppressShortLinks = true,
     this.onSuppressShortLinksChanged,
+    this.defaultHighlightColor = HighlightColor.amber,
+    this.onDefaultHighlightColorChanged,
   });
 
   final String themeId;
@@ -211,6 +214,8 @@ class ReaderReadingSettingsSection extends StatefulWidget {
   final ValueChanged<bool>? onQuickLookupChanged;
   final bool suppressShortLinks;
   final ValueChanged<bool>? onSuppressShortLinksChanged;
+  final HighlightColor defaultHighlightColor;
+  final ValueChanged<HighlightColor>? onDefaultHighlightColorChanged;
 
   @override
   State<ReaderReadingSettingsSection> createState() =>
@@ -455,6 +460,73 @@ class _ReaderReadingSettingsSectionState
           scrollInfoMode: widget.scrollInfoMode,
           onScrollInfoModeChanged: widget.onScrollInfoModeChanged ?? (_) {},
         ),
+        if (widget.onDefaultHighlightColorChanged != null) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '默认高亮颜色',
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+              ),
+              const SizedBox(width: 8),
+              for (final color in HighlightColor.values)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Tooltip(
+                    message: color.label,
+                    child: Semantics(
+                      label: '默认高亮颜色：${color.label}',
+                      selected: widget.defaultHighlightColor == color,
+                      button: true,
+                      child: InkWell(
+                        key: ValueKey<String>(
+                          'default_highlight_color_${color.id}',
+                        ),
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () =>
+                            widget.onDefaultHighlightColorChanged!(color),
+                        child: Container(
+                          width: 28,
+                          height: 28,
+                          padding: const EdgeInsets.all(2),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: widget.defaultHighlightColor == color
+                                  ? Theme.of(context).colorScheme.primary
+                                  : Colors.transparent,
+                              width: 2,
+                            ),
+                          ),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: color.swatchColor,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .outlineVariant,
+                                width: 0.8,
+                              ),
+                            ),
+                            child: widget.defaultHighlightColor == color
+                                ? const Icon(
+                                    Icons.check_rounded,
+                                    size: 14,
+                                    color: Colors.black87,
+                                  )
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
         const SizedBox(height: 6),
         const SettingsSectionHeader('操作'),
         SwitchListTile(
