@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../app/providers.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/compact_option_row.dart';
+import '../../data/services/dictionary_service.dart';
 import '../../data/services/llama_translation_engine.dart';
 import '../../data/services/lookup_token_rules_store.dart';
 import '../../data/services/model_manager.dart';
@@ -47,6 +48,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   String _activeModelKey = ModelManager.modelFileName;
   bool _importing = false;
   bool _updatingRules = false;
+  bool _updatingDict = false;
   bool _togglingModel = false;
   bool _exportingData = false;
   int _section = 0;
@@ -127,6 +129,59 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               : '模板格式错误，已回退默认：${status.parseError}',
         );
       });
+    }
+  }
+
+  Future<void> _importDictionary() async {
+    if (_updatingDict) return;
+    setState(() => _updatingDict = true);
+    try {
+      final picked = await FilePicker.pickFiles(type: FileType.any);
+      if (!mounted || picked.isEmpty) return;
+      final first = picked.first;
+      final filePath = first.path;
+      if (filePath == null || filePath.trim().isEmpty) return;
+      final fileName = first.name;
+      if (!fileName.toLowerCase().endsWith('.db')) {
+        showAppToast(context, '请选择 SQLite 词典文件（.db）');
+        return;
+      }
+      final service = ref.read(dictionaryServiceProvider);
+      final info = await service.importCustomDictionary(
+        File(filePath),
+        displayName: fileName,
+      );
+      if (!mounted) return;
+      setState(() => _dictEntryCount = Future<int>.value(info.entryCount));
+      showAppToast(
+        context,
+        '已导入自定义词典（${_formatIntWithCommas(info.entryCount)} 条）',
+      );
+    } catch (error) {
+      if (!mounted) return;
+      showAppToast(context, '词典导入失败：$error');
+    } finally {
+      if (mounted) setState(() => _updatingDict = false);
+    }
+  }
+
+  Future<void> _restoreBuiltInDictionary() async {
+    if (_updatingDict) return;
+    setState(() => _updatingDict = true);
+    try {
+      final service = ref.read(dictionaryServiceProvider);
+      final info = await service.restoreBuiltInDictionary();
+      if (!mounted) return;
+      setState(() => _dictEntryCount = Future<int>.value(info.entryCount));
+      showAppToast(
+        context,
+        '已恢复内置词典（${_formatIntWithCommas(info.entryCount)} 条）',
+      );
+    } catch (error) {
+      if (!mounted) return;
+      showAppToast(context, '恢复内置词典失败：$error');
+    } finally {
+      if (mounted) setState(() => _updatingDict = false);
     }
   }
 
@@ -646,14 +701,63 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         _Section(
           title: '词典与查词规则',
           children: [
-            const _KeyValueRow('内置词典', 'ECDICT 迷你库'),
-            FutureBuilder<int>(
-              future: _dictEntryCount,
-              builder: (context, snapshot) {
-                final label = snapshot.hasData
-                    ? _formatIntWithCommas(snapshot.data!)
-                    : (snapshot.hasError ? '读取失败' : '加载中…');
-                return _KeyValueRow('词条数', label);
+            ValueListenableBuilder<DictionaryInfo?>(
+              valueListenable: ref.watch(dictionaryServiceProvider).infoListenable,
+              builder: (context, dictInfo, _) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _KeyValueRow(
+                      '当前词典',
+                      dictInfo?.sourceLabel ?? '内置词典（ECDICT 迷你库）',
+                    ),
+                    FutureBuilder<int>(
+                      future: _dictEntryCount,
+                      builder: (context, snapshot) {
+                        final countVal = dictInfo?.entryCount ?? snapshot.data;
+                        final label = countVal != null
+                            ? _formatIntWithCommas(countVal)
+                            : (snapshot.hasError ? '读取失败' : '加载中…');
+                        return _KeyValueRow('词条数', label);
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: _updatingDict ? null : _importDictionary,
+                          icon: _updatingDict
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.file_open_rounded),
+                          label: Text(
+                            _updatingDict ? '校验导入中…' : '导入词典 (.db)',
+                          ),
+                        ),
+                        if (dictInfo?.isCustom == true)
+                          TextButton.icon(
+                            onPressed: _updatingDict
+                                ? null
+                                : _restoreBuiltInDictionary,
+                            icon: const Icon(Icons.restore_rounded),
+                            label: const Text('恢复内置词典'),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '支持导入同 ECDICT 迷你库结构的预编译 SQLite `.db` 文件，存于独立目录 user_dict/，校验通过后即时生效；全量 ZIP 备份默认排除词典文件。',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                );
               },
             ),
             const Divider(height: 20),

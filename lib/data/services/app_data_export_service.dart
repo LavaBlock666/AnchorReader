@@ -55,6 +55,7 @@ class AppDataExportService {
     'epub_doc_cache',
     'exports',
     'dict',
+    'user_dict',
   };
 
   static bool shouldIncludeRelativePath(String relativePosixPath) {

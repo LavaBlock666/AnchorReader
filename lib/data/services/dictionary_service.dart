@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -34,58 +38,272 @@ class DictionaryEntry {
   final String? matchedFrom;
 }
 
+@immutable
+class DictionaryInfo {
+  const DictionaryInfo({
+    required this.isCustom,
+    required this.sourceLabel,
+    required this.fileName,
+    required this.filePath,
+    required this.entryCount,
+  });
+
+  final bool isCustom;
+  final String sourceLabel;
+  final String fileName;
+  final String filePath;
+  final int entryCount;
+}
+
+typedef _DictSchemaInfo = ({
+  int entryCount,
+  bool hasTag,
+  bool hasBnc,
+  bool hasFrq,
+});
+
+const List<String> _requiredEntryColumns = <String>[
+  'word',
+  'phonetic',
+  'translation',
+  'definition',
+  'exchange',
+];
+
+_DictSchemaInfo _validateDictionarySync(
+  String filePath, {
+  required int minEntries,
+}) {
+  final db = sqlite3.open(filePath, mode: OpenMode.readOnly);
+  try {
+    final checkRows = db.select('PRAGMA quick_check');
+    final check = checkRows.isEmpty ? null : checkRows.first.values.first;
+    if (check != 'ok') {
+      throw const FormatException('词典 SQLite 完整性校验失败');
+    }
+
+    final tableRows = db.select(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='entries' LIMIT 1",
+    );
+    if (tableRows.isEmpty) {
+      throw const FormatException('词典缺少 entries 表');
+    }
+
+    final cols = <String>{
+      for (final row in db.select('PRAGMA table_info(entries)'))
+        (row['name'] as String).toLowerCase(),
+    };
+    for (final req in _requiredEntryColumns) {
+      if (!cols.contains(req)) {
+        throw FormatException('词典 entries 表缺少必要列：$req');
+      }
+    }
+
+    final count = (db.select('SELECT COUNT(*) AS c FROM entries').first['c']
+            as num)
+        .toInt();
+    if (count < minEntries) {
+      throw FormatException('词典词条数量不足（至少需要 $minEntries 条，当前 $count 条）');
+    }
+
+    return (
+      entryCount: count,
+      hasTag: cols.contains('tag'),
+      hasBnc: cols.contains('bnc'),
+      hasFrq: cols.contains('frq'),
+    );
+  } finally {
+    db.close();
+  }
+}
+
+Future<_DictSchemaInfo> _validateDictionaryFileInIsolate(
+  String filePath, {
+  required int minEntries,
+}) {
+  return Isolate.run(
+    () => _validateDictionarySync(filePath, minEntries: minEntries),
+  );
+}
+
 class DictionaryService {
+  DictionaryService({
+    Future<Directory> Function()? supportDirProvider,
+    Future<Uint8List> Function()? builtInAssetLoader,
+  }) : _supportDirProvider = supportDirProvider ?? getApplicationSupportDirectory,
+       // ignore: prefer_initializing_formals
+       _builtInAssetLoader = builtInAssetLoader;
+
   static const assetPath = 'assets/dict/ecdict_mini.db';
+  static const userDictDirName = 'user_dict';
+  static const _activeMetaFileName = 'active.json';
+
+  final Future<Directory> Function() _supportDirProvider;
+  final Future<Uint8List> Function()? _builtInAssetLoader;
 
   Database? _db;
   int? _entryCount;
-  Future<void>? _readyFuture;
+  bool _hasTag = true;
+  bool _hasBnc = true;
+  bool _hasFrq = true;
+  Future<void> _opChain = Future<void>.value();
+  final ValueNotifier<DictionaryInfo?> _info =
+      ValueNotifier<DictionaryInfo?>(null);
 
   bool get isReady => _db != null;
   int get entryCount => _entryCount ?? 0;
+  DictionaryInfo? get info => _info.value;
+  ValueListenable<DictionaryInfo?> get infoListenable => _info;
+  bool get isUsingCustomDictionary => _info.value?.isCustom ?? false;
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    final next = _opChain.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    _opChain = next.catchError((Object _) {});
+    return completer.future;
+  }
 
   Future<void> ensureReady() {
     if (_db != null) return Future<void>.value();
-    final pending = _readyFuture;
-    if (pending != null) return pending;
-    final future = _initialize();
-    _readyFuture = future;
-    unawaited(future.then<void>(
-      (_) {
-        if (identical(_readyFuture, future)) _readyFuture = null;
-      },
-      onError: (Object _) {
-        if (identical(_readyFuture, future)) _readyFuture = null;
-      },
-    ));
-    return future;
+    return _serialized(() async {
+      if (_db != null) return;
+      await _initialize();
+    });
   }
 
-  Future<void> _initialize() async {
-    final dir = await getApplicationSupportDirectory();
-    final dictDir = Directory('${dir.path}/dict');
-    if (!await dictDir.exists()) await dictDir.create(recursive: true);
+  Future<Directory> _userDictDir() async {
+    final dir = await _supportDirProvider();
+    final userDir = Directory(p.join(dir.path, userDictDirName));
+    if (!await userDir.exists()) {
+      await userDir.create(recursive: true);
+    }
+    return userDir;
+  }
 
+  Future<Uint8List> _loadBuiltInBytes() async {
+    final customLoader = _builtInAssetLoader;
+    if (customLoader != null) return customLoader();
     final data = await rootBundle.load(assetPath);
-    final bytes = data.buffer.asUint8List(
+    return data.buffer.asUint8List(
       data.offsetInBytes,
       data.lengthInBytes,
     );
+  }
+
+  Future<void> _initialize() async {
+    // Prefer a previously imported custom dictionary under user_dict/.
+    final customOpened = await _tryOpenPersistedCustomDictionary();
+    if (customOpened) return;
+    await _openBuiltInDictionary();
+  }
+
+  Future<bool> _tryOpenPersistedCustomDictionary() async {
+    try {
+      final dir = await _supportDirProvider();
+      final userDir = Directory(p.join(dir.path, userDictDirName));
+      if (!await userDir.exists()) return false;
+      final metaFile = File(p.join(userDir.path, _activeMetaFileName));
+      if (!await metaFile.exists()) return false;
+      final decoded = jsonDecode(await metaFile.readAsString());
+      if (decoded is! Map) return false;
+      final fileName = (decoded['fileName'] as String?)?.trim() ?? '';
+      final displayName = (decoded['displayName'] as String?)?.trim() ?? '';
+      if (fileName.isEmpty ||
+          fileName.contains('/') ||
+          fileName.contains('\\') ||
+          fileName.contains('..')) {
+        return false;
+      }
+      final dbFile = File(p.join(userDir.path, fileName));
+      if (!await dbFile.exists() || await dbFile.length() == 0) return false;
+
+      final schema = await _validateDictionaryFileInIsolate(
+        dbFile.path,
+        minEntries: 1,
+      );
+      _swapDatabase(
+        file: dbFile,
+        schema: schema,
+        isCustom: true,
+        sourceLabel: displayName.isNotEmpty
+            ? '自定义词典（$displayName）'
+            : '自定义词典（$fileName）',
+        fileName: fileName,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<DictionaryInfo> _openBuiltInDictionary() async {
+    final dir = await _supportDirProvider();
+    final dictDir = Directory(p.join(dir.path, 'dict'));
+    if (!await dictDir.exists()) await dictDir.create(recursive: true);
+
+    final bytes = await _loadBuiltInBytes();
     final digest = sha256.convert(bytes).toString().substring(0, 16);
-    final file = File('${dictDir.path}/ecdict_mini_$digest.db');
+    final file = File(p.join(dictDir.path, 'ecdict_mini_$digest.db'));
 
     if (!await file.exists() || await file.length() != bytes.length) {
       await _replaceWithAsset(dictDir, file, bytes);
     }
 
+    _DictSchemaInfo schema;
     try {
-      _openAndValidate(file);
+      schema = await _validateDictionaryFileInIsolate(
+        file.path,
+        minEntries: 1000,
+      );
     } catch (_) {
       // 损坏/半截文件：删除后重新复制一次。
       if (await file.exists()) await file.delete();
       await _replaceWithAsset(dictDir, file, bytes);
-      _openAndValidate(file);
+      schema = await _validateDictionaryFileInIsolate(
+        file.path,
+        minEntries: 1000,
+      );
     }
+
+    return _swapDatabase(
+      file: file,
+      schema: schema,
+      isCustom: false,
+      sourceLabel: '内置词典（ECDICT 迷你库）',
+      fileName: 'ecdict_mini_$digest.db',
+    );
+  }
+
+  DictionaryInfo _swapDatabase({
+    required File file,
+    required _DictSchemaInfo schema,
+    required bool isCustom,
+    required String sourceLabel,
+    required String fileName,
+  }) {
+    final nextDb = sqlite3.open(file.path, mode: OpenMode.readOnly);
+    final prevDb = _db;
+    _db = nextDb;
+    _entryCount = schema.entryCount;
+    _hasTag = schema.hasTag;
+    _hasBnc = schema.hasBnc;
+    _hasFrq = schema.hasFrq;
+    final nextInfo = DictionaryInfo(
+      isCustom: isCustom,
+      sourceLabel: sourceLabel,
+      fileName: fileName,
+      filePath: file.path,
+      entryCount: schema.entryCount,
+    );
+    _info.value = nextInfo;
+    prevDb?.close();
+    return nextInfo;
   }
 
   Future<void> _replaceWithAsset(
@@ -106,7 +324,7 @@ class DictionaryService {
     // 清理旧版本词典文件。
     await for (final entity in dictDir.list()) {
       if (entity is File &&
-          entity.path != target.path &&
+          !p.equals(entity.path, target.path) &&
           entity.path.contains('ecdict_mini_') &&
           entity.path.endsWith('.db')) {
         await entity.delete();
@@ -114,21 +332,107 @@ class DictionaryService {
     }
   }
 
-  void _openAndValidate(File file) {
-    final db = sqlite3.open(file.path, mode: OpenMode.readOnly);
-    try {
-      final check = db.select('PRAGMA quick_check').first.values.first;
-      final count = db.select('SELECT COUNT(*) AS c FROM entries').first['c'];
-      if (check != 'ok' || (count as int) < 1000) {
-        throw const FormatException('词典完整性校验失败');
+  /// Imports and validates a custom SQLite `.db` dictionary into
+  /// `<ApplicationSupport>/user_dict/`. Leaves the currently active dictionary
+  /// untouched if validation fails.
+  Future<DictionaryInfo> importCustomDictionary(
+    File sourceFile, {
+    String? displayName,
+  }) {
+    return _serialized(() async {
+      if (!await sourceFile.exists()) {
+        throw const FileSystemException('未找到所选词典文件');
       }
-      _db = db;
-      _entryCount = count;
-    } catch (_) {
-      db.close();
-      rethrow;
-    }
+      final sourceLen = await sourceFile.length();
+      if (sourceLen <= 0) {
+        throw const FormatException('所选词典文件为空');
+      }
+
+      final userDir = await _userDictDir();
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final tempFile = File(p.join(userDir.path, 'import_$ts.db.part'));
+      final finalName = 'custom_$ts.db';
+      final finalFile = File(p.join(userDir.path, finalName));
+
+      try {
+        await sourceFile.copy(tempFile.path);
+        final schema = await _validateDictionaryFileInIsolate(
+          tempFile.path,
+          minEntries: 1,
+        );
+        await tempFile.rename(finalFile.path);
+
+        final resolvedName = (displayName?.trim().isNotEmpty == true)
+            ? displayName!.trim()
+            : p.basename(sourceFile.path);
+        final nextInfo = _swapDatabase(
+          file: finalFile,
+          schema: schema,
+          isCustom: true,
+          sourceLabel: '自定义词典（$resolvedName）',
+          fileName: finalName,
+        );
+
+        final metaFile = File(p.join(userDir.path, _activeMetaFileName));
+        await metaFile.writeAsString(
+          jsonEncode(<String, Object?>{
+            'fileName': finalName,
+            'displayName': resolvedName,
+            'importedAt': ts,
+          }),
+          flush: true,
+        );
+
+        // Clean up previous custom copies.
+        await for (final entity in userDir.list()) {
+          if (entity is File &&
+              !p.equals(entity.path, finalFile.path) &&
+              !p.equals(entity.path, metaFile.path) &&
+              (entity.path.endsWith('.db') ||
+                  entity.path.endsWith('.db.part'))) {
+            try {
+              await entity.delete();
+            } catch (_) {}
+          }
+        }
+
+        return nextInfo;
+      } catch (_) {
+        if (await tempFile.exists()) {
+          try {
+            await tempFile.delete();
+          } catch (_) {}
+        }
+        rethrow;
+      }
+    });
   }
+
+  /// Restores the bundled ECDICT mini dictionary and deletes custom copies
+  /// under `<ApplicationSupport>/user_dict/`.
+  Future<DictionaryInfo> restoreBuiltInDictionary() {
+    return _serialized(() async {
+      final info = await _openBuiltInDictionary();
+      final dir = await _supportDirProvider();
+      final userDir = Directory(p.join(dir.path, userDictDirName));
+      if (await userDir.exists()) {
+        await for (final entity in userDir.list()) {
+          if (entity is File) {
+            try {
+              await entity.delete();
+            } catch (_) {}
+          }
+        }
+      }
+      return info;
+    });
+  }
+
+  String get _selectColumns =>
+      'word, phonetic, translation, definition, exchange'
+      '${_hasTag ? ', tag' : ", '' AS tag"}'
+      '${_hasBnc ? ', bnc' : ', 0 AS bnc'}'
+      '${_hasFrq ? ', frq' : ', 0 AS frq'}';
 
   Future<DictionaryEntry?> lookup(String raw) async {
     await ensureReady();
@@ -202,7 +506,7 @@ class DictionaryService {
     if (clean.isEmpty) return const [];
     final escaped = _escapeLike(clean);
     final rows = _db!.select(
-      "SELECT word, phonetic, translation, definition, exchange, tag, bnc, frq "
+      "SELECT $_selectColumns "
       "FROM entries WHERE word LIKE ? ESCAPE '\\' COLLATE NOCASE ORDER BY word LIMIT ?",
       ['$escaped%', limit],
     );
@@ -224,7 +528,7 @@ class DictionaryService {
 
   DictionaryEntry? _query(String word) {
     final rows = _db!.select(
-      'SELECT word, phonetic, translation, definition, exchange, tag, bnc, frq '
+      'SELECT $_selectColumns '
       'FROM entries WHERE word = ? COLLATE NOCASE LIMIT 1',
       [word],
     );
@@ -247,7 +551,7 @@ class DictionaryService {
     // 否则 had 会命中 haddock、has 会命中 hash。
     final escaped = _escapeLike(word);
     final rows = _db!.select(
-      "SELECT word, phonetic, translation, definition, exchange, tag, bnc, frq "
+      "SELECT $_selectColumns "
       "FROM entries WHERE exchange LIKE ? ESCAPE '\\' COLLATE NOCASE "
       "OR exchange LIKE ? ESCAPE '\\' COLLATE NOCASE LIMIT 1",
       ['%:$escaped/%', '%:$escaped'],
@@ -332,6 +636,6 @@ class DictionaryService {
     _db?.close();
     _db = null;
     _entryCount = null;
-    _readyFuture = null;
+    _info.dispose();
   }
 }
