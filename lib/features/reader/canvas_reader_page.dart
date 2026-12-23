@@ -2907,9 +2907,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     int chapterIndex,
     int blockIndex,
   ) {
-    if (!_translationOptions.slidingContextEnabled) {
+    final ctxMode = _translationOptions.slidingContextMode;
+    if (ctxMode == SlidingContextMode.off) {
       return const <ContextSentenceEntry>[];
     }
+    final includeTarget = ctxMode == SlidingContextMode.sourceAndTarget;
     final doc = _doc;
     if (doc == null ||
         chapterIndex < 0 ||
@@ -2956,7 +2958,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           collectedReversed.add(
             ContextSentenceEntry(
               source: slices[s].text,
-              target: (target != null && target.trim().isNotEmpty)
+              target: (includeTarget && target != null && target.trim().isNotEmpty)
                   ? target
                   : null,
             ),
@@ -2966,7 +2968,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         collectedReversed.add(
           ContextSentenceEntry(
             source: sourceText,
-            target: (cachedTarget != null && cachedTarget.trim().isNotEmpty)
+            target: (includeTarget &&
+                    cachedTarget != null &&
+                    cachedTarget.trim().isNotEmpty)
                 ? cachedTarget
                 : null,
           ),
@@ -8400,6 +8404,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         italicMode: _translationTypography.italicMode,
         effectiveTranslationFontId: _effectiveTranslationFontId,
         customFonts: _customFonts,
+        italicAccentColor: _translationTypography.italicAccentColor,
+        italicEmphasisBoost: _translationTypography.italicEmphasisBoost,
+        accentColor: AnchorColors.of(context).brand,
       );
     }
     return styled;
@@ -8885,6 +8892,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             boldFontWeight: _typography.effectiveBoldFontWeight,
             boldFontVariations: _typography.effectiveBoldFontVariations,
             italicMode: _translationTypography.italicMode,
+            italicAccentColor: _translationTypography.italicAccentColor,
+            italicEmphasisBoost: _translationTypography.italicEmphasisBoost,
             effectiveTranslationFontId: _effectiveTranslationFontId,
             customFonts: _customFonts,
             onTap: () {
@@ -9137,6 +9146,8 @@ class _TranslationText extends StatefulWidget {
     this.boldFontWeight = FontWeight.bold,
     this.boldFontVariations,
     this.italicMode = TranslationItalicMode.normal,
+    this.italicAccentColor = false,
+    this.italicEmphasisBoost = false,
     this.effectiveTranslationFontId = AppFontCatalog.systemId,
     this.customFonts = const <CustomFontEntry>[],
     this.onTermTap,
@@ -9152,6 +9163,8 @@ class _TranslationText extends StatefulWidget {
   final FontWeight boldFontWeight;
   final List<FontVariation>? boldFontVariations;
   final TranslationItalicMode italicMode;
+  final bool italicAccentColor;
+  final bool italicEmphasisBoost;
   final String effectiveTranslationFontId;
   final List<CustomFontEntry> customFonts;
   final VoidCallback onTap;
@@ -9252,6 +9265,9 @@ class _TranslationTextState extends State<_TranslationText> {
               italicMode: widget.italicMode,
               effectiveTranslationFontId: widget.effectiveTranslationFontId,
               customFonts: widget.customFonts,
+              italicAccentColor: widget.italicAccentColor,
+              italicEmphasisBoost: widget.italicEmphasisBoost,
+              accentColor: widget.brandColor,
             );
           }
         }

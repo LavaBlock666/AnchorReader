@@ -1185,7 +1185,7 @@ void main() {
         initialRuntimeConfig: ModelRuntimeConfig.defaults.copyWith(cooldownMs: 0),
         initialOptionsConfig: const TranslationOptionsConfig(
           sentenceMergeMode: SentenceMergeMode.balanced,
-          slidingContextEnabled: true,
+          slidingContextMode: SlidingContextMode.sourceAndTarget,
           slidingContextSentences: 2,
           translationStyleId: 'colloquial',
           temperature: 0.3,

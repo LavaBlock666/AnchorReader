@@ -491,17 +491,27 @@ class TranslationService {
       activePreferences = prefsData.composeActive();
     }
 
-    final maxCtx = _optionsConfig.slidingContextEnabled
+    final ctxMode = _optionsConfig.slidingContextMode;
+    final includeContextTarget =
+        ctxMode == SlidingContextMode.sourceAndTarget;
+    final maxCtx = ctxMode != SlidingContextMode.off
         ? _optionsConfig.slidingContextSentences.clamp(
             TranslationOptionsConfig.minSlidingContextSentences,
             TranslationOptionsConfig.maxSlidingContextSentences,
           )
         : 0;
-    final blockSeedContext =
+    ContextSentenceEntry projectContext(ContextSentenceEntry entry) =>
+        includeContextTarget
+            ? entry
+            : ContextSentenceEntry(source: entry.source);
+    final rawBlockSeed =
         precedingContextProvider?.call() ?? precedingContext;
-    final blockSeedLimited = maxCtx > 0 && blockSeedContext.length > maxCtx
-        ? blockSeedContext.sublist(blockSeedContext.length - maxCtx)
-        : blockSeedContext;
+    final projectedSeed = [
+      for (final c in rawBlockSeed) projectContext(c),
+    ];
+    final blockSeedLimited = maxCtx > 0 && projectedSeed.length > maxCtx
+        ? projectedSeed.sublist(projectedSeed.length - maxCtx)
+        : projectedSeed;
 
     final inlinesAligned = blockInlines != null &&
         blockInlines.isNotEmpty &&
@@ -585,6 +595,7 @@ class TranslationService {
       if (activePreferences.isNotEmpty) 'preferences': activePreferences,
       if (trimmedCustomTemplate.isNotEmpty) 'template': trimmedCustomTemplate,
       'ctxEnabled': _optionsConfig.slidingContextEnabled,
+      'ctxMode': ctxMode.id,
       'ctxN': maxCtx,
       if (blockSeedLimited.isNotEmpty)
         'ctxSeed': [
@@ -614,9 +625,11 @@ class TranslationService {
       for (var j = 0; j < sentenceIndex; j++)
         if (j < existingSentenceTargets.length &&
             existingSentenceTargets[j].trim().isNotEmpty)
-          ContextSentenceEntry(
-            source: sentences[j].text,
-            target: existingSentenceTargets[j],
+          projectContext(
+            ContextSentenceEntry(
+              source: sentences[j].text,
+              target: existingSentenceTargets[j],
+            ),
           ),
     ];
     final isQuoteContinuation =
@@ -632,9 +645,11 @@ class TranslationService {
         sentenceIndex - 1 < existingSentenceTargets.length &&
         existingSentenceTargets[sentenceIndex - 1].trim().isNotEmpty) {
       dynamicContext = <ContextSentenceEntry>[
-        ContextSentenceEntry(
-          source: sentences[sentenceIndex - 1].text,
-          target: existingSentenceTargets[sentenceIndex - 1],
+        projectContext(
+          ContextSentenceEntry(
+            source: sentences[sentenceIndex - 1].text,
+            target: existingSentenceTargets[sentenceIndex - 1],
+          ),
         ),
       ];
     } else {
@@ -935,16 +950,24 @@ class TranslationService {
       activePreferences = prefsData.composeActive();
     }
 
-    final maxCtx = _optionsConfig.slidingContextEnabled
+    final ctxMode = _optionsConfig.slidingContextMode;
+    final includeContextTarget =
+        ctxMode == SlidingContextMode.sourceAndTarget;
+    final maxCtx = ctxMode != SlidingContextMode.off
         ? _optionsConfig.slidingContextSentences.clamp(
             TranslationOptionsConfig.minSlidingContextSentences,
             TranslationOptionsConfig.maxSlidingContextSentences,
           )
         : 0;
+    ContextSentenceEntry projectContext(ContextSentenceEntry entry) =>
+        includeContextTarget
+            ? entry
+            : ContextSentenceEntry(source: entry.source);
     final resolvedPreceding =
         precedingContextProvider?.call() ?? precedingContext;
     final rollingContext = <ContextSentenceEntry>[
-      if (maxCtx > 0) ...resolvedPreceding,
+      if (maxCtx > 0)
+        for (final c in resolvedPreceding) projectContext(c),
     ];
     List<ContextSentenceEntry> currentContextSlice() {
       if (maxCtx <= 0 || rollingContext.isEmpty) {
@@ -1145,6 +1168,7 @@ class TranslationService {
         if (activePreferences.isNotEmpty) 'preferences': activePreferences,
         if (trimmedCustomTemplate.isNotEmpty) 'template': trimmedCustomTemplate,
         'ctxEnabled': _optionsConfig.slidingContextEnabled,
+        'ctxMode': ctxMode.id,
         'ctxN': maxCtx,
         if (blockSeedContext.isNotEmpty)
           'ctxSeed': [
@@ -1177,17 +1201,21 @@ class TranslationService {
             if (decodedSents.length == sentences.length) {
               for (var sIdx = 0; sIdx < sentences.length; sIdx++) {
                 rollingContext.add(
-                  ContextSentenceEntry(
-                    source: sentences[sIdx].text,
-                    target: decodedSents[sIdx],
+                  projectContext(
+                    ContextSentenceEntry(
+                      source: sentences[sIdx].text,
+                      target: decodedSents[sIdx],
+                    ),
                   ),
                 );
               }
             } else {
               rollingContext.add(
-                ContextSentenceEntry(
-                  source: source,
-                  target: cached.targetText,
+                projectContext(
+                  ContextSentenceEntry(
+                    source: source,
+                    target: cached.targetText,
+                  ),
                 ),
               );
             }
@@ -1482,9 +1510,11 @@ class TranslationService {
         blockRepairs.addAll(processed.repairs);
         blockWarnings.addAll(sentWarnings);
 
-        final ctxEntry = ContextSentenceEntry(
-          source: plan.slice.text,
-          target: processed.text,
+        final ctxEntry = projectContext(
+          ContextSentenceEntry(
+            source: plan.slice.text,
+            target: processed.text,
+          ),
         );
         if (plan.quotePosition == QuoteContinuationPosition.opensUnclosed ||
             plan.quotePosition == QuoteContinuationPosition.middleInside) {

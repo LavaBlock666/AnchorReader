@@ -6,10 +6,37 @@ import 'sentence_splitter.dart';
 import 'translation_style.dart';
 import 'worldbook_config.dart';
 
-/// P2.6/P2.7/P2.9 翻译策略与显示格式配置：
+/// 滑动上下文注入策略（P3.3 #2/#12）：
+/// - `sourceOnly`（新默认）：仅注入前文原文，防止上文错译连锁污染下文；
+/// - `sourceAndTarget`：注入前文原文与已有译文对照；
+/// - `off`：关闭滑动上下文。
+enum SlidingContextMode {
+  sourceOnly('source_only', '仅原文', '只注入前几句原文，避免上文错译连锁污染下文'),
+  sourceAndTarget('source_and_target', '原文 + 译文', '同时注入前文原文与已有译文对照辅助一致性'),
+  off('off', '关闭', '不注入滑动前文上下文');
+
+  const SlidingContextMode(this.id, this.label, this.description);
+
+  final String id;
+  final String label;
+  final String description;
+
+  static SlidingContextMode fromId(String? raw, {bool? legacyEnabled}) {
+    if (raw != null && raw.trim().isNotEmpty) {
+      final clean = raw.trim();
+      for (final mode in values) {
+        if (mode.id == clean || mode.name == clean) return mode;
+      }
+    }
+    if (legacyEnabled == false) return SlidingContextMode.off;
+    return SlidingContextMode.sourceOnly;
+  }
+}
+
+/// P2.6/P2.7/P2.9/P3.3 翻译策略与显示格式配置：
 /// - `sentenceSplitEnabled` / `sentenceMergeMode` / `maxTermsPerSentence` /
 ///   `injectTermAttributes` / `injectTermNotes` / `preserveInlineFormatTags` /
-///   `slidingContextEnabled` / `slidingContextSentences` / `translationStyleId` /
+///   `slidingContextMode` / `slidingContextSentences` / `translationStyleId` /
 ///   `customPromptTemplate` 影响提示词构造与缓存指纹；
 /// - `sentenceInterleaveDisplay`、`retranslateSingleSentence` 与 `temperature` 不进入翻译缓存键。
 @immutable
@@ -23,13 +50,17 @@ class TranslationOptionsConfig {
     this.injectTermAttributes = true,
     this.injectTermNotes = false,
     this.preserveInlineFormatTags = true,
-    this.slidingContextEnabled = true,
+    SlidingContextMode? slidingContextMode,
+    bool? slidingContextEnabled,
     this.slidingContextSentences = defaultSlidingContextSentences,
     this.translationStyleId = defaultTranslationStyleId,
     this.temperature = defaultTemperature,
     this.customPromptTemplate = '',
     this.modelPromptTemplates = const <String, String>{},
-  });
+  }) : slidingContextMode = slidingContextMode ??
+            (slidingContextEnabled == false
+                ? SlidingContextMode.off
+                : SlidingContextMode.sourceOnly);
 
   static const defaults = TranslationOptionsConfig();
   static const defaultModelKey = 'Hy-MT3-1.8B-Q8_0.gguf';
@@ -59,12 +90,15 @@ class TranslationOptionsConfig {
   final bool injectTermAttributes;
   final bool injectTermNotes;
   final bool preserveInlineFormatTags;
-  final bool slidingContextEnabled;
+  final SlidingContextMode slidingContextMode;
   final int slidingContextSentences;
   final String translationStyleId;
   final double temperature;
   final String customPromptTemplate;
   final Map<String, String> modelPromptTemplates;
+
+  bool get slidingContextEnabled =>
+      slidingContextMode != SlidingContextMode.off;
 
   int get worldbookMaxChars => fixedWorldbookMaxCharsLimit;
   TranslationStyle get translationStyle =>
@@ -152,7 +186,10 @@ class TranslationOptionsConfig {
         injectTermAttributes: decoded['injectTermAttributes'] != false,
         injectTermNotes: decoded['injectTermNotes'] == true,
         preserveInlineFormatTags: decoded['preserveInlineFormatTags'] != false,
-        slidingContextEnabled: decoded['slidingContextEnabled'] != false,
+        slidingContextMode: SlidingContextMode.fromId(
+          decoded['slidingContextMode'] as String?,
+          legacyEnabled: decoded['slidingContextEnabled'] as bool?,
+        ),
         slidingContextSentences: ctxSentences,
         translationStyleId:
             TranslationStyle.byId(decoded['translationStyleId'] as String?).id,
@@ -180,6 +217,7 @@ class TranslationOptionsConfig {
         'injectTermAttributes': injectTermAttributes,
         'injectTermNotes': injectTermNotes,
         'preserveInlineFormatTags': preserveInlineFormatTags,
+        'slidingContextMode': slidingContextMode.id,
         'slidingContextEnabled': slidingContextEnabled,
         'slidingContextSentences': slidingContextSentences.clamp(
           minSlidingContextSentences,
@@ -200,6 +238,7 @@ class TranslationOptionsConfig {
     bool? injectTermAttributes,
     bool? injectTermNotes,
     bool? preserveInlineFormatTags,
+    SlidingContextMode? slidingContextMode,
     bool? slidingContextEnabled,
     int? slidingContextSentences,
     String? translationStyleId,
@@ -220,8 +259,14 @@ class TranslationOptionsConfig {
       injectTermNotes: injectTermNotes ?? this.injectTermNotes,
       preserveInlineFormatTags:
           preserveInlineFormatTags ?? this.preserveInlineFormatTags,
-      slidingContextEnabled:
-          slidingContextEnabled ?? this.slidingContextEnabled,
+      slidingContextMode: slidingContextMode ??
+          (slidingContextEnabled == null
+              ? this.slidingContextMode
+              : (slidingContextEnabled
+                  ? (this.slidingContextMode == SlidingContextMode.off
+                      ? SlidingContextMode.sourceOnly
+                      : this.slidingContextMode)
+                  : SlidingContextMode.off)),
       slidingContextSentences:
           (slidingContextSentences ?? this.slidingContextSentences).clamp(
             minSlidingContextSentences,
@@ -249,7 +294,7 @@ class TranslationOptionsConfig {
         other.injectTermAttributes == injectTermAttributes &&
         other.injectTermNotes == injectTermNotes &&
         other.preserveInlineFormatTags == preserveInlineFormatTags &&
-        other.slidingContextEnabled == slidingContextEnabled &&
+        other.slidingContextMode == slidingContextMode &&
         other.slidingContextSentences == slidingContextSentences &&
         other.translationStyleId == translationStyleId &&
         (other.temperature - temperature).abs() < 1e-6 &&
@@ -267,7 +312,7 @@ class TranslationOptionsConfig {
         injectTermAttributes,
         injectTermNotes,
         preserveInlineFormatTags,
-        slidingContextEnabled,
+        slidingContextMode,
         slidingContextSentences,
         translationStyleId,
         (temperature * 10).round(),

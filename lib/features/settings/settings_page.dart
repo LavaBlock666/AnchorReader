@@ -779,7 +779,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             _KeyValueRow(
               '滑动上下文',
               prefs.translationOptions.slidingContextEnabled
-                  ? '≤ 400 字符（${prefs.translationOptions.slidingContextSentences} 句）'
+                  ? '${prefs.translationOptions.slidingContextMode.label} · ≤ 400 字符（${prefs.translationOptions.slidingContextSentences} 句）'
                   : '已关闭',
             ),
             _KeyValueRow(

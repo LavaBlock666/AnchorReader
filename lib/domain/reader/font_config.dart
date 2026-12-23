@@ -373,22 +373,44 @@ class AppFontCatalog {
   }
 
   /// 为中文译文中的斜体片段应用用户选定的 [TranslationItalicMode]。
+  /// 仅当处于 `fontSwitch` 模式时，才允许叠加主题强调色或字号/字重微调（P3.3 #28）。
   static TextStyle applyTranslationItalicStyle(
     TextStyle style, {
     required TranslationItalicMode italicMode,
     required String effectiveTranslationFontId,
     required List<CustomFontEntry> customFonts,
+    bool italicAccentColor = false,
+    bool italicEmphasisBoost = false,
+    Color? accentColor,
   }) {
     if (italicMode == TranslationItalicMode.normal) {
       return style.copyWith(fontStyle: FontStyle.italic);
     }
-    return style.copyWith(
+    var out = style.copyWith(
       fontStyle: FontStyle.normal,
       fontFamily: resolveChineseItalicFontFamily(
         effectiveTranslationFontId,
         customFonts,
       ),
     );
+    if (italicAccentColor && accentColor != null) {
+      out = out.copyWith(color: accentColor);
+    }
+    if (italicEmphasisBoost) {
+      final baseSize = style.fontSize ?? 16.0;
+      final baseWeight = style.fontWeight;
+      final bumpedWeight = baseWeight == null ||
+              baseWeight.value < FontWeight.w500.value
+          ? FontWeight.w500
+          : (baseWeight.value == FontWeight.w500.value
+              ? FontWeight.w600
+              : baseWeight);
+      out = out.copyWith(
+        fontSize: baseSize * 1.04,
+        fontWeight: bumpedWeight,
+      );
+    }
+    return out;
   }
 }
 

@@ -935,6 +935,9 @@ class _ReaderTranslationSettingsSectionState
               italicMode: previewConfig.italicMode,
               effectiveTranslationFontId: effectiveTrFontId,
               customFonts: widget.customFonts,
+              italicAccentColor: previewConfig.italicAccentColor,
+              italicEmphasisBoost: previewConfig.italicEmphasisBoost,
+              accentColor: colors.brand,
             );
             return Container(
               width: double.infinity,
@@ -1089,7 +1092,97 @@ class _ReaderTranslationSettingsSectionState
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                   ),
-                  const SizedBox(height: 4),
+                  if (widget.translationTypography.italicMode ==
+                      TranslationItalicMode.fontSwitch) ...[
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('斜体叠加主题强调色'),
+                      subtitle: const Text('仅作用于中文译文斜体，不影响英文正文'),
+                      value: widget.translationTypography.italicAccentColor,
+                      onChanged: (value) =>
+                          widget.onTranslationTypographyChanged?.call(
+                        widget.translationTypography.copyWith(
+                          italicAccentColor: value,
+                        ),
+                      ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('斜体微调字重/字号（+0.04em）'),
+                      subtitle: const Text('提高正体与楷体/仿宋斜体的视觉辨识度'),
+                      value: widget.translationTypography.italicEmphasisBoost,
+                      onChanged: (value) =>
+                          widget.onTranslationTypographyChanged?.call(
+                        widget.translationTypography.copyWith(
+                          italicEmphasisBoost: value,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                  Builder(
+                    builder: (context) {
+                      final swatchTheme = Theme.of(context);
+                      final swatchColors = AnchorColors.of(context);
+                      final effId = widget.translationTypography
+                          .resolveEffectiveFontId(
+                        bodyFontId: widget.bodyFontId,
+                        uiFontId: widget.uiFontId,
+                      );
+                      final swatchBase = (swatchTheme.textTheme.bodyMedium ??
+                              const TextStyle())
+                          .copyWith(
+                            fontSize: widget.translationTypography
+                                .resolveFontSize(widget.bodyFontSize),
+                            height: 1.5,
+                            fontFamily: widget.translationTypography
+                                .resolveFontFamily(
+                              widget.bodyFontFamily,
+                              bodyFontId: widget.bodyFontId,
+                              uiFontId: widget.uiFontId,
+                              customFonts: widget.customFonts,
+                            ),
+                          );
+                      final swatchItalic =
+                          AppFontCatalog.applyTranslationItalicStyle(
+                        swatchBase,
+                        italicMode: widget.translationTypography.italicMode,
+                        effectiveTranslationFontId: effId,
+                        customFonts: widget.customFonts,
+                        italicAccentColor:
+                            widget.translationTypography.italicAccentColor,
+                        italicEmphasisBoost:
+                            widget.translationTypography.italicEmphasisBoost,
+                        accentColor: swatchColors.brand,
+                      );
+                      return Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: swatchTheme.colorScheme.surfaceContainerHighest
+                              .withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text.rich(
+                          TextSpan(
+                            style: swatchBase,
+                            children: [
+                              const TextSpan(text: '对照样张：正体叙述，'),
+                              TextSpan(
+                                text: '斜体强调或内心独白',
+                                style: swatchItalic,
+                              ),
+                              const TextSpan(text: '。'),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 6),
                 ],
               ),
             ),
@@ -1182,17 +1275,30 @@ class _ReaderTranslationSettingsSectionState
                 widget.translationOptions.copyWith(injectTermNotes: value),
               ),
             ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('滑动上下文参考'),
-              subtitle: const Text('注入前几句原文与已有译文辅助指代消歧（不触发回溯翻译）'),
-              value: widget.translationOptions.slidingContextEnabled,
-              onChanged: (value) => widget.onTranslationOptionsChanged!(
-                widget.translationOptions.copyWith(
-                  slidingContextEnabled: value,
-                ),
+            const SizedBox(height: 6),
+            const Text('滑动上下文参考'),
+            const SizedBox(height: 6),
+            CompactOptionRow<SlidingContextMode>(
+              items: [
+                for (final mode in SlidingContextMode.values)
+                  CompactOptionItem<SlidingContextMode>(
+                    value: mode,
+                    label: mode.label,
+                  ),
+              ],
+              selectedValue: widget.translationOptions.slidingContextMode,
+              onSelected: (mode) => widget.onTranslationOptionsChanged!(
+                widget.translationOptions.copyWith(slidingContextMode: mode),
               ),
             ),
+            const SizedBox(height: 4),
+            Text(
+              widget.translationOptions.slidingContextMode.description,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+            const SizedBox(height: 4),
             if (widget.translationOptions.slidingContextEnabled) ...[
               Text('注入前文句数：$_draftContextSentences 句'),
               Slider(

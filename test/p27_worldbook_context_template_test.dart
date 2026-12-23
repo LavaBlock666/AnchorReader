@@ -375,7 +375,7 @@ void main() {
         initialOptionsConfig: const TranslationOptionsConfig(
           sentenceSplitEnabled: true,
           sentenceMergeMode: SentenceMergeMode.fine,
-          slidingContextEnabled: true,
+          slidingContextMode: SlidingContextMode.sourceAndTarget,
           slidingContextSentences: 2,
         ),
       );
@@ -574,7 +574,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(worldbookTapped, isTrue);
 
-      await tester.tap(find.text('滑动上下文参考'));
+      await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
       expect(latestOptions.slidingContextEnabled, isFalse);
 

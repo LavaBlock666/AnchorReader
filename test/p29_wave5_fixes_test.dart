@@ -188,7 +188,7 @@ void main() {
         initialOptionsConfig: const TranslationOptionsConfig(
           sentenceSplitEnabled: true,
           sentenceMergeMode: SentenceMergeMode.fine,
-          slidingContextEnabled: true,
+          slidingContextMode: SlidingContextMode.sourceAndTarget,
           slidingContextSentences: 2,
         ),
       );
