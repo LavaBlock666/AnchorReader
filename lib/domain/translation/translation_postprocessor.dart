@@ -268,12 +268,33 @@ class TranslationPostprocessor {
     // For middleInside with an even balanced wrapper pair of quotes fabricated
     // by the model around the entire slice (e.g. `"..."` or `“...”`), strip both
     // outer quotes together so ASCII parity never leaves a dangling trailing `"`.
+    // When multiple separate balanced quote pairs appear inside the slice
+    // (e.g. `“甲”和“乙”`), keep them intact instead of stripping the outer ends.
     if (position == QuoteContinuationPosition.middleInside && out.length >= 2) {
       if (out.startsWith('\u201C') &&
           out.endsWith('\u201D') &&
-          openCurly == closeCurly &&
-          openCurly == 1) {
-        return out.substring(1, out.length - 1).trim();
+          openCurly == closeCurly) {
+        if (openCurly == 1) {
+          return out.substring(1, out.length - 1).trim();
+        }
+        var depth = 1;
+        var singleOuter = true;
+        for (var i = 1; i < out.length - 1; i++) {
+          final code = out.codeUnitAt(i);
+          if (code == 0x201C) {
+            depth++;
+          } else if (code == 0x201D) {
+            depth--;
+            if (depth <= 0) {
+              singleOuter = false;
+              break;
+            }
+          }
+        }
+        if (singleOuter && depth == 1) {
+          return out.substring(1, out.length - 1).trim();
+        }
+        return out;
       }
       if (out.startsWith('"') && out.endsWith('"') && asciiCount == 2) {
         return out.substring(1, out.length - 1).trim();

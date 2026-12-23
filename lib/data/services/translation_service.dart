@@ -90,6 +90,7 @@ class TranslationService {
        _runtimeConfig = initialRuntimeConfig ?? ModelRuntimeConfig.defaults,
        _optionsConfig = initialOptionsConfig ?? TranslationOptionsConfig.defaults,
        _inheritSourceFormat = initialInheritSourceFormat,
+       _ownsDebugLog = debugLog == null,
        _debugLog = debugLog ?? TranslationDebugLog(),
        _clock = clock ?? DateTime.now,
        _customSleeper = sleeper;
@@ -104,6 +105,7 @@ class TranslationService {
   final PromptBuilder _promptBuilder;
   final TranslationPostprocessor _postprocessor;
   final SystemStatusService _systemStatusService;
+  final bool _ownsDebugLog;
   final TranslationDebugLog _debugLog;
   final DateTime Function() _clock;
   final Future<void> Function(Duration)? _customSleeper;
@@ -1607,5 +1609,8 @@ class TranslationService {
     _idleUnloadTimer?.cancel();
     _idleUnloadTimer = null;
     await _engine.dispose();
+    if (_ownsDebugLog) {
+      _debugLog.dispose();
+    }
   }
 }

@@ -669,16 +669,20 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               child: Row(
                 children: [
                   const SizedBox(width: 18),
-                  Text(
-                    'AnchorReader',
-                    style: TextStyle(
-                      color: colors.onTopBar,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: -0.4,
+                  Expanded(
+                    child: Text(
+                      'AnchorReader',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: colors.onTopBar,
+                        fontSize: 24,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.4,
+                      ),
                     ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   for (var i = 0; i < 3; i++)
                     _HomeTab(
                       icon: [

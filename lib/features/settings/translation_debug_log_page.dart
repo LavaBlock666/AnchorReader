@@ -49,6 +49,13 @@ class _TranslationDebugLogPageState extends State<TranslationDebugLogPage> {
             tooltip: '复制全部 JSON',
             icon: const Icon(Icons.copy_all_rounded),
             onPressed: () {
+              final items = _filterByBlock
+                  ? widget.debugLog.recordsForBlock(widget.initialBlockKey!)
+                  : widget.debugLog.records;
+              if (items.isEmpty) {
+                showAppToast(context, '当前无记录可复制');
+                return;
+              }
               final json = widget.debugLog.exportAllJson(
                 blockKey: _filterByBlock ? widget.initialBlockKey : null,
               );
@@ -59,6 +66,10 @@ class _TranslationDebugLogPageState extends State<TranslationDebugLogPage> {
             tooltip: '清空记录',
             icon: const Icon(Icons.delete_outline_rounded),
             onPressed: () {
+              if (widget.debugLog.isEmpty) {
+                showAppToast(context, '当前无记录可清空');
+                return;
+              }
               widget.debugLog.clear();
               showAppToast(context, '已清空内存调试记录');
             },

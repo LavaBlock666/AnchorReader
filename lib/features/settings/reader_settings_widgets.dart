@@ -372,8 +372,6 @@ class ReaderReadingSettingsSection extends StatefulWidget {
 
 class _ReaderReadingSettingsSectionState
     extends State<ReaderReadingSettingsSection> {
-  late double _draftFontSize;
-  int? _draftFontWeight;
   late double _draftBrightness;
   late double _lastBrightness;
   late double _draftToolbarSeconds;
@@ -381,9 +379,6 @@ class _ReaderReadingSettingsSectionState
   @override
   void initState() {
     super.initState();
-    _draftFontSize = widget.fontSize
-        .clamp(BookRepository.minFontSize, BookRepository.maxFontSize)
-        .toDouble();
     _draftBrightness = widget.brightness;
     _lastBrightness = widget.brightness >= 0 ? widget.brightness : 0.5;
     _draftToolbarSeconds =
@@ -393,16 +388,6 @@ class _ReaderReadingSettingsSectionState
   @override
   void didUpdateWidget(ReaderReadingSettingsSection oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.fontSize != widget.fontSize) {
-      _draftFontSize = widget.fontSize
-          .clamp(BookRepository.minFontSize, BookRepository.maxFontSize)
-          .toDouble();
-    }
-    if (oldWidget.typography.fontWeight != widget.typography.fontWeight ||
-        oldWidget.typography.fontId != widget.typography.fontId ||
-        oldWidget.uiFontId != widget.uiFontId) {
-      _draftFontWeight = null;
-    }
     if (oldWidget.brightness != widget.brightness) {
       _draftBrightness = widget.brightness;
       if (widget.brightness >= 0) {
@@ -417,20 +402,6 @@ class _ReaderReadingSettingsSectionState
 
   @override
   Widget build(BuildContext context) {
-    final effectiveBodyFontId = AppFontCatalog.resolveEffectiveBodyFontId(
-      widget.typography.fontId,
-      widget.uiFontId,
-    );
-    final supportsWeight = AppFontCatalog.supportsFontWeightForId(
-      effectiveBodyFontId,
-      widget.customFonts,
-    );
-    final (minWeight, maxWeight) = AppFontCatalog.weightBoundsForId(
-      effectiveBodyFontId,
-      widget.customFonts,
-    );
-    final activeWeight = (_draftFontWeight ?? widget.typography.fontWeight)
-        .clamp(minWeight, maxWeight);
     final normalizedThemeId = normalizeThemeId(widget.themeId);
     final themeOptions = <AppThemePreset>[
       ...appThemePresets,
@@ -498,70 +469,16 @@ class _ReaderReadingSettingsSectionState
             customFonts: widget.customFonts,
             onChanged: widget.onUiFontChanged!,
           ),
-        if (widget.showBodyFontControls) ...[
-          FontPickerDropdownRow(
-            label: '正文字体',
-            tier: FontPickerTier.body,
-            value: widget.typography.fontId,
+        if (widget.showBodyFontControls)
+          ReaderBodyFontSection(
+            uiFontId: widget.uiFontId,
+            typography: widget.typography,
+            onTypographyChanged: widget.onTypographyChanged,
+            fontSize: widget.fontSize,
+            onFontSizeChanged: widget.onFontSizeChanged,
             customFonts: widget.customFonts,
-            onChanged: (value) => widget.onTypographyChanged(
-              widget.typography.copyWith(fontId: value),
-            ),
+            onManageCustomFonts: widget.onManageCustomFonts,
           ),
-          if (widget.onManageCustomFonts != null)
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: widget.onManageCustomFonts,
-                icon: const Icon(Icons.font_download_outlined, size: 16),
-                label: Text(
-                  widget.customFonts.isEmpty
-                      ? '导入本地字体…'
-                      : '管理本地字体（${widget.customFonts.length}）',
-                ),
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                ),
-              ),
-            ),
-          const SizedBox(height: 8),
-          Text('字号：${_draftFontSize.round()}'),
-          Slider(
-            value: _draftFontSize,
-            min: BookRepository.minFontSize,
-            max: BookRepository.maxFontSize,
-            divisions: (BookRepository.maxFontSize - BookRepository.minFontSize)
-                .round(),
-            onChanged: (value) =>
-                setState(() => _draftFontSize = value.roundToDouble()),
-            onChangeEnd: (value) {
-              final next = value.roundToDouble();
-              setState(() => _draftFontSize = next);
-              widget.onFontSizeChanged(next);
-            },
-          ),
-          if (supportsWeight) ...[
-            Text('字重：$activeWeight'),
-            Slider(
-              value: activeWeight.toDouble(),
-              min: minWeight.toDouble(),
-              max: maxWeight.toDouble(),
-              divisions: ((maxWeight - minWeight) ~/ 100).clamp(1, 10),
-              onChanged: (value) => setState(
-                () => _draftFontWeight = (value / 100).round() * 100,
-              ),
-              onChangeEnd: (value) {
-                final next = ((value / 100).round() * 100)
-                    .clamp(minWeight, maxWeight);
-                setState(() => _draftFontWeight = null);
-                widget.onTypographyChanged(
-                  widget.typography.copyWith(fontWeight: next),
-                );
-              },
-            ),
-          ],
-        ],
         Text(
           '亮度：${_draftBrightness < 0 ? '跟随系统' : '${(_draftBrightness * 100).round()}%'}',
         ),

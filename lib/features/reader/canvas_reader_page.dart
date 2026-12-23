@@ -464,6 +464,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       setState(() {
         _bookGlossaryTerms = items;
         _glossaryVersion++;
+        if (!_verticalScroll &&
+            _translationOptions.sentenceInterleaveDisplay &&
+            _pageCache.isNotEmpty) {
+          _pagingEpoch++;
+          _pageCache = {};
+          _chapterPageCounts.clear();
+        }
       });
     });
   }
@@ -8868,6 +8875,66 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       sourceSliceStart: sourceSliceStart,
       sourceSliceEnd: sourceSliceEnd,
     );
+    final showDebugButton = _advancedMode &&
+        widget.translationService.debugLog.hasRecordsForBlock(translationKey);
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _TranslationText(
+          text: layout.plainText,
+          style: resolvedStyle,
+          indentEm: indentEm,
+          segments: layout.segments,
+          highlightStyle: _translationTypography.glossaryHighlightStyle,
+          brandColor: colors.brand,
+          isDark: colors.isDark,
+          boldFontWeight: _typography.effectiveBoldFontWeight,
+          boldFontVariations: _typography.effectiveBoldFontVariations,
+          italicMode: _translationTypography.italicMode,
+          italicAccentColor: _translationTypography.italicAccentColor,
+          italicEmphasisBoost: _translationTypography.italicEmphasisBoost,
+          effectiveTranslationFontId: _effectiveTranslationFontId,
+          customFonts: _customFonts,
+          onTap: () {
+            if (_activeLookupSnapshot != null) {
+              _closeLookupPopup();
+              return;
+            }
+            if (_hasVisibleBodySelection) {
+              _clearHighlights();
+              return;
+            }
+            if (_dragSelection != null) {
+              _clearHighlights();
+            }
+            if (_retranslateBusy.contains(translationKey) ||
+                sentenceBusy ||
+                _busy.contains(translationKey) ||
+                _autoInFlight.contains(translationKey)) {
+              return;
+            }
+            onRetranslate();
+          },
+          onTermTap: (term) => unawaited(_showTranslationTermCard(term)),
+        ),
+        if (isStreaming && streamProgress != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '翻译中 ${streamProgress.done}/${streamProgress.total}…',
+              style: resolvedStyle.copyWith(
+                fontSize: (resolvedStyle.fontSize ?? 14) * 0.82,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        if (_retranslateBusy.contains(translationKey) || sentenceBusy)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: LinearProgressIndicator(minHeight: 2),
+          ),
+      ],
+    );
     return Container(
       width: double.infinity,
       margin: margin,
@@ -8878,90 +8945,40 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         colors: colors,
         compact: compact,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _TranslationText(
-            text: layout.plainText,
-            style: resolvedStyle,
-            indentEm: indentEm,
-            segments: layout.segments,
-            highlightStyle: _translationTypography.glossaryHighlightStyle,
-            brandColor: colors.brand,
-            isDark: colors.isDark,
-            boldFontWeight: _typography.effectiveBoldFontWeight,
-            boldFontVariations: _typography.effectiveBoldFontVariations,
-            italicMode: _translationTypography.italicMode,
-            italicAccentColor: _translationTypography.italicAccentColor,
-            italicEmphasisBoost: _translationTypography.italicEmphasisBoost,
-            effectiveTranslationFontId: _effectiveTranslationFontId,
-            customFonts: _customFonts,
-            onTap: () {
-              if (_activeLookupSnapshot != null) {
-                _closeLookupPopup();
-                return;
-              }
-              if (_hasVisibleBodySelection) {
-                _clearHighlights();
-                return;
-              }
-              if (_dragSelection != null) {
-                _clearHighlights();
-              }
-              if (_retranslateBusy.contains(translationKey) ||
-                  sentenceBusy ||
-                  _busy.contains(translationKey) ||
-                  _autoInFlight.contains(translationKey)) {
-                return;
-              }
-              onRetranslate();
-            },
-            onTermTap: (term) => unawaited(_showTranslationTermCard(term)),
-          ),
-          if (isStreaming && streamProgress != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                '翻译中 ${streamProgress.done}/${streamProgress.total}…',
-                style: resolvedStyle.copyWith(
-                  fontSize: (resolvedStyle.fontSize ?? 14) * 0.82,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-          if (_advancedMode &&
-              widget.translationService.debugLog.hasRecordsForBlock(
-                translationKey,
-              ))
-            Align(
-              alignment: Alignment.centerRight,
-              child: IconButton(
-                tooltip: '查看本块翻译调试记录',
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 24),
-                icon: Icon(
-                  Icons.bug_report_outlined,
-                  size: 15,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => TranslationDebugLogPage(
-                      debugLog: widget.translationService.debugLog,
-                      initialBlockKey: translationKey,
+      child: showDebugButton
+          ? Stack(
+              children: [
+                content,
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  child: Tooltip(
+                    message: '查看本块翻译调试记录',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => TranslationDebugLogPage(
+                            debugLog: widget.translationService.debugLog,
+                            initialBlockKey: translationKey,
+                          ),
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: Icon(
+                          Icons.bug_report_outlined,
+                          size: 14,
+                          color: theme.colorScheme.onSurfaceVariant
+                              .withValues(alpha: 0.7),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
-          if (_retranslateBusy.contains(translationKey) || sentenceBusy)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: LinearProgressIndicator(minHeight: 2),
-            ),
-        ],
-      ),
+              ],
+            )
+          : content,
     );
   }
 

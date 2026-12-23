@@ -146,7 +146,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       final filePath = first.path;
       if (filePath == null || filePath.trim().isEmpty) return;
       final fileName = first.name;
-      if (!fileName.toLowerCase().endsWith('.db')) {
+      final isDbFile = fileName.toLowerCase().endsWith('.db') ||
+          filePath.toLowerCase().endsWith('.db');
+      if (!isDbFile) {
         showAppToast(context, '请选择 SQLite 词典文件（.db）');
         return;
       }
