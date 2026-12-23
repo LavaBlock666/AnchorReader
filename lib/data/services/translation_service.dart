@@ -17,6 +17,7 @@ import '../../domain/translation/prompt_budget.dart';
 import '../../domain/translation/prompt_builder.dart';
 import '../../domain/translation/sentence_splitter.dart';
 import '../../domain/translation/translation_cache_key.dart';
+import '../../domain/translation/translation_debug_log.dart';
 import '../../domain/translation/translation_options_config.dart';
 import '../../domain/translation/translation_postprocessor.dart';
 import '../../domain/translation/translation_result.dart';
@@ -73,6 +74,7 @@ class TranslationService {
     ModelRuntimeConfig? initialRuntimeConfig,
     TranslationOptionsConfig? initialOptionsConfig,
     bool initialInheritSourceFormat = true,
+    TranslationDebugLog? debugLog,
     DateTime Function()? clock,
     Future<void> Function(Duration)? sleeper,
   }) : _modelManager = modelManager,
@@ -88,6 +90,7 @@ class TranslationService {
        _runtimeConfig = initialRuntimeConfig ?? ModelRuntimeConfig.defaults,
        _optionsConfig = initialOptionsConfig ?? TranslationOptionsConfig.defaults,
        _inheritSourceFormat = initialInheritSourceFormat,
+       _debugLog = debugLog ?? TranslationDebugLog(),
        _clock = clock ?? DateTime.now,
        _customSleeper = sleeper;
 
@@ -101,6 +104,7 @@ class TranslationService {
   final PromptBuilder _promptBuilder;
   final TranslationPostprocessor _postprocessor;
   final SystemStatusService _systemStatusService;
+  final TranslationDebugLog _debugLog;
   final DateTime Function() _clock;
   final Future<void> Function(Duration)? _customSleeper;
 
@@ -125,6 +129,7 @@ class TranslationService {
   TranslationOptionsConfig get optionsConfig => _optionsConfig;
   bool get isAppBackgrounded => _appBackgrounded;
   LlamaTranslationEngine get engine => _engine;
+  TranslationDebugLog get debugLog => _debugLog;
   ValueListenable<LlamaEngineStatus> get engineStatusListenable =>
       _engine.statusListenable;
 
@@ -426,10 +431,17 @@ class TranslationService {
     final source = blockText.trim();
     if (source.isEmpty) return null;
 
+    final terms = await _glossary.termsForBook(bookId);
+    if (isCancelled()) throw const TranslationCancelled();
+
+    final fixedSpans = _optionsConfig.sentenceSplitEnabled
+        ? fixedTermSpansForText(blockText, terms, _matcher)
+        : const <({int start, int end})>[];
     final sentences = _optionsConfig.sentenceSplitEnabled
         ? SentenceSplitter.split(
             blockText,
             mergeMode: _optionsConfig.sentenceMergeMode,
+            fixedTermSpans: fixedSpans,
           )
         : <SentenceSlice>[
             SentenceSlice(start: 0, end: blockText.length, text: source),
@@ -460,7 +472,6 @@ class TranslationService {
     final activeModelKey = ModelManager.modelKeyFromPath(meta.file.path);
     final activeCustomTemplate =
         _optionsConfig.promptTemplateForModel(activeModelKey);
-    final terms = await _glossary.termsForBook(bookId);
 
     var effectiveWorldbook = '';
     if (_worldbook != null) {
@@ -658,7 +669,71 @@ class TranslationService {
     await _waitCooldownIfNeeded(effectiveCooldownMs, isCancelled);
     if (isCancelled()) throw const TranslationCancelled();
 
+    void recordSingleDebug({
+      required String rawOutput,
+      required String finalOutput,
+      required int elapsedMs,
+      required bool foreignScriptRetried,
+      String? retryPromptUser,
+      List<String> warnings = const <String>[],
+      List<String> repairs = const <String>[],
+      String? errorMessage,
+    }) {
+      final lastRes = _engine.lastInferenceResult;
+      final lastParams = _engine.lastSamplingParams;
+      _debugLog.add(
+        TranslationDebugRecord(
+          id: _debugLog.allocateId(),
+          timestamp: _clock(),
+          bookId: bookId,
+          blockKey: cfiStart ?? '',
+          sentenceIndex: sentenceIndex,
+          sentenceTotal: sentences.length,
+          sourceText: plan.slice.text,
+          taggedSourceText: plan.taggedText,
+          promptUser: livePrompt.user,
+          matchedFixedTerms: [
+            for (final m in livePrompt.matches)
+              if (!m.term.isGuidance) '${m.matchedText} -> ${m.term.target}',
+          ],
+          matchedGuidanceTerms: [
+            for (final m in livePrompt.matches)
+              if (m.term.isGuidance) '${m.matchedText}: ${m.term.target}',
+          ],
+          contextEntries: [
+            for (final c in dynamicContext)
+              c.target == null || c.target!.trim().isEmpty
+                  ? c.source
+                  : '${c.source} —— ${c.target}',
+          ],
+          styleId: effectiveStyle.id,
+          temperature: lastParams?.temp ?? _optionsConfig.temperature,
+          topP: lastParams?.topP ?? 0.6,
+          topK: lastParams?.topK ?? 20,
+          penalty: lastParams?.penalty ?? 1.05,
+          maxTokens: lastParams?.maxTokens ??
+              math.min(1024, math.max(128, _runtimeConfig.contextSize - 256)),
+          contextSize: _runtimeConfig.contextSize,
+          promptTokens: lastRes?.usage?.promptTokens,
+          cachedPromptTokens: lastRes?.usage?.cachedPromptTokens,
+          outputTokens: lastRes?.usage?.completionTokens,
+          elapsedMs: elapsedMs,
+          foreignScriptRetried: foreignScriptRetried,
+          retryPromptUser: retryPromptUser,
+          rawOutput: rawOutput,
+          finalOutput: finalOutput,
+          warnings: warnings,
+          repairs: repairs,
+          errorMessage: errorMessage,
+        ),
+      );
+    }
+
     late String raw;
+    var foreignScriptRetried = false;
+    String? retryPromptUsed;
+    _engine.clearLastInferenceResult();
+    final inferSw = Stopwatch()..start();
     try {
       raw = await _engine
           .translate(
@@ -667,14 +742,30 @@ class TranslationService {
           )
           .timeout(const Duration(seconds: 90));
     } on TimeoutException {
+      inferSw.stop();
+      recordSingleDebug(
+        rawOutput: '',
+        finalOutput: '',
+        elapsedMs: inferSw.elapsedMilliseconds,
+        foreignScriptRetried: false,
+        errorMessage: '单句重译超时（90 秒）',
+      );
       _engine.cancelGeneration();
       await Future<void>.delayed(const Duration(milliseconds: 300));
       throw TimeoutException('单句重译超时（90 秒）');
     } catch (error) {
+      inferSw.stop();
       if (isCancelled()) {
         await Future<void>.delayed(const Duration(milliseconds: 120));
         throw const TranslationCancelled();
       }
+      recordSingleDebug(
+        rawOutput: '',
+        finalOutput: '',
+        elapsedMs: inferSw.elapsedMilliseconds,
+        foreignScriptRetried: false,
+        errorMessage: '$error',
+      );
       rethrow;
     } finally {
       _lastInferenceEndedAt = _clock();
@@ -684,12 +775,22 @@ class TranslationService {
       throw const TranslationCancelled();
     }
     if (raw.trim().isEmpty) {
+      inferSw.stop();
+      recordSingleDebug(
+        rawOutput: raw,
+        finalOutput: '',
+        elapsedMs: inferSw.elapsedMilliseconds,
+        foreignScriptRetried: false,
+        errorMessage: '模型返回空译文（第 ${sentenceIndex + 1} 句）。',
+      );
       throw StateError('模型返回空译文（第 ${sentenceIndex + 1} 句）。');
     }
     if (hasUnexpectedForeignScript(plan.slice.text, raw)) {
+      foreignScriptRetried = true;
       final retryPrompt = _optionsConfig.temperature > 0
           ? livePrompt.user
           : '${livePrompt.user}\n\n注意：仅使用简体中文输出，严禁夹杂任何其他语种文字。';
+      retryPromptUsed = retryPrompt;
       try {
         final retried = await _engine
             .translate(user: retryPrompt, temp: 0.0)
@@ -712,6 +813,7 @@ class TranslationService {
         _lastInferenceEndedAt = _clock();
       }
     }
+    inferSw.stop();
 
     final variants = await _glossary.variantsForTerms(
       plan.matchedTerms.map((term) => term.id),
@@ -729,6 +831,17 @@ class TranslationService {
       if (hasUnexpectedForeignScript(plan.slice.text, processed.text))
         '检测到异常非中文字符，已尝试低温重译',
     ];
+    recordSingleDebug(
+      rawOutput: raw,
+      finalOutput: processed.text,
+      elapsedMs: inferSw.elapsedMilliseconds,
+      foreignScriptRetried: foreignScriptRetried,
+      retryPromptUser: retryPromptUsed,
+      warnings: warnings,
+      repairs: [
+        for (final r in processed.repairs) '${r.wrongText} -> ${r.correctText}',
+      ],
+    );
 
     final updatedSentences = <String>[
       for (var i = 0; i < sentences.length; i++)
@@ -881,9 +994,11 @@ class TranslationService {
 
       final List<SentenceSlice> sentences;
       if (_optionsConfig.sentenceSplitEnabled) {
+        final fixedSpans = fixedTermSpansForText(rawSource, terms, _matcher);
         final split = SentenceSplitter.split(
           rawSource,
           mergeMode: _optionsConfig.sentenceMergeMode,
+          fixedTermSpans: fixedSpans,
         );
         sentences = split.isEmpty
             ? <SentenceSlice>[
@@ -1124,14 +1239,18 @@ class TranslationService {
         final isQuoteContinuation =
             plan.quotePosition == QuoteContinuationPosition.middleInside ||
             plan.quotePosition == QuoteContinuationPosition.closesOpened;
+        final List<ContextSentenceEntry> liveContextUsed = sIdx == 0
+            ? blockSeedContext
+            : (maxCtx > 0
+                  ? currentContextSlice()
+                  : ((isQuoteContinuation && quotePrevEntry != null)
+                        ? <ContextSentenceEntry>[quotePrevEntry]
+                        : const <ContextSentenceEntry>[]));
         final PromptBuildResult livePrompt;
         if (sIdx == 0 ||
             (maxCtx <= 0 && (!isQuoteContinuation || quotePrevEntry == null))) {
           livePrompt = plan.prompt;
         } else {
-          final dynamicContext = maxCtx > 0
-              ? currentContextSlice()
-              : <ContextSentenceEntry>[quotePrevEntry!];
           livePrompt = _promptBuilder.build(
             sourceText: plan.taggedText,
             matches: plan.rawMatches,
@@ -1143,7 +1262,7 @@ class TranslationService {
             hasBoldTags: plan.hasBoldTags,
             worldbookText: effectiveWorldbook,
             worldbookMaxChars: fixedWorldbookMaxChars,
-            contextEntries: dynamicContext,
+            contextEntries: liveContextUsed,
             preferences: activePreferences,
             customPromptTemplate: activeCustomTemplate,
             contextSize: _runtimeConfig.contextSize,
@@ -1179,7 +1298,75 @@ class TranslationService {
               ? '本地推理 (${sIdx + 1}/${sentencePlans.length})'
               : '本地推理',
         );
+        void recordDebug({
+          required String rawOutput,
+          required String finalOutput,
+          required int elapsedMs,
+          required bool foreignScriptRetried,
+          String? retryPromptUser,
+          List<String> warnings = const <String>[],
+          List<String> repairs = const <String>[],
+          String? errorMessage,
+        }) {
+          final lastRes = _engine.lastInferenceResult;
+          final lastParams = _engine.lastSamplingParams;
+          _debugLog.add(
+            TranslationDebugRecord(
+              id: _debugLog.allocateId(),
+              timestamp: _clock(),
+              bookId: bookId,
+              blockKey: cfiStart ?? '',
+              sentenceIndex: sIdx,
+              sentenceTotal: sentencePlans.length,
+              sourceText: plan.slice.text,
+              taggedSourceText: plan.taggedText,
+              promptUser: livePrompt.user,
+              matchedFixedTerms: [
+                for (final m in livePrompt.matches)
+                  if (!m.term.isGuidance)
+                    '${m.matchedText} -> ${m.term.target}',
+              ],
+              matchedGuidanceTerms: [
+                for (final m in livePrompt.matches)
+                  if (m.term.isGuidance) '${m.matchedText}: ${m.term.target}',
+              ],
+              contextEntries: [
+                for (final c in liveContextUsed)
+                  c.target == null || c.target!.trim().isEmpty
+                      ? c.source
+                      : '${c.source} —— ${c.target}',
+              ],
+              styleId: effectiveStyle.id,
+              temperature: lastParams?.temp ?? _optionsConfig.temperature,
+              topP: lastParams?.topP ?? 0.6,
+              topK: lastParams?.topK ?? 20,
+              penalty: lastParams?.penalty ?? 1.05,
+              maxTokens: lastParams?.maxTokens ??
+                  math.min(
+                    1024,
+                    math.max(128, _runtimeConfig.contextSize - 256),
+                  ),
+              contextSize: _runtimeConfig.contextSize,
+              promptTokens: lastRes?.usage?.promptTokens,
+              cachedPromptTokens: lastRes?.usage?.cachedPromptTokens,
+              outputTokens: lastRes?.usage?.completionTokens,
+              elapsedMs: elapsedMs,
+              foreignScriptRetried: foreignScriptRetried,
+              retryPromptUser: retryPromptUser,
+              rawOutput: rawOutput,
+              finalOutput: finalOutput,
+              warnings: warnings,
+              repairs: repairs,
+              errorMessage: errorMessage,
+            ),
+          );
+        }
+
         late String raw;
+        var foreignScriptRetried = false;
+        String? retryPromptUsed;
+        _engine.clearLastInferenceResult();
+        final inferSw = Stopwatch()..start();
         try {
           raw = await _engine
               .translate(
@@ -1190,15 +1377,31 @@ class TranslationService {
                 const Duration(seconds: 90),
               );
         } on TimeoutException {
+          inferSw.stop();
+          recordDebug(
+            rawOutput: '',
+            finalOutput: '',
+            elapsedMs: inferSw.elapsedMilliseconds,
+            foreignScriptRetried: false,
+            errorMessage: '单段翻译超时（90 秒）',
+          );
           // 让底层生成停止，避免下一段与旧生成并发使用同一引擎。
           _engine.cancelGeneration();
           await Future<void>.delayed(const Duration(milliseconds: 300));
           throw TimeoutException('单段翻译超时（90 秒）');
         } catch (error) {
+          inferSw.stop();
           if (isCancelled()) {
             await Future<void>.delayed(const Duration(milliseconds: 120));
             throw const TranslationCancelled();
           }
+          recordDebug(
+            rawOutput: '',
+            finalOutput: '',
+            elapsedMs: inferSw.elapsedMilliseconds,
+            foreignScriptRetried: false,
+            errorMessage: '$error',
+          );
           rethrow;
         } finally {
           _lastInferenceEndedAt = _clock();
@@ -1208,12 +1411,22 @@ class TranslationService {
           throw const TranslationCancelled();
         }
         if (raw.trim().isEmpty) {
+          inferSw.stop();
+          recordDebug(
+            rawOutput: raw,
+            finalOutput: '',
+            elapsedMs: inferSw.elapsedMilliseconds,
+            foreignScriptRetried: false,
+            errorMessage: '模型返回空译文（第 ${index + 1} 段）。',
+          );
           throw StateError('模型返回空译文（第 ${index + 1} 段）。');
         }
         if (hasUnexpectedForeignScript(plan.slice.text, raw)) {
+          foreignScriptRetried = true;
           final retryPrompt = _optionsConfig.temperature > 0
               ? livePrompt.user
               : '${livePrompt.user}\n\n注意：仅使用简体中文输出，严禁夹杂任何其他语种文字。';
+          retryPromptUsed = retryPrompt;
           try {
             final retried = await _engine
                 .translate(
@@ -1239,6 +1452,7 @@ class TranslationService {
             _lastInferenceEndedAt = _clock();
           }
         }
+        inferSw.stop();
         final processed = _postprocessor.apply(
           translated: raw,
           matchedTerms: plan.matchedTerms,
@@ -1247,12 +1461,26 @@ class TranslationService {
           expectBoldTags: plan.hasBoldTags,
           quotePosition: plan.quotePosition,
         );
+        final sentWarnings = <String>[
+          ...processed.warnings,
+          if (hasUnexpectedForeignScript(plan.slice.text, processed.text))
+            '检测到异常非中文字符，已尝试低温重译',
+        ];
+        recordDebug(
+          rawOutput: raw,
+          finalOutput: processed.text,
+          elapsedMs: inferSw.elapsedMilliseconds,
+          foreignScriptRetried: foreignScriptRetried,
+          retryPromptUser: retryPromptUsed,
+          warnings: sentWarnings,
+          repairs: [
+            for (final r in processed.repairs)
+              '${r.wrongText} -> ${r.correctText}',
+          ],
+        );
         sentenceTargets.add(processed.text);
         blockRepairs.addAll(processed.repairs);
-        blockWarnings.addAll(processed.warnings);
-        if (hasUnexpectedForeignScript(plan.slice.text, processed.text)) {
-          blockWarnings.add('检测到异常非中文字符，已尝试低温重译');
-        }
+        blockWarnings.addAll(sentWarnings);
 
         final ctxEntry = ContextSentenceEntry(
           source: plan.slice.text,

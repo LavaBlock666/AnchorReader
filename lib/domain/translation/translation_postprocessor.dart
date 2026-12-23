@@ -265,13 +265,33 @@ class TranslationPostprocessor {
     bool endsWithCloseQuote(String s) =>
         s.endsWith('\u201D') || s.endsWith('"');
 
+    // For middleInside with an even balanced wrapper pair of quotes fabricated
+    // by the model around the entire slice (e.g. `"..."` or `“...”`), strip both
+    // outer quotes together so ASCII parity never leaves a dangling trailing `"`.
+    if (position == QuoteContinuationPosition.middleInside && out.length >= 2) {
+      if (out.startsWith('\u201C') &&
+          out.endsWith('\u201D') &&
+          openCurly == closeCurly &&
+          openCurly == 1) {
+        return out.substring(1, out.length - 1).trim();
+      }
+      if (out.startsWith('"') && out.endsWith('"') && asciiCount == 2) {
+        return out.substring(1, out.length - 1).trim();
+      }
+    }
+
     if ((position == QuoteContinuationPosition.middleInside ||
             position == QuoteContinuationPosition.closesOpened) &&
         startsWithOpenQuote(out)) {
       if (out.startsWith('\u201C') && openCurly >= closeCurly) {
         out = out.substring(1).trimLeft();
       } else if (out.startsWith('"') && asciiCount.isEven) {
-        out = out.substring(1).trimLeft();
+        // Only strip leading ASCII `"` when no balanced trailing `"` belongs
+        // exclusively to an embedded phrase at the end of a closesOpened slice.
+        if (position == QuoteContinuationPosition.middleInside ||
+            !out.endsWith('"')) {
+          out = out.substring(1).trimLeft();
+        }
       }
     }
 
@@ -284,7 +304,10 @@ class TranslationPostprocessor {
       if (out.endsWith('\u201D') && curClose >= curOpen) {
         out = out.substring(0, out.length - 1).trimRight();
       } else if (out.endsWith('"') && curAscii.isEven) {
-        out = out.substring(0, out.length - 1).trimRight();
+        if (position == QuoteContinuationPosition.middleInside ||
+            !out.startsWith('"')) {
+          out = out.substring(0, out.length - 1).trimRight();
+        }
       }
     }
     return out;

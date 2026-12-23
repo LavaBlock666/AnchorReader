@@ -73,3 +73,6 @@ __pycache__/
 
 # Release artifacts
 /dist/
+
+# Local sample EPUBs (copyrighted, never commit)
+/samples/

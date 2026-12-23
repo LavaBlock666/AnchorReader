@@ -371,7 +371,7 @@ EpubBlock editParagraphBlockText(EpubBlock block, String newText) {
 /// 针对《Thunder》等缺陷 EPUB 的启发式断段自动修复。
 class EpubParagraphRepairPass {
   static final RegExp _terminalEndRe =
-      RegExp(r'[.!?\u2026:;]["\u201d\u2019\x27)\]]*$');
+      RegExp(r'[.!?\u2026:]["\u201d\u2019\x27)\]]*$');
   static final RegExp _interruptedDashEndRe =
       RegExp(r'[\u2014\u2013\-]["\u201d\u2019\x27)\]]$');
   static final RegExp _pureDividerRe =
@@ -379,6 +379,76 @@ class EpubParagraphRepairPass {
   static final RegExp _hyphenBrokenEndRe = RegExp(r'[A-Za-z]-$');
   static final RegExp _lowercaseOrContinuationRe =
       RegExp(r'^(?:[a-z]|[,;)\]])');
+  static final RegExp _trailingWordRe = RegExp(r'([A-Za-z]+)$');
+
+  static const Set<String> _danglingEndWords = <String>{
+    'the',
+    'a',
+    'an',
+    'of',
+    'to',
+    'in',
+    'on',
+    'at',
+    'for',
+    'and',
+    'but',
+    'or',
+    'with',
+    'that',
+    'which',
+    'who',
+    'whom',
+    'whose',
+    'into',
+    'from',
+    'by',
+    'as',
+    'about',
+    'after',
+    'before',
+    'between',
+    'through',
+    'under',
+    'over',
+    'was',
+    'were',
+    'is',
+    'are',
+    'be',
+    'been',
+    'being',
+    'had',
+    'have',
+    'has',
+    'would',
+    'could',
+    'should',
+    'will',
+    'shall',
+    'may',
+    'might',
+    'must',
+    'not',
+    'my',
+    'your',
+    'his',
+    'her',
+    'its',
+    'our',
+    'their',
+    'this',
+    'these',
+    'those',
+    'than',
+    'if',
+    'when',
+    'while',
+    'where',
+    'because',
+    'until',
+    'unless',
+  };
 
   static bool _isShortAllCapsOrRoster(String text) {
     if (text.length > 80) return false;
@@ -516,6 +586,22 @@ class EpubParagraphRepairPass {
                   RegExp(r'[a-z,;]$').hasMatch(prevText))) &&
           _lowercaseOrContinuationRe.hasMatch(nextText)) {
         return true;
+      }
+      // 信号 1b（P3.2 #18）：上段无终结标点且以 `,`/`;` 或悬空虚词结尾，下段首字母大写续接（如人名/地名）
+      if (!nextStartsWithQuote &&
+          prevText.length >= 12 &&
+          prevText.contains(' ') &&
+          RegExp(r'^[A-Z]').hasMatch(nextText)) {
+        if (prevText.endsWith(',') || prevText.endsWith(';')) {
+          return true;
+        }
+        final trailingWordMatch = _trailingWordRe.firstMatch(prevText);
+        if (trailingWordMatch != null &&
+            _danglingEndWords.contains(
+              trailingWordMatch.group(1)!.toLowerCase(),
+            )) {
+          return true;
+        }
       }
     }
 

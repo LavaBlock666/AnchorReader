@@ -238,6 +238,24 @@ class TermMatcher {
       ch == '\u00AD' || ch == '\u200B' || ch == '\uFEFF';
 }
 
+/// Returns `[start, end)` spans for active **fixed** glossary terms (excluding
+/// soft `guidance` entries) found in [text]. Used as hard isolation boundaries
+/// during balanced sentence splitting.
+List<({int start, int end})> fixedTermSpansForText(
+  String text,
+  Iterable<GlossaryTerm> terms, [
+  TermMatcher? matcher,
+]) {
+  if (text.isEmpty) return const <({int start, int end})>[];
+  final activeFixed = terms.where((t) => t.active && !t.isGuidance);
+  final effectiveMatcher = matcher ?? TermMatcher();
+  final matches = effectiveMatcher.match(text, activeFixed);
+  if (matches.isEmpty) return const <({int start, int end})>[];
+  return <({int start, int end})>[
+    for (final m in matches) (start: m.start, end: m.end),
+  ];
+}
+
 class _Candidate {
   const _Candidate({
     required this.term,

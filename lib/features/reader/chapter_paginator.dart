@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../domain/glossary/glossary_term.dart';
 import '../../domain/reader/epub_document.dart';
 import '../../domain/reader/first_line_indent.dart';
 import '../../domain/reader/forced_hyphenation.dart';
@@ -101,6 +102,8 @@ class ChapterPaginator {
     SentenceMergeMode sentenceMergeMode = SentenceMergeMode.balanced,
     Map<int, List<String>> sentenceTranslations = const <int, List<String>>{},
     Map<int, String> carryoverTranslations = const <int, String>{},
+    List<GlossaryTerm> activeTerms = const <GlossaryTerm>[],
+    TextScaler textScaler = TextScaler.noScaling,
   }) {
     if (width <= 40 || height <= 40) {
       return const [ChapterPage(entries: [], firstBlock: 0)];
@@ -427,6 +430,7 @@ class ChapterPaginator {
             candidateText: candidateCell,
             style: measureStyle,
             maxWidth: cellWidth,
+            textScaler: textScaler,
           );
           cellDisplayTexts.add(displayCell);
 
@@ -454,6 +458,7 @@ class ChapterPaginator {
           final painter = TextPainter(
             text: TextSpan(style: style, children: spanChildren),
             textDirection: TextDirection.ltr,
+            textScaler: textScaler,
             maxLines: null,
           );
           final lines = <({int start, int end, double height})>[];
@@ -771,6 +776,7 @@ class ChapterPaginator {
                 style: style,
                 maxWidth: effectiveWidth,
                 textAlign: align,
+                textScaler: textScaler,
                 firstLineIndentEm: segIndentEm,
                 inlines: (measureBlock.type == EpubBlockType.paragraph ||
                         measureBlock.type == EpubBlockType.quote ||
@@ -804,6 +810,7 @@ class ChapterPaginator {
           text: builtSpan.span,
           textAlign: align,
           textDirection: TextDirection.ltr,
+          textScaler: textScaler,
           maxLines: null,
         );
         try {
@@ -824,6 +831,7 @@ class ChapterPaginator {
                     blockTStyle,
                     translationWidth,
                     indentEm: segStartsParagraph ? segIndentEm : 0.0,
+                    textScaler: textScaler,
                   ) +
                   translationVerticalOverhead;
           if (keepTranslationTogether &&
@@ -1022,6 +1030,7 @@ class ChapterPaginator {
               fullTranslation: fullTranslation,
               sentenceTargets: sentenceTranslations[index],
               mergeMode: sentenceMergeMode,
+              activeTerms: activeTerms,
             )
           : null;
 
@@ -1257,6 +1266,7 @@ class ChapterPaginator {
     TextStyle style,
     double width, {
     double indentEm = 0.0,
+    TextScaler textScaler = TextScaler.noScaling,
   }) {
     final measured = stripInlineFormatTags(text);
     final fontSize = style.fontSize ?? 14.0;
@@ -1271,6 +1281,7 @@ class ChapterPaginator {
               children: [indentSpan, TextSpan(text: measured)],
             ),
       textDirection: TextDirection.ltr,
+      textScaler: textScaler,
       maxLines: null,
     );
     try {

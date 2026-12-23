@@ -61,10 +61,22 @@ class LlamaTranslationEngine {
     const LlamaEngineStatus(state: LlamaEngineState.unloaded),
   );
 
+  LlamaInferenceResult? _lastInferenceResult;
+  ({double temp, double topP, int topK, double penalty, int maxTokens})?
+      _lastSamplingParams;
+
   bool get isLoaded => _engine != null;
   ModelRuntimeConfig? get loadedConfig => _loadedConfig;
   LlamaEngineStatus get status => _status.value;
   ValueListenable<LlamaEngineStatus> get statusListenable => _status;
+  LlamaInferenceResult? get lastInferenceResult => _lastInferenceResult;
+  ({double temp, double topP, int topK, double penalty, int maxTokens})?
+      get lastSamplingParams => _lastSamplingParams;
+
+  void clearLastInferenceResult() {
+    _lastInferenceResult = null;
+    _lastSamplingParams = null;
+  }
 
   ModelParams _buildParams(
     ModelRuntimeConfig config, {
@@ -218,6 +230,13 @@ class LlamaTranslationEngine {
     final effectiveMaxTokens = _loadedConfig == null
         ? maxTokens
         : math.min(maxTokens, math.max(128, _loadedConfig!.contextSize - 256));
+    _lastSamplingParams = (
+      temp: temp,
+      topP: topP,
+      topK: topK,
+      penalty: penalty,
+      maxTokens: effectiveMaxTokens,
+    );
     final sw = Stopwatch()..start();
     final completion = await engine
         .create(
@@ -233,11 +252,13 @@ class LlamaTranslationEngine {
         )
         .collect();
     sw.stop();
-    return LlamaInferenceResult(
+    final result = LlamaInferenceResult(
       text: completion.text.trim(),
       usage: completion.usage,
       elapsed: sw.elapsed,
     );
+    _lastInferenceResult = result;
+    return result;
   }
 
   Future<String> translate({

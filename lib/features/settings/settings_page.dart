@@ -27,6 +27,7 @@ import 'font_picker_widgets.dart';
 import 'lookup_token_rules_editor_page.dart';
 import 'model_benchmark_page.dart';
 import 'reader_settings_widgets.dart';
+import 'translation_debug_log_page.dart';
 import 'typography_controls.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -598,7 +599,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 icon: const Icon(Icons.copy_rounded),
                                 label: const Text('复制路径'),
                               ),
-                              if (prefs.advancedMode)
+                              if (prefs.advancedMode) ...[
                                 OutlinedButton.icon(
                                   onPressed: !status.exists
                                       ? null
@@ -611,6 +612,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                   icon: const Icon(Icons.speed_rounded),
                                   label: const Text('运行基准测试'),
                                 ),
+                                OutlinedButton.icon(
+                                  onPressed: () => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => TranslationDebugLogPage(
+                                        debugLog: ref
+                                            .read(translationServiceProvider)
+                                            .debugLog,
+                                      ),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.bug_report_outlined),
+                                  label: const Text('翻译调试记录'),
+                                ),
+                              ],
                             ],
                           ),
                           const SizedBox(height: 8),

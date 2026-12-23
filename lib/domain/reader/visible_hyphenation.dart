@@ -13,17 +13,29 @@ const int _maxVisibleHyphenCache = 2048;
 bool _isWordCharCode(int code) =>
     (code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A);
 
+bool _isSoftOrWordCharCode(int code) =>
+    _isWordCharCode(code) || code == 0x00AD;
+
 /// Resolves soft-hyphen (`\u00AD`) breaks in [candidateText] against the actual
 /// line breaks laid out for [maxWidth] and converts only the line breaks that
 /// actually split a word into explicit [syntheticHyphenMarker] (`-\u200B`) so
 /// Android/Flutter always draws a visible hyphen glyph while keeping original
 /// offset mapping lossless.
+///
+/// Guardrails (P3.2 #25):
+/// - Matches the render `Text.rich` `textScaler` and floors `maxWidth` to 0.1px
+///   in the cache key so a wider layout is never reused for a narrower slot.
+/// - Requires the trailing fragment + `-` to fit inside `maxWidth - 0.5`.
+/// - Verifies after insertion that the break line still ends with `-\u200B` and
+///   that the following line never starts with an orphaned `-`; otherwise strips
+///   soft hyphens from that word so the whole word wraps cleanly.
 String materializeVisibleHyphens({
   required String origText,
   required String candidateText,
   required TextStyle style,
   required double maxWidth,
   TextAlign textAlign = TextAlign.start,
+  TextScaler textScaler = TextScaler.noScaling,
   double firstLineIndentEm = 0,
   List<EpubInline> inlines = const <EpubInline>[],
   FontWeight boldFontWeight = FontWeight.bold,
@@ -50,15 +62,18 @@ String materializeVisibleHyphens({
             ),
           ),
         );
+  final scaledSample = textScaler.scale(100.0).round();
   final cacheKey = Object.hash(
     candidateText,
-    maxWidth.round(),
+    (maxWidth * 10).floor(),
+    scaledSample,
     style.fontSize,
     style.fontWeight,
     style.fontStyle,
     style.fontFamily,
     style.height,
     style.letterSpacing,
+    style.wordSpacing,
     textAlign,
     firstLineIndentEm,
     boldFontWeight,
@@ -84,29 +99,78 @@ String materializeVisibleHyphens({
   var metrics = const <LineMetrics>[];
   var y = 0.0;
 
+  TextPainter layoutText(String textToMeasure) {
+    final built = _buildSpan(
+      origText: origText,
+      displayText: textToMeasure,
+      style: style,
+      firstLineIndentEm: firstLineIndentEm,
+      inlines: inlines,
+      boldFontWeight: boldFontWeight,
+      boldFontVariations: boldFontVariations,
+      preserveFirstLetterStyle: preserveFirstLetterStyle,
+    );
+    final p = TextPainter(
+      text: built,
+      textAlign: textAlign,
+      textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+      maxLines: null,
+    );
+    if (placeholders.isNotEmpty) {
+      p.setPlaceholderDimensions(placeholders);
+    }
+    p.layout(maxWidth: maxWidth);
+    return p;
+  }
+
+  String stripSoftHyphensInWord(String text, int anchorIdx) {
+    var wStart = anchorIdx.clamp(0, text.length);
+    while (wStart > 0 && _isSoftOrWordCharCode(text.codeUnitAt(wStart - 1))) {
+      wStart--;
+    }
+    var wEnd = anchorIdx.clamp(0, text.length);
+    while (wEnd < text.length && _isSoftOrWordCharCode(text.codeUnitAt(wEnd))) {
+      wEnd++;
+    }
+    final cleanedWord = text.substring(wStart, wEnd).replaceAll(softHyphen, '');
+    return '${text.substring(0, wStart)}$cleanedWord${text.substring(wEnd)}';
+  }
+
+  bool verifyBreakPlacement(TextPainter p, int checkLineIdx) {
+    final m = p.computeLineMetrics();
+    if (checkLineIdx >= m.length) return false;
+    final plain = p.text!.toPlainText(includePlaceholders: false);
+    var cy = 0.0;
+    for (var k = 0; k < checkLineIdx; k++) {
+      cy += m[k].height;
+    }
+    final pos = p.getPositionForOffset(Offset(0, cy + m[checkLineIdx].height / 2));
+    final range = p.getLineBoundary(pos);
+    final s = (range.start - indentChars).clamp(0, plain.length);
+    final e = (range.end - indentChars).clamp(s, plain.length);
+    final lineText = plain.substring(s, e).trimRight();
+    final endsWithHyphen =
+        lineText.endsWith(syntheticHyphenMarker) || lineText.endsWith('-');
+    if (!endsWithHyphen) return false;
+    if (checkLineIdx + 1 < m.length) {
+      final nextY = cy + m[checkLineIdx].height + m[checkLineIdx + 1].height / 2;
+      final nextPos = p.getPositionForOffset(Offset(0, nextY));
+      final nextRange = p.getLineBoundary(nextPos);
+      final ns = (nextRange.start - indentChars).clamp(0, plain.length);
+      final ne = (nextRange.end - indentChars).clamp(ns, plain.length);
+      final nextLine = plain
+          .substring(ns, ne)
+          .replaceFirst(RegExp(r'^[\u200B\s]+'), '');
+      if (nextLine.startsWith('-')) return false;
+    }
+    return true;
+  }
+
   try {
     for (var iter = 0; iter < maxIterations; iter++) {
       if (painter == null) {
-        final built = _buildSpan(
-          origText: origText,
-          displayText: working,
-          style: style,
-          firstLineIndentEm: firstLineIndentEm,
-          inlines: inlines,
-          boldFontWeight: boldFontWeight,
-          boldFontVariations: boldFontVariations,
-          preserveFirstLetterStyle: preserveFirstLetterStyle,
-        );
-        painter = TextPainter(
-          text: built,
-          textAlign: textAlign,
-          textDirection: TextDirection.ltr,
-          maxLines: null,
-        );
-        if (placeholders.isNotEmpty) {
-          painter.setPlaceholderDimensions(placeholders);
-        }
-        painter.layout(maxWidth: maxWidth);
+        painter = layoutText(working);
         metrics = painter.computeLineMetrics();
         y = 0.0;
         for (var k = 0; k < lineIdx && k < metrics.length; k++) {
@@ -130,43 +194,38 @@ String materializeVisibleHyphens({
         continue;
       }
 
-      // Check if adding a visible '-' at breakHyphenIdx fits inside maxWidth;
+      // Check if adding a visible '-' at breakHyphenIdx fits inside maxWidth - 0.5;
       // if not, step back to the previous soft hyphen inside the same trailing
-      // word fragment on that line so the hyphen itself never overflows or wraps.
-      var chosenIdx = breakHyphenIdx;
-      if (!_lineWithHyphenFits(
-        origText: origText,
-        working: working,
-        lineStart: dStart,
-        breakIdx: chosenIdx,
-        style: style,
-        maxWidth: maxWidth,
-        inlines: inlines,
-        boldFontWeight: boldFontWeight,
-        boldFontVariations: boldFontVariations,
-        indentPlaceholder: lineIdx == 0 ? placeholders : const [],
-        preserveFirstLetterStyle: preserveFirstLetterStyle,
-      )) {
-        var prev = _findPreviousSoftHyphenInWord(working, dStart, chosenIdx);
-        while (prev != null) {
-          if (_lineWithHyphenFits(
-            origText: origText,
-            working: working,
-            lineStart: dStart,
-            breakIdx: prev,
-            style: style,
-            maxWidth: maxWidth,
-            inlines: inlines,
-            boldFontWeight: boldFontWeight,
-            boldFontVariations: boldFontVariations,
-            indentPlaceholder: lineIdx == 0 ? placeholders : const [],
-            preserveFirstLetterStyle: preserveFirstLetterStyle,
-          )) {
-            chosenIdx = prev;
-            break;
-          }
-          prev = _findPreviousSoftHyphenInWord(working, dStart, prev);
+      // word fragment. If none fit, strip soft hyphens in that word and let it
+      // wrap intact onto the next line rather than risking an orphaned '-'.
+      int? chosenIdx;
+      int? probe = breakHyphenIdx;
+      while (probe != null) {
+        if (_lineWithHyphenFits(
+          origText: origText,
+          working: working,
+          lineStart: dStart,
+          breakIdx: probe,
+          style: style,
+          maxWidth: maxWidth,
+          textScaler: textScaler,
+          inlines: inlines,
+          boldFontWeight: boldFontWeight,
+          boldFontVariations: boldFontVariations,
+          indentPlaceholder: lineIdx == 0 ? placeholders : const [],
+          preserveFirstLetterStyle: preserveFirstLetterStyle,
+        )) {
+          chosenIdx = probe;
+          break;
         }
+        probe = _findPreviousSoftHyphenInWord(working, dStart, probe);
+      }
+
+      if (chosenIdx == null) {
+        working = stripSoftHyphensInWord(working, breakHyphenIdx);
+        painter.dispose();
+        painter = null;
+        continue;
       }
 
       // Lock this break as visible `-\u200B` and drop any unused soft hyphens
@@ -175,9 +234,27 @@ String materializeVisibleHyphens({
       final linePrefix =
           working.substring(dStart, chosenIdx).replaceAll(softHyphen, '');
       final afterBreak = working.substring(chosenIdx + 1);
-      working = '$beforeLine$linePrefix$syntheticHyphenMarker$afterBreak';
+      final candidateWorking =
+          '$beforeLine$linePrefix$syntheticHyphenMarker$afterBreak';
+
+      final verifyPainter = layoutText(candidateWorking);
+      final valid = verifyBreakPlacement(verifyPainter, lineIdx);
+      if (!valid) {
+        verifyPainter.dispose();
+        working = stripSoftHyphensInWord(working, breakHyphenIdx);
+        painter.dispose();
+        painter = null;
+        continue;
+      }
+
       painter.dispose();
-      painter = null;
+      working = candidateWorking;
+      painter = verifyPainter;
+      metrics = painter.computeLineMetrics();
+      y = 0.0;
+      for (var k = 0; k <= lineIdx && k < metrics.length; k++) {
+        y += metrics[k].height;
+      }
       lineIdx++;
     }
   } finally {
@@ -234,6 +311,7 @@ bool _lineWithHyphenFits({
   required int breakIdx,
   required TextStyle style,
   required double maxWidth,
+  required TextScaler textScaler,
   required List<EpubInline> inlines,
   required FontWeight boldFontWeight,
   required List<FontVariation>? boldFontVariations,
@@ -299,13 +377,14 @@ bool _lineWithHyphenFits({
   final testPainter = TextPainter(
     text: span,
     textDirection: TextDirection.ltr,
+    textScaler: textScaler,
     maxLines: 1,
   );
   if (indentPlaceholder.isNotEmpty) {
     testPainter.setPlaceholderDimensions(indentPlaceholder);
   }
   testPainter.layout();
-  final fits = testPainter.width <= maxWidth + 0.05;
+  final fits = testPainter.width <= maxWidth;
   testPainter.dispose();
   return fits;
 }

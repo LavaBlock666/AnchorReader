@@ -31,9 +31,11 @@ import '../favorites/word_note_page.dart';
 import '../settings/custom_theme_editor_page.dart';
 import '../settings/font_picker_widgets.dart';
 import '../settings/reader_settings_widgets.dart';
+import '../settings/translation_debug_log_page.dart';
 import '../settings/typography_controls.dart';
 import '../../data/services/translation_queue.dart';
 import '../../domain/glossary/glossary_term.dart';
+import '../../domain/glossary/term_matcher.dart';
 import '../../domain/glossary/term_type.dart';
 import '../../domain/reader/auto_translate_scope.dart';
 import '../../domain/reader/block_typography.dart';
@@ -2937,9 +2939,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       final cachedSents =
           _sentenceTranslations[prevKey] ??
           _deferredSentenceTranslations[prevKey];
+      final fixedSpans = fixedTermSpansForText(sourceText, _bookGlossaryTerms);
       final slices = SentenceSplitter.split(
         sourceText,
         mergeMode: _translationOptions.sentenceMergeMode,
+        fixedTermSpans: fixedSpans,
       );
 
       if (slices.length > 1) {
@@ -7266,6 +7270,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             sentenceTargets: _sentenceTranslations[translationKey],
             streaming: isStreaming,
             mergeMode: _translationOptions.sentenceMergeMode,
+            activeTerms: _bookGlossaryTerms,
+            glossaryVersion: _glossaryVersion,
           )
         : null;
 
@@ -7561,6 +7567,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             style: base,
             maxWidth: maxWidth,
             textAlign: align,
+            textScaler: MediaQuery.textScalerOf(context),
             firstLineIndentEm: effectiveIndentEm,
             boldFontWeight: _typography.effectiveBoldFontWeight,
             boldFontVariations: _typography.effectiveBoldFontVariations,
@@ -7624,6 +7631,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             style: base,
             maxWidth: maxWidth,
             textAlign: align,
+            textScaler: MediaQuery.textScalerOf(context),
             firstLineIndentEm: effectiveIndentEm,
             inlines: effectiveInlines,
             boldFontWeight: _typography.effectiveBoldFontWeight,
@@ -7772,6 +7780,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       candidateText: candidateFull,
       style: measureStyle,
       maxWidth: cellWidth,
+      textScaler: MediaQuery.textScalerOf(context),
     );
     final hasHyphens = displayFull != plain;
     if (range != null && range.end <= range.start) {
@@ -8277,7 +8286,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       style: style,
       maxWidth: maxWidth,
       textAlign: _alignForBlock(block),
+      textScaler: mounted
+          ? MediaQuery.textScalerOf(context)
+          : TextScaler.noScaling,
       firstLineIndentEm: _indentEmForBlock(block),
+      inlines: block.inlines,
       boldFontWeight: _typography.effectiveBoldFontWeight,
       boldFontVariations: _typography.effectiveBoldFontVariations,
       preserveFirstLetterStyle: _preserveFirstLetterStyle,
@@ -8619,6 +8632,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       sentenceMergeMode: _translationOptions.sentenceMergeMode,
       sentenceTranslations: sentenceTranslations,
       carryoverTranslations: carryoverTranslations,
+      activeTerms: _bookGlossaryTerms,
+      textScaler: mounted
+          ? MediaQuery.textScalerOf(context)
+          : TextScaler.noScaling,
     );
   }
 
@@ -8900,6 +8917,32 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 style: resolvedStyle.copyWith(
                   fontSize: (resolvedStyle.fontSize ?? 14) * 0.82,
                   color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          if (_advancedMode &&
+              widget.translationService.debugLog.hasRecordsForBlock(
+                translationKey,
+              ))
+            Align(
+              alignment: Alignment.centerRight,
+              child: IconButton(
+                tooltip: '查看本块翻译调试记录',
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 24),
+                icon: Icon(
+                  Icons.bug_report_outlined,
+                  size: 15,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => TranslationDebugLogPage(
+                      debugLog: widget.translationService.debugLog,
+                      initialBlockKey: translationKey,
+                    ),
+                  ),
                 ),
               ),
             ),

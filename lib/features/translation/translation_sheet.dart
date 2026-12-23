@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/shelf_book.dart';
 import '../../data/services/translation_service.dart';
+import '../../domain/translation/translation_debug_log.dart';
 import '../../domain/translation/translation_result.dart';
+import '../settings/translation_debug_log_page.dart';
 
 class TranslationSheet extends StatefulWidget {
   const TranslationSheet({
@@ -170,6 +172,8 @@ class _TranslationSheetState extends State<TranslationSheet> {
                     return _TranslationCard(
                       index: index,
                       result: _results[index],
+                      debugLog: widget.service.debugLog,
+                      blockKey: widget.cfiStart,
                     );
                   },
                 ),
@@ -202,10 +206,17 @@ class _TranslationSheetState extends State<TranslationSheet> {
 }
 
 class _TranslationCard extends StatelessWidget {
-  const _TranslationCard({required this.index, required this.result});
+  const _TranslationCard({
+    required this.index,
+    required this.result,
+    required this.debugLog,
+    this.blockKey,
+  });
 
   final int index;
   final TranslationBlockResult result;
+  final TranslationDebugLog debugLog;
+  final String? blockKey;
 
   @override
   Widget build(BuildContext context) {
@@ -227,6 +238,21 @@ class _TranslationCard extends StatelessWidget {
                   const Chip(
                     visualDensity: VisualDensity.compact,
                     label: Text('缓存'),
+                  ),
+                const Spacer(),
+                if (!debugLog.isEmpty)
+                  IconButton(
+                    tooltip: '查看调试记录',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.bug_report_outlined, size: 18),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => TranslationDebugLogPage(
+                          debugLog: debugLog,
+                          initialBlockKey: blockKey,
+                        ),
+                      ),
+                    ),
                   ),
               ],
             ),

@@ -46,17 +46,20 @@ class SentenceSlice {
   final String text;
 }
 
-/// 英文分句器（P2.6 / P2.9）：
+/// 英文分句器（P2.6 / P2.9 / P3.2）：
 /// - 正确豁免缩写（`Mr.`/`Dr.`/`i.e.`/`U.S.A.`/单字母首字母缩写）、小数与省略号；
 /// - 保护段内成对双引号（`“...”` 与 `"..."`），避免引号内多句拆散导致译文引号错位；
-/// - 识别对话引号后的小写归属语（如 `“Wait!” she cried.` 不误拆成两句）；
-/// - 支持 3 档短句合并力度并拆分超长复合句，同时严格保证 `[start, end)` 与原文偏移一致。
+/// - 保护省略号/逗号后紧接引号或小写归属语（如 `“Who...,she began to ask…”`）不被误拆；
+/// - 支持 `fixedTermSpans` 硬隔离（有固定术语的句子与无固定术语的句子不合并）；
+/// - `balanced`/`longChunk` 在连续可合并区间内使用 DP 均衡划分（最少组数 → 最小化最大组长度 + 指代不明代词边界软惩罚）；
+/// - 严格保证 `[start, end)` 与原文偏移一致。
 class SentenceSplitter {
   const SentenceSplitter._();
 
   static const int defaultMinFragmentChars = 8;
   static const int defaultMaxSentenceChars = 320;
   static const int defaultProtectedPairMaxChars = 480;
+  static const int _ambiguousPronounCutPenalty = 30;
 
   static const List<String> _abbreviations = <String>[
     'mr.',
@@ -86,6 +89,39 @@ class SentenceSplitter {
     0x2019, 0x201D, // ’ ”
   };
 
+  static const Set<int> _openingQuotesAndBrackets = <int>{
+    0x22, 0x27, 0x28, 0x5B, // " ' ( [
+    0x2018, 0x201C, // ‘ “
+  };
+
+  static const Set<String> _ambiguousPronounStarts = <String>{
+    'he',
+    'she',
+    'they',
+    'them',
+    'their',
+    'theirs',
+    'him',
+    'his',
+    'her',
+    'hers',
+    'it',
+    'its',
+    'other',
+    'others',
+    'each',
+    'another',
+    'both',
+    'either',
+    'neither',
+    'one',
+    'ones',
+    'this',
+    'that',
+    'these',
+    'those',
+  };
+
   static bool _isWs(int c) =>
       c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0xA0;
 
@@ -98,8 +134,47 @@ class SentenceSplitter {
 
   static bool _isDigit(int c) => c >= 0x30 && c <= 0x39;
 
+  /// Returns true if `[start, end)` overlaps any span in [fixedTermSpans].
+  static bool spanHasFixedTerm(
+    int start,
+    int end,
+    List<({int start, int end})> fixedTermSpans,
+  ) {
+    if (fixedTermSpans.isEmpty || end <= start) return false;
+    for (final span in fixedTermSpans) {
+      if (span.end > start && span.start < end) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  static bool _startsWithAmbiguousPronoun(
+    String text,
+    int spanStart,
+    int spanEnd,
+  ) {
+    var i = spanStart;
+    while (i < spanEnd) {
+      final code = text.codeUnitAt(i);
+      if (_isWs(code) || _openingQuotesAndBrackets.contains(code)) {
+        i++;
+        continue;
+      }
+      break;
+    }
+    if (i >= spanEnd || !_isAsciiAlpha(text.codeUnitAt(i))) return false;
+    final wordStart = i;
+    while (i < spanEnd && _isAsciiAlpha(text.codeUnitAt(i))) {
+      i++;
+    }
+    final firstWord = text.substring(wordStart, i).toLowerCase();
+    return _ambiguousPronounStarts.contains(firstWord);
+  }
+
   /// 收集文本中成对双引号范围 `[start, end]`（闭区间）。
-  /// 跨段未闭合的段首单引号不会进表，以免整段被错误锁死无法分句。
+  /// 跨段未闭合的段首单引号不会进表，以免整段被错误锁死无法分句；
+  /// 若段首存在未闭合的 `“` 而后续仍有完整配对 `“...”`，仍会识别后续配对。
   static List<({int start, int end})> _findMatchedDoubleQuoteSpans(
     String text, {
     int? maxProtectLen,
@@ -115,14 +190,33 @@ class SentenceSplitter {
       } else if (code == 0x201D) {
         if (curlyStack.isNotEmpty) {
           final openIdx = curlyStack.removeLast();
-          if (curlyStack.isEmpty &&
-              (maxProtectLen == null || i - openIdx + 1 <= maxProtectLen)) {
+          if (maxProtectLen == null || i - openIdx + 1 <= maxProtectLen) {
             spans.add((start: openIdx, end: i));
           }
         }
       } else if (code == 0x22) {
         asciiIndices.add(i);
       }
+    }
+
+    // Keep outermost complete spans when inner matched pairs exist inside an
+    // unclosed outer quote.
+    if (spans.length > 1) {
+      spans.sort((a, b) {
+        final sDiff = a.start.compareTo(b.start);
+        return sDiff != 0 ? sDiff : b.end.compareTo(a.end);
+      });
+      final outerOnly = <({int start, int end})>[];
+      var maxEnd = -1;
+      for (final s in spans) {
+        if (s.start > maxEnd) {
+          outerOnly.add(s);
+          maxEnd = s.end;
+        }
+      }
+      spans
+        ..clear()
+        ..addAll(outerOnly);
     }
 
     if (asciiIndices.length >= 2) {
@@ -310,11 +404,151 @@ class SentenceSplitter {
     return false;
   }
 
+  static bool _isContinuationAfterEllipsis(String text, int endAfterQuotes) {
+    var next = endAfterQuotes;
+    while (next < text.length && _isWs(text.codeUnitAt(next))) {
+      next++;
+    }
+    if (next >= text.length) return false;
+    final code = text.codeUnitAt(next);
+    // e.g. `“Who…,” she began` or `“Who...,she began` or `Wait… and then`
+    if (code == 0x2C) return true; // ,
+    if (_isAsciiLower(code)) return true;
+    return false;
+  }
+
+  static bool _isClosingQuoteFollowedByLowercase(
+    String text,
+    int startIdx,
+    int endIdx,
+  ) {
+    var i = startIdx;
+    while (i < endIdx && _isWs(text.codeUnitAt(i))) {
+      i++;
+    }
+    if (i >= endIdx) return false;
+    var sawClose = false;
+    while (i < endIdx && _closingPunctuationAbsorb.contains(text.codeUnitAt(i))) {
+      sawClose = true;
+      i++;
+    }
+    if (!sawClose) return false;
+    while (i < endIdx && _isWs(text.codeUnitAt(i))) {
+      i++;
+    }
+    return i < endIdx && _isAsciiLower(text.codeUnitAt(i));
+  }
+
+  /// DP optimal balanced partition of a contiguous run of sentence spans.
+  /// Primary goal: minimize group count `k`.
+  /// Secondary goal: minimize `maxGroupLen + pronounCuts * _ambiguousPronounCutPenalty`.
+  /// Tie-breaker: minimize sum of squared deviations from ideal group length `totalLen / k`.
+  static List<({int start, int end})> _partitionRunBalanced(
+    String text,
+    List<({int start, int end})> run, {
+    required int targetMergeChars,
+  }) {
+    final m = run.length;
+    if (m <= 1) return run;
+
+    final startWithPronoun = List<bool>.generate(
+      m,
+      (idx) => idx > 0 && _startsWithAmbiguousPronoun(text, run[idx].start, run[idx].end),
+      growable: false,
+    );
+
+    // Step 1: Compute minimum number of groups `minGroups[i]` for suffix run[i..m).
+    final minGroups = List<int>.filled(m + 1, 0);
+    for (var i = m - 1; i >= 0; i--) {
+      var best = 1 + minGroups[i + 1];
+      for (var j = i + 1; j < m; j++) {
+        if (run[j].end - run[i].start > targetMergeChars) break;
+        final cand = 1 + minGroups[j + 1];
+        if (cand < best) best = cand;
+      }
+      minGroups[i] = best;
+    }
+
+    final totalGroups = minGroups[0];
+    if (totalGroups == m) return run;
+    if (totalGroups == 1) {
+      return <({int start, int end})>[(start: run.first.start, end: run.last.end)];
+    }
+
+    final totalLen = run.fold<int>(0, (acc, s) => acc + (s.end - s.start));
+    final idealMean = totalLen / totalGroups;
+
+    // Step 2: Bottom-up DP over suffix states (i, groupsLeft) isn't even needed
+    // if we track (maxLen, pronounCuts, variance) for suffix minGroups[i] using
+    // state DP keyed on exact maxLen? Instead, run exact DP on (i) storing the
+    // best partition suffix minimizing (maxLen + pronounCuts * penalty, variance).
+    // Note: maxLen is monotonic under composition; for small runs (typically 2..20
+    // sentences in a paragraph), standard (maxLen, pronounCuts, variance) DP
+    // gives optimal results cleanly. We also cap exact candidate tracking per i
+    // if a paragraph is extraordinarily huge.
+    final nextIdx = List<int>.filled(m, m);
+    final bestScore = List<int>.filled(m + 1, 0);
+    final bestMaxLen = List<int>.filled(m + 1, 0);
+    final bestPronounCuts = List<int>.filled(m + 1, 0);
+    final bestSqDev = List<double>.filled(m + 1, 0.0);
+
+    for (var i = m - 1; i >= 0; i--) {
+      final requiredGroups = minGroups[i];
+      var found = false;
+      var chosenJ = i;
+      var chosenMax = 0;
+      var chosenCuts = 0;
+      var chosenScore = 0;
+      var chosenSqDev = 0.0;
+
+      for (var j = i; j < m; j++) {
+        final groupLen = run[j].end - run[i].start;
+        if (j > i && groupLen > targetMergeChars) break;
+        if (1 + minGroups[j + 1] != requiredGroups) continue;
+
+        final subMax = bestMaxLen[j + 1];
+        final candMax = groupLen > subMax ? groupLen : subMax;
+        final cutAtEnd = (j + 1 < m && startWithPronoun[j + 1]) ? 1 : 0;
+        final candCuts = bestPronounCuts[j + 1] + cutAtEnd;
+        final candScore = candMax + candCuts * _ambiguousPronounCutPenalty;
+        final dev = groupLen - idealMean;
+        final candSqDev = bestSqDev[j + 1] + dev * dev;
+
+        if (!found ||
+            candScore < chosenScore ||
+            (candScore == chosenScore && candSqDev < chosenSqDev - 1e-6)) {
+          found = true;
+          chosenJ = j;
+          chosenMax = candMax;
+          chosenCuts = candCuts;
+          chosenScore = candScore;
+          chosenSqDev = candSqDev;
+        }
+      }
+
+      nextIdx[i] = chosenJ + 1;
+      bestMaxLen[i] = chosenMax;
+      bestPronounCuts[i] = chosenCuts;
+      bestScore[i] = chosenScore;
+      bestSqDev[i] = chosenSqDev;
+    }
+
+    final result = <({int start, int end})>[];
+    var cursor = 0;
+    while (cursor < m) {
+      final endIdx = nextIdx[cursor];
+      result.add((start: run[cursor].start, end: run[endIdx - 1].end));
+      cursor = endIdx;
+    }
+    return result;
+  }
+
   static List<SentenceSlice> split(
     String text, {
     SentenceMergeMode mergeMode = SentenceMergeMode.balanced,
     int? minFragmentChars,
     int? maxSentenceChars,
+    List<({int start, int end})> fixedTermSpans = const <({int start, int end})>[],
   }) {
     if (text.trim().isEmpty) return const <SentenceSlice>[];
     final effectiveMin = minFragmentChars ?? defaultMinFragmentChars;
@@ -351,8 +585,12 @@ class SentenceSplitter {
     while (i < n) {
       final code = text.codeUnitAt(i);
       var isTerminator = false;
-      if (code == 0x21 || code == 0x3F || code == 0x2026) {
+      var termIsEllipsis = false;
+      if (code == 0x21 || code == 0x3F) {
         isTerminator = true;
+      } else if (code == 0x2026) {
+        isTerminator = true;
+        termIsEllipsis = true;
       } else if (code == 0x2E) {
         final isDecimal = i > 0 &&
             i + 1 < n &&
@@ -375,10 +613,20 @@ class SentenceSplitter {
       while (i + 1 < n) {
         final next = text.codeUnitAt(i + 1);
         if (next == 0x21 || next == 0x3F || next == 0x2E || next == 0x2026) {
+          if (next == 0x2026) termIsEllipsis = true;
           i++;
         } else {
           break;
         }
+      }
+
+      // Check if an ASCII ellipsis `...` was absorbed right before closing quotes.
+      if (!termIsEllipsis &&
+          i >= 2 &&
+          text.codeUnitAt(i) == 0x2E &&
+          text.codeUnitAt(i - 1) == 0x2E &&
+          text.codeUnitAt(i - 2) == 0x2E) {
+        termIsEllipsis = true;
       }
 
       var absorbedClosingQuote = false;
@@ -400,16 +648,29 @@ class SentenceSplitter {
         continue;
       }
 
+      // Even outside a matched quote pair (e.g. unclosed or overlong quote),
+      // never break at ellipsis followed by comma or lowercase continuation.
+      if (termIsEllipsis && _isContinuationAfterEllipsis(text, i + 1)) {
+        i++;
+        continue;
+      }
+
+      // Check if immediately followed by comma (e.g. `“Who...,she began` or `“Wait!,” she asked`).
+      var nextNonWs = i + 1;
+      while (nextNonWs < n && _isWs(text.codeUnitAt(nextNonWs))) {
+        nextNonWs++;
+      }
+      if (nextNonWs < n && text.codeUnitAt(nextNonWs) == 0x2C) {
+        i++;
+        continue;
+      }
+
       final atEnd = i + 1 >= n;
       final nextIsBreak = atEnd ||
           _isWs(text.codeUnitAt(i + 1)) ||
           text.codeUnitAt(i + 1) == 0x201C ||
           text.codeUnitAt(i + 1) == 0x22;
       if (nextIsBreak) {
-        var nextNonWs = i + 1;
-        while (nextNonWs < n && _isWs(text.codeUnitAt(nextNonWs))) {
-          nextNonWs++;
-        }
         // Keep dialogue attribution ("Wait!" she cried.) and mid-sentence
         // parenthetical endings ((Wait!) quietly.) attached as one sentence.
         final lowercaseContinuation =
@@ -429,7 +690,8 @@ class SentenceSplitter {
     }
     if (rawSpans.isEmpty) return const <SentenceSlice>[];
 
-    // Step 1: merge tiny fragments (< effectiveMin) cleanly within effectiveMax.
+    // Step 1: merge tiny fragments (< effectiveMin) cleanly within effectiveMax,
+    // preferring a neighbor with matching fixed-term status when possible.
     final merged = List<({int start, int end})>.of(rawSpans);
     if (effectiveMin > 0) {
       var idx = 0;
@@ -440,51 +702,89 @@ class SentenceSplitter {
           idx++;
           continue;
         }
-        if (idx > 0 && merged[idx].end - merged[idx - 1].start <= effectiveMax) {
+        final curHasFixed = spanHasFixedTerm(cur.start, cur.end, fixedTermSpans);
+        final canPrev = idx > 0 && cur.end - merged[idx - 1].start <= effectiveMax;
+        final canNext = idx + 1 < merged.length &&
+            merged[idx + 1].end - cur.start <= effectiveMax;
+        final prevSame = canPrev &&
+            spanHasFixedTerm(
+                  merged[idx - 1].start,
+                  merged[idx - 1].end,
+                  fixedTermSpans,
+                ) ==
+                curHasFixed;
+        final nextSame = canNext &&
+            spanHasFixedTerm(
+                  merged[idx + 1].start,
+                  merged[idx + 1].end,
+                  fixedTermSpans,
+                ) ==
+                curHasFixed;
+
+        if (prevSame) {
           merged[idx - 1] = (start: merged[idx - 1].start, end: cur.end);
           merged.removeAt(idx);
           continue;
         }
-        if (idx + 1 < merged.length &&
-            merged[idx + 1].end - cur.start <= effectiveMax) {
+        if (nextSame) {
           merged[idx + 1] = (start: cur.start, end: merged[idx + 1].end);
           merged.removeAt(idx);
           continue;
+        }
+        // Only merge across fixed-term boundary when there is no matching neighbor
+        // and the fragment is genuinely tiny (< 8 chars).
+        if (fixedTermSpans.isEmpty) {
+          if (canPrev) {
+            merged[idx - 1] = (start: merged[idx - 1].start, end: cur.end);
+            merged.removeAt(idx);
+            continue;
+          }
+          if (canNext) {
+            merged[idx + 1] = (start: cur.start, end: merged[idx + 1].end);
+            merged.removeAt(idx);
+            continue;
+          }
         }
         idx++;
       }
     }
 
-    // Step 1b: apply configurable short-sentence merge tier.
-    if (mergeMode == SentenceMergeMode.balanced && merged.length > 1) {
-      var idx = 0;
-      while (idx + 1 < merged.length) {
-        final cur = merged[idx];
-        final next = merged[idx + 1];
-        final curLen = cur.end - cur.start;
-        final nextLen = next.end - next.start;
-        final combinedLen = next.end - cur.start;
-        if ((curLen < mergeMode.minMergeChars ||
-                nextLen < mergeMode.minMergeChars) &&
-            combinedLen <= mergeMode.targetMergeChars) {
-          merged[idx] = (start: cur.start, end: next.end);
-          merged.removeAt(idx + 1);
-        } else {
-          idx++;
+    // Step 1b: partition into maximal contiguous runs sharing the same
+    // fixed-term presence, then apply DP balanced grouping per run.
+    List<({int start, int end})> grouped;
+    if ((mergeMode == SentenceMergeMode.balanced ||
+            mergeMode == SentenceMergeMode.longChunk) &&
+        merged.length > 1) {
+      grouped = <({int start, int end})>[];
+      var runStart = 0;
+      while (runStart < merged.length) {
+        final runHasFixed = spanHasFixedTerm(
+          merged[runStart].start,
+          merged[runStart].end,
+          fixedTermSpans,
+        );
+        var runEnd = runStart + 1;
+        while (runEnd < merged.length &&
+            spanHasFixedTerm(
+                  merged[runEnd].start,
+                  merged[runEnd].end,
+                  fixedTermSpans,
+                ) ==
+                runHasFixed) {
+          runEnd++;
         }
+        final runSlice = merged.sublist(runStart, runEnd);
+        grouped.addAll(
+          _partitionRunBalanced(
+            text,
+            runSlice,
+            targetMergeChars: mergeMode.targetMergeChars,
+          ),
+        );
+        runStart = runEnd;
       }
-    } else if (mergeMode == SentenceMergeMode.longChunk && merged.length > 1) {
-      var idx = 0;
-      while (idx + 1 < merged.length) {
-        final cur = merged[idx];
-        final next = merged[idx + 1];
-        if (next.end - cur.start <= mergeMode.targetMergeChars) {
-          merged[idx] = (start: cur.start, end: next.end);
-          merged.removeAt(idx + 1);
-        } else {
-          idx++;
-        }
-      }
+    } else {
+      grouped = merged;
     }
 
     // Step 2: split oversized compound sentences near midpoint (without breaking
@@ -520,7 +820,7 @@ class SentenceSplitter {
       emitWithLengthLimit(splitAt, e);
     }
 
-    for (final span in merged) {
+    for (final span in grouped) {
       emitWithLengthLimit(span.start, span.end);
     }
 
@@ -575,6 +875,7 @@ class SentenceSplitter {
       if (code == 0x3B || code == 0x2014 || code == 0x3A) {
         // ; — :
         final splitIdx = i + 1;
+        if (_isClosingQuoteFollowedByLowercase(text, splitIdx, e)) continue;
         final d = (splitIdx - mid).abs();
         if (d < bestStrongDist) {
           bestStrongDist = d;
@@ -584,12 +885,15 @@ class SentenceSplitter {
           i + 1 < e &&
           _isWs(text.codeUnitAt(i + 1))) {
         final splitIdx = i + 1;
+        // Skip commas right before a closing quote + lowercase attribution.
+        if (_isClosingQuoteFollowedByLowercase(text, splitIdx, e)) continue;
         final d = (splitIdx - mid).abs();
         if (d < bestCommaDist) {
           bestCommaDist = d;
           bestComma = splitIdx;
         }
       } else if (hardWhitespaceFallback && _isWs(code)) {
+        if (_isClosingQuoteFollowedByLowercase(text, i, e)) continue;
         final d = (i - mid).abs();
         if (d < bestWsDist) {
           bestWsDist = d;

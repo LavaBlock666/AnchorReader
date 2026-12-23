@@ -901,8 +901,16 @@ List<SentenceInterleaveItem>? resolveSentenceInterleaveItems({
   List<String>? sentenceTargets,
   bool streaming = false,
   SentenceMergeMode mergeMode = SentenceMergeMode.balanced,
+  List<GlossaryTerm> activeTerms = const <GlossaryTerm>[],
 }) {
-  final enSents = SentenceSplitter.split(sourceText, mergeMode: mergeMode);
+  final fixedSpans = activeTerms.isEmpty
+      ? const <({int start, int end})>[]
+      : fixedTermSpansForText(sourceText, activeTerms);
+  final enSents = SentenceSplitter.split(
+    sourceText,
+    mergeMode: mergeMode,
+    fixedTermSpans: fixedSpans,
+  );
   if (enSents.length < 2) return null;
 
   if (sentenceTargets != null && sentenceTargets.isNotEmpty) {
@@ -1183,12 +1191,14 @@ class TranslationRenderCache {
     List<String>? sentenceTargets,
     bool streaming = false,
     SentenceMergeMode mergeMode = SentenceMergeMode.balanced,
+    List<GlossaryTerm> activeTerms = const <GlossaryTerm>[],
+    int glossaryVersion = 0,
   }) {
     final targetsSig = sentenceTargets == null
         ? 'null'
         : '${sentenceTargets.length}:${sentenceTargets.join('\u0001').hashCode}';
     final key =
-        '$blockKey|$streaming|${mergeMode.id}|${sourceText.hashCode}|${fullTranslation.hashCode}|$targetsSig';
+        '$blockKey|$streaming|${mergeMode.id}|$glossaryVersion|${sourceText.hashCode}|${fullTranslation.hashCode}|$targetsSig';
     if (_interleaveCache.containsKey(key)) {
       final hit = _interleaveCache.remove(key);
       _interleaveCache[key] = hit;
@@ -1200,6 +1210,7 @@ class TranslationRenderCache {
       sentenceTargets: sentenceTargets,
       streaming: streaming,
       mergeMode: mergeMode,
+      activeTerms: activeTerms,
     );
     _interleaveCache[key] = computed;
     while (_interleaveCache.length > maxInterleaveEntries) {
