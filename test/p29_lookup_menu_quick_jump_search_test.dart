@@ -323,7 +323,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('翻译'));
+      await tester.tap(find.text('通用'));
       await tester.pumpAndSettle();
 
       expect(find.text('查词窗口设置'), findsOneWidget);
@@ -1078,6 +1078,8 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('通用'));
       await tester.pumpAndSettle();
 
       expect(find.text('导出全部应用数据（ZIP）'), findsNothing);

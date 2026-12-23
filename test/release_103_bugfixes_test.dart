@@ -313,6 +313,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        await tester.tap(find.byTooltip('书架管理'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('管理标签'));
         await tester.pumpAndSettle();
         await tester.enterText(

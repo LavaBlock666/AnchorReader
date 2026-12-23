@@ -23,23 +23,169 @@ import '../favorites/lookup_menu_settings_page.dart';
 import 'font_picker_widgets.dart';
 import 'prompt_template_editor_page.dart';
 
-/// 阅读器设置与主页设置共用的三分段切换栏：「阅读」「布局」「翻译」。
+/// 阅读器设置与主页设置共用的分段切换栏。
+/// - 书内快捷设置默认使用 3 分栏：`阅读 / 排版 / 翻译`；
+/// - 全局设置页传入 4 分栏：`阅读 / 排版 / 翻译 / 通用`。
 class ReaderSettingsSegmentedBar extends StatelessWidget {
   const ReaderSettingsSegmentedBar({
     super.key,
     required this.selected,
     required this.onChanged,
+    this.labels = const ['阅读', '排版', '翻译'],
   });
 
   final int selected;
   final ValueChanged<int> onChanged;
+  final List<String> labels;
 
   @override
   Widget build(BuildContext context) {
     return AppSectionTabBar(
-      labels: const ['阅读', '布局', '翻译'],
+      labels: labels,
       selectedIndex: selected,
       onChanged: onChanged,
+    );
+  }
+}
+
+/// 可复用的正文字体、字号、字重与本地字体管理区。
+class ReaderBodyFontSection extends StatefulWidget {
+  const ReaderBodyFontSection({
+    super.key,
+    required this.uiFontId,
+    required this.typography,
+    required this.onTypographyChanged,
+    required this.fontSize,
+    required this.onFontSizeChanged,
+    this.customFonts = const <CustomFontEntry>[],
+    this.onManageCustomFonts,
+    this.showHeader = false,
+  });
+
+  final String uiFontId;
+  final TypographySettings typography;
+  final ValueChanged<TypographySettings> onTypographyChanged;
+  final double fontSize;
+  final ValueChanged<double> onFontSizeChanged;
+  final List<CustomFontEntry> customFonts;
+  final VoidCallback? onManageCustomFonts;
+  final bool showHeader;
+
+  @override
+  State<ReaderBodyFontSection> createState() => _ReaderBodyFontSectionState();
+}
+
+class _ReaderBodyFontSectionState extends State<ReaderBodyFontSection> {
+  late double _draftFontSize;
+  int? _draftFontWeight;
+
+  @override
+  void initState() {
+    super.initState();
+    _draftFontSize = widget.fontSize
+        .clamp(BookRepository.minFontSize, BookRepository.maxFontSize)
+        .toDouble();
+  }
+
+  @override
+  void didUpdateWidget(ReaderBodyFontSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.fontSize != widget.fontSize) {
+      _draftFontSize = widget.fontSize
+          .clamp(BookRepository.minFontSize, BookRepository.maxFontSize)
+          .toDouble();
+    }
+    if (oldWidget.typography.fontWeight != widget.typography.fontWeight ||
+        oldWidget.typography.fontId != widget.typography.fontId ||
+        oldWidget.uiFontId != widget.uiFontId) {
+      _draftFontWeight = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final effectiveBodyFontId = AppFontCatalog.resolveEffectiveBodyFontId(
+      widget.typography.fontId,
+      widget.uiFontId,
+    );
+    final supportsWeight = AppFontCatalog.supportsFontWeightForId(
+      effectiveBodyFontId,
+      widget.customFonts,
+    );
+    final (minWeight, maxWeight) = AppFontCatalog.weightBoundsForId(
+      effectiveBodyFontId,
+      widget.customFonts,
+    );
+    final activeWeight = (_draftFontWeight ?? widget.typography.fontWeight)
+        .clamp(minWeight, maxWeight);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (widget.showHeader) const SettingsSectionHeader('正文字体', showTopDivider: false),
+        FontPickerDropdownRow(
+          label: '正文字体',
+          tier: FontPickerTier.body,
+          value: widget.typography.fontId,
+          customFonts: widget.customFonts,
+          onChanged: (value) => widget.onTypographyChanged(
+            widget.typography.copyWith(fontId: value),
+          ),
+        ),
+        if (widget.onManageCustomFonts != null)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: widget.onManageCustomFonts,
+              icon: const Icon(Icons.font_download_outlined, size: 16),
+              label: Text(
+                widget.customFonts.isEmpty
+                    ? '导入本地字体…'
+                    : '管理本地字体（${widget.customFonts.length}）',
+              ),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+            ),
+          ),
+        const SizedBox(height: 8),
+        Text('字号：${_draftFontSize.round()}'),
+        Slider(
+          value: _draftFontSize,
+          min: BookRepository.minFontSize,
+          max: BookRepository.maxFontSize,
+          divisions: (BookRepository.maxFontSize - BookRepository.minFontSize)
+              .round(),
+          onChanged: (value) =>
+              setState(() => _draftFontSize = value.roundToDouble()),
+          onChangeEnd: (value) {
+            final next = value.roundToDouble();
+            setState(() => _draftFontSize = next);
+            widget.onFontSizeChanged(next);
+          },
+        ),
+        if (supportsWeight) ...[
+          Text('字重：$activeWeight'),
+          Slider(
+            value: activeWeight.toDouble(),
+            min: minWeight.toDouble(),
+            max: maxWeight.toDouble(),
+            divisions: ((maxWeight - minWeight) ~/ 100).clamp(1, 10),
+            onChanged: (value) => setState(
+              () => _draftFontWeight = (value / 100).round() * 100,
+            ),
+            onChangeEnd: (value) {
+              final next = ((value / 100).round() * 100)
+                  .clamp(minWeight, maxWeight);
+              setState(() => _draftFontWeight = null);
+              widget.onTypographyChanged(
+                widget.typography.copyWith(fontWeight: next),
+              );
+            },
+          ),
+        ],
+      ],
     );
   }
 }
@@ -175,6 +321,7 @@ class ReaderReadingSettingsSection extends StatefulWidget {
     this.onSuppressShortLinksChanged,
     this.defaultHighlightColor = HighlightColor.amber,
     this.onDefaultHighlightColorChanged,
+    this.showBodyFontControls = true,
   });
 
   final String themeId;
@@ -216,6 +363,7 @@ class ReaderReadingSettingsSection extends StatefulWidget {
   final ValueChanged<bool>? onSuppressShortLinksChanged;
   final HighlightColor defaultHighlightColor;
   final ValueChanged<HighlightColor>? onDefaultHighlightColorChanged;
+  final bool showBodyFontControls;
 
   @override
   State<ReaderReadingSettingsSection> createState() =>
@@ -350,67 +498,69 @@ class _ReaderReadingSettingsSectionState
             customFonts: widget.customFonts,
             onChanged: widget.onUiFontChanged!,
           ),
-        FontPickerDropdownRow(
-          label: '正文字体',
-          tier: FontPickerTier.body,
-          value: widget.typography.fontId,
-          customFonts: widget.customFonts,
-          onChanged: (value) => widget.onTypographyChanged(
-            widget.typography.copyWith(fontId: value),
-          ),
-        ),
-        if (widget.onManageCustomFonts != null)
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: widget.onManageCustomFonts,
-              icon: const Icon(Icons.font_download_outlined, size: 16),
-              label: Text(
-                widget.customFonts.isEmpty
-                    ? '导入本地字体…'
-                    : '管理本地字体（${widget.customFonts.length}）',
-              ),
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-              ),
+        if (widget.showBodyFontControls) ...[
+          FontPickerDropdownRow(
+            label: '正文字体',
+            tier: FontPickerTier.body,
+            value: widget.typography.fontId,
+            customFonts: widget.customFonts,
+            onChanged: (value) => widget.onTypographyChanged(
+              widget.typography.copyWith(fontId: value),
             ),
           ),
-        const SizedBox(height: 8),
-        Text('字号：${_draftFontSize.round()}'),
-        Slider(
-          value: _draftFontSize,
-          min: BookRepository.minFontSize,
-          max: BookRepository.maxFontSize,
-          divisions: (BookRepository.maxFontSize - BookRepository.minFontSize)
-              .round(),
-          onChanged: (value) =>
-              setState(() => _draftFontSize = value.roundToDouble()),
-          onChangeEnd: (value) {
-            final next = value.roundToDouble();
-            setState(() => _draftFontSize = next);
-            widget.onFontSizeChanged(next);
-          },
-        ),
-        if (supportsWeight) ...[
-          Text('字重：$activeWeight'),
+          if (widget.onManageCustomFonts != null)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: widget.onManageCustomFonts,
+                icon: const Icon(Icons.font_download_outlined, size: 16),
+                label: Text(
+                  widget.customFonts.isEmpty
+                      ? '导入本地字体…'
+                      : '管理本地字体（${widget.customFonts.length}）',
+                ),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+              ),
+            ),
+          const SizedBox(height: 8),
+          Text('字号：${_draftFontSize.round()}'),
           Slider(
-            value: activeWeight.toDouble(),
-            min: minWeight.toDouble(),
-            max: maxWeight.toDouble(),
-            divisions: ((maxWeight - minWeight) ~/ 100).clamp(1, 10),
-            onChanged: (value) => setState(
-              () => _draftFontWeight = (value / 100).round() * 100,
-            ),
+            value: _draftFontSize,
+            min: BookRepository.minFontSize,
+            max: BookRepository.maxFontSize,
+            divisions: (BookRepository.maxFontSize - BookRepository.minFontSize)
+                .round(),
+            onChanged: (value) =>
+                setState(() => _draftFontSize = value.roundToDouble()),
             onChangeEnd: (value) {
-              final next = ((value / 100).round() * 100)
-                  .clamp(minWeight, maxWeight);
-              setState(() => _draftFontWeight = null);
-              widget.onTypographyChanged(
-                widget.typography.copyWith(fontWeight: next),
-              );
+              final next = value.roundToDouble();
+              setState(() => _draftFontSize = next);
+              widget.onFontSizeChanged(next);
             },
           ),
+          if (supportsWeight) ...[
+            Text('字重：$activeWeight'),
+            Slider(
+              value: activeWeight.toDouble(),
+              min: minWeight.toDouble(),
+              max: maxWeight.toDouble(),
+              divisions: ((maxWeight - minWeight) ~/ 100).clamp(1, 10),
+              onChanged: (value) => setState(
+                () => _draftFontWeight = (value / 100).round() * 100,
+              ),
+              onChangeEnd: (value) {
+                final next = ((value / 100).round() * 100)
+                    .clamp(minWeight, maxWeight);
+                setState(() => _draftFontWeight = null);
+                widget.onTypographyChanged(
+                  widget.typography.copyWith(fontWeight: next),
+                );
+              },
+            ),
+          ],
         ],
         Text(
           '亮度：${_draftBrightness < 0 ? '跟随系统' : '${(_draftBrightness * 100).round()}%'}',
@@ -625,6 +775,8 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
     this.onOpenWorldbook,
     this.onClearBookCache,
     this.activeModelKey = TranslationOptionsConfig.defaultModelKey,
+    this.showModeAndRange = true,
+    this.showDisplayAndFormat = true,
   });
 
   final bool translationMode;
@@ -656,6 +808,8 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
   final VoidCallback? onOpenWorldbook;
   final VoidCallback? onClearBookCache;
   final String activeModelKey;
+  final bool showModeAndRange;
+  final bool showDisplayAndFormat;
 
   @override
   State<ReaderTranslationSettingsSection> createState() =>
@@ -767,7 +921,8 @@ class _ReaderTranslationSettingsSectionState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SettingsSectionHeader('模式与范围'),
+        if (widget.showModeAndRange) ...[
+          const SettingsSectionHeader('模式与范围'),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('翻译模式'),
@@ -874,8 +1029,10 @@ class _ReaderTranslationSettingsSectionState
             },
           ),
         ],
-        const SettingsSectionHeader('显示与格式'),
-        const Text('译文样式'),
+        ],
+        if (widget.showDisplayAndFormat) ...[
+          const SettingsSectionHeader('显示与格式'),
+          const Text('译文样式'),
         const SizedBox(height: 6),
         CompactOptionRow<TranslationBlockStyle>(
           items: [
@@ -1055,19 +1212,18 @@ class _ReaderTranslationSettingsSectionState
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('句内局部格式保留'),
-                    subtitle: const Text('注入分隔符保留句中重点词斜体/粗体，异常自动降级纯文本'),
-                    value: widget.translationOptions.preserveInlineFormatTags,
-                    onChanged: widget.onTranslationOptionsChanged == null
-                        ? null
-                        : (value) => widget.onTranslationOptionsChanged!(
-                              widget.translationOptions.copyWith(
-                                preserveInlineFormatTags: value,
-                              ),
-                            ),
-                  ),
+                  if (widget.onTranslationOptionsChanged != null)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('句内局部格式保留'),
+                      subtitle: const Text('注入分隔符保留句中重点词斜体/粗体，异常自动降级纯文本'),
+                      value: widget.translationOptions.preserveInlineFormatTags,
+                      onChanged: (value) => widget.onTranslationOptionsChanged!(
+                        widget.translationOptions.copyWith(
+                          preserveInlineFormatTags: value,
+                        ),
+                      ),
+                    ),
                   const SizedBox(height: 4),
                   const Text('译文斜体样式'),
                   const SizedBox(height: 6),
@@ -1186,36 +1342,34 @@ class _ReaderTranslationSettingsSectionState
                 ],
               ),
             ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('译文块按句展开'),
-            subtitle: const Text('原段落按句拆开后逐句下方显示译文'),
-            value: widget.translationOptions.sentenceInterleaveDisplay,
-            onChanged: widget.onTranslationOptionsChanged == null
-                ? null
-                : (value) => widget.onTranslationOptionsChanged!(
-                      widget.translationOptions.copyWith(
-                        sentenceInterleaveDisplay: value,
-                      ),
-                    ),
-          ),
-          if (widget.translationOptions.sentenceInterleaveDisplay)
-            Padding(
-              padding: const EdgeInsets.only(left: 16),
-              child: SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('点击仅重译单句'),
-                subtitle: const Text('开启后点击某句译文只重译该句，关闭则重译整段'),
-                value: widget.translationOptions.retranslateSingleSentence,
-                onChanged: widget.onTranslationOptionsChanged == null
-                    ? null
-                    : (value) => widget.onTranslationOptionsChanged!(
-                          widget.translationOptions.copyWith(
-                            retranslateSingleSentence: value,
-                          ),
-                        ),
+          if (widget.onTranslationOptionsChanged != null) ...[
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('译文块按句展开'),
+              subtitle: const Text('原段落按句拆开后逐句下方显示译文'),
+              value: widget.translationOptions.sentenceInterleaveDisplay,
+              onChanged: (value) => widget.onTranslationOptionsChanged!(
+                widget.translationOptions.copyWith(
+                  sentenceInterleaveDisplay: value,
+                ),
               ),
             ),
+            if (widget.translationOptions.sentenceInterleaveDisplay)
+              Padding(
+                padding: const EdgeInsets.only(left: 16),
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('点击仅重译单句'),
+                  subtitle: const Text('开启后点击某句译文只重译该句，关闭则重译整段'),
+                  value: widget.translationOptions.retranslateSingleSentence,
+                  onChanged: (value) => widget.onTranslationOptionsChanged!(
+                    widget.translationOptions.copyWith(
+                      retranslateSingleSentence: value,
+                    ),
+                  ),
+                ),
+              ),
+          ],
           const SizedBox(height: 4),
           const Text('译文术语高亮'),
           const SizedBox(height: 6),
@@ -1233,8 +1387,53 @@ class _ReaderTranslationSettingsSectionState
             ),
           ),
         ],
-        if (widget.onTranslationOptionsChanged != null ||
-            widget.onOpenWorldbook != null) ...[
+        ],
+        if (!widget.showDisplayAndFormat &&
+            widget.onTranslationOptionsChanged != null &&
+            widget.translationTypography.inheritSourceFormat)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('句内局部格式保留'),
+            subtitle: const Text('注入分隔符保留句中重点词斜体/粗体，异常自动降级纯文本'),
+            value: widget.translationOptions.preserveInlineFormatTags,
+            onChanged: (value) => widget.onTranslationOptionsChanged!(
+              widget.translationOptions.copyWith(
+                preserveInlineFormatTags: value,
+              ),
+            ),
+          ),
+        if (!widget.showDisplayAndFormat &&
+            widget.onTranslationOptionsChanged != null) ...[
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('译文块按句展开'),
+            subtitle: const Text('原段落按句拆开后逐句下方显示译文'),
+            value: widget.translationOptions.sentenceInterleaveDisplay,
+            onChanged: (value) => widget.onTranslationOptionsChanged!(
+              widget.translationOptions.copyWith(
+                sentenceInterleaveDisplay: value,
+              ),
+            ),
+          ),
+          if (widget.translationOptions.sentenceInterleaveDisplay)
+            Padding(
+              padding: const EdgeInsets.only(left: 16),
+              child: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('点击仅重译单句'),
+                subtitle: const Text('开启后点击某句译文只重译该句，关闭则重译整段'),
+                value: widget.translationOptions.retranslateSingleSentence,
+                onChanged: (value) => widget.onTranslationOptionsChanged!(
+                  widget.translationOptions.copyWith(
+                    retranslateSingleSentence: value,
+                  ),
+                ),
+              ),
+            ),
+        ],
+        if (widget.showModeAndRange &&
+            (widget.onTranslationOptionsChanged != null ||
+                widget.onOpenWorldbook != null)) ...[
           const SettingsSectionHeader('上下文与世界书'),
           if (widget.onTranslationOptionsChanged != null) ...[
             Text('单句术语上限：$_draftMaxTerms 条'),

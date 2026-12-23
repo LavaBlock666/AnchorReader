@@ -19,6 +19,8 @@ import '../../domain/notes/unified_note.dart';
 import '../../domain/reader/font_config.dart';
 import '../../domain/reader/lookup_menu.dart';
 import '../../domain/reader/reader_preferences.dart';
+import '../../domain/reader/translation_block_style.dart';
+import '../../domain/reader/translation_typography.dart';
 import '../../domain/reader/typography_settings.dart';
 import '../../domain/theme/app_theme_config.dart';
 import '../../domain/translation/model_runtime_config.dart';
@@ -41,6 +43,8 @@ class SettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
+  static const List<String> _settingsTabs = <String>['阅读', '排版', '翻译', '通用'];
+
   late Future<ModelStatus> _status;
   late Future<LookupTokenRulesStatus> _tokenRulesStatus;
   late Future<ThermalSnapshot> _thermalStatus;
@@ -274,6 +278,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       body: Column(
         children: [
           ReaderSettingsSegmentedBar(
+            labels: _settingsTabs,
             selected: _section,
             onChanged: (section) => setState(() => _section = section),
           ),
@@ -282,8 +287,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               index: _section,
               children: [
                 _readingPanel(context, prefs),
-                _layoutPanel(context, prefs),
+                _typographyPanel(context, prefs),
                 _translationPanel(context, prefs),
+                _generalPanel(context, prefs),
               ],
             ),
           ),
@@ -298,6 +304,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
       children: [
         ReaderReadingSettingsSection(
+          showBodyFontControls: false,
           themeId: prefs.themeId,
           onThemeChanged: repo.setThemeId,
           customTheme: prefs.customTheme,
@@ -340,147 +347,60 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           defaultHighlightColor: prefs.defaultHighlightColor,
           onDefaultHighlightColorChanged: repo.setDefaultHighlightColor,
         ),
-        const SizedBox(height: 16),
-        Card(
-          child: SwitchListTile(
-            title: const Text('删除术语或取消收藏时保留笔记'),
-            subtitle: const Text('关闭后，删除术语或取消收藏会同步删除对应笔记'),
-            value:
-                (ref.watch(noteDeletePolicyProvider).asData?.value ??
-                    NoteDeletePolicy.keep) ==
-                NoteDeletePolicy.keep,
-            onChanged: (keep) => ref.read(noteRepositoryProvider).setDeletePolicy(
-              keep ? NoteDeletePolicy.keep : NoteDeletePolicy.cascade,
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Card(
-          child: SwitchListTile(
-            title: const Text('高级模式'),
-            subtitle: const Text('开启后在阅读器中显示段落编辑与智能断段修复等高级功能'),
-            value: prefs.advancedMode,
-            onChanged: repo.setAdvancedMode,
-          ),
-        ),
-        if (prefs.advancedMode) ...[
-          const SizedBox(height: 16),
-          _Section(
-            title: '开发与数据导出',
-            children: [
-              const Text(
-                '打包全部本地数据（数据库、书架 EPUB 副本、封面、修订层、分词与基准文件，自动排除本地大模型）为单个 ZIP，仅供开发调试使用。',
-              ),
-              const SizedBox(height: 10),
-              FilledButton.icon(
-                onPressed: _exportingData ? null : _exportAllAppData,
-                icon: _exportingData
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.archive_outlined),
-                label: Text(
-                  _exportingData ? '正在打包…' : '导出全部应用数据（ZIP）',
-                ),
-              ),
-            ],
-          ),
-        ],
       ],
     );
   }
 
-  String _formatArchiveSize(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) {
-      return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    }
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
-  }
-
-  Future<void> _exportAllAppData() async {
-    if (_exportingData) return;
-    setState(() => _exportingData = true);
-    try {
-      final result = await ref
-          .read(appDataExportServiceProvider)
-          .buildArchive();
-      String? savedLocation;
-      try {
-        final savedUri = await FilePicker.saveFile(
-          dialogTitle: '导出全部应用数据',
-          fileName: result.suggestedFileName,
-          bytes: result.zipBytes,
-          mimeType: 'application/zip',
-        );
-        savedLocation = savedUri?.toString();
-      } catch (_) {
-        savedLocation = null;
-      }
-
-      if (savedLocation == null) {
-        final fallbackBase =
-            await getExternalStorageDirectory() ??
-            await getApplicationDocumentsDirectory();
-        final outDir = Directory('${fallbackBase.path}/exports');
-        await outDir.create(recursive: true);
-        final outFile = File('${outDir.path}/${result.suggestedFileName}');
-        await outFile.writeAsBytes(result.zipBytes, flush: true);
-        savedLocation = outFile.path;
-      }
-
-      if (!mounted) return;
-      final sizeLabel = _formatArchiveSize(result.totalBytes);
-      showAppToast(context, '已导出 ${result.fileCount} 个文件（$sizeLabel）');
-      if (savedLocation.startsWith('/') || savedLocation.contains(':\\')) {
-        await showDialog<void>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: const Text('数据导出完成'),
-            content: SelectableText(
-              '共打包 ${result.fileCount} 个文件（$sizeLabel）：\n$savedLocation',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: savedLocation!));
-                  Navigator.of(ctx).pop();
-                  showAppToast(context, '已复制导出路径');
-                },
-                child: const Text('复制路径'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('完成'),
-              ),
-            ],
-          ),
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        showAppToast(context, '导出失败：$error');
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _exportingData = false);
-      }
-    }
-  }
-
-  Widget _layoutPanel(BuildContext context, ReaderPreferences prefs) {
+  Widget _typographyPanel(BuildContext context, ReaderPreferences prefs) {
     final repo = ref.read(bookRepositoryProvider);
+    final bodyFontFamily = AppFontCatalog.resolveBodyFontFamily(
+      prefs.typography.fontId,
+      prefs.uiFontId,
+      prefs.customFonts,
+    );
+    final bodyIndentEm =
+        prefs.typography.firstLineIndentMode == FirstLineIndentMode.custom
+            ? prefs.typography.firstLineIndentEm
+            : prefs.typography.firstLineIndentFallbackEm;
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
       children: [
+        ReaderBodyFontSection(
+          showHeader: true,
+          uiFontId: prefs.uiFontId,
+          typography: prefs.typography,
+          onTypographyChanged: repo.setTypography,
+          fontSize: prefs.fontSize,
+          onFontSizeChanged: repo.setFontSize,
+          customFonts: prefs.customFonts,
+          onManageCustomFonts: () => showCustomFontManagerDialog(
+            context,
+            customFontService: ref.read(customFontServiceProvider),
+          ),
+        ),
         TypographyControls(
           settings: prefs.typography,
           verticalScroll: prefs.verticalScroll,
           keepTranslationTogether: prefs.keepTranslationTogether,
           onChanged: repo.setTypography,
           onKeepTranslationTogetherChanged: repo.setKeepTranslationTogether,
+        ),
+        const SizedBox(height: 8),
+        _TranslationTypographyCardSection(
+          translationBlockStyle: prefs.translationBlockStyle,
+          onTranslationBlockStyleChanged: repo.setTranslationBlockStyle,
+          translationTypography: prefs.translationTypography,
+          onTranslationTypographyChanged: repo.setTranslationTypography,
+          bodyFontSize: prefs.fontSize,
+          bodyFontFamily: bodyFontFamily,
+          bodyFontId: prefs.typography.fontId,
+          uiFontId: prefs.uiFontId,
+          customFonts: prefs.customFonts,
+          bodyIndentEm: bodyIndentEm,
+          onManageCustomFonts: () => showCustomFontManagerDialog(
+            context,
+            customFontService: ref.read(customFontServiceProvider),
+          ),
         ),
       ],
     );
@@ -492,6 +412,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
       children: [
         ReaderTranslationSettingsSection(
+          showDisplayAndFormat: false,
           translationMode: prefs.translationMode,
           onTranslationModeChanged: repo.setGlobalTranslationMode,
           translationQueueSize: prefs.translationQueueSize,
@@ -699,6 +620,34 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         ),
         const SizedBox(height: 16),
         _Section(
+          title: '注入预算（硬限制）',
+          children: [
+            const _KeyValueRow('世界书上限', '≤ 1000 字符'),
+            _KeyValueRow(
+              '滑动上下文',
+              prefs.translationOptions.slidingContextEnabled
+                  ? '${prefs.translationOptions.slidingContextMode.label} · ≤ 400 字符（${prefs.translationOptions.slidingContextSentences} 句）'
+                  : '已关闭',
+            ),
+            _KeyValueRow(
+              '单句术语上限',
+              '≤ ${prefs.translationOptions.maxTermsPerSentence} 条',
+            ),
+            const _KeyValueRow('单条术语', '≤ 220 字符'),
+            const SizedBox(height: 8),
+            const Text('按需注入世界书、匹配术语与前文参考；世界书固定置于提示词顶部以复用本地 KV Prefix Cache。'),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _generalPanel(BuildContext context, ReaderPreferences prefs) {
+    final repo = ref.read(bookRepositoryProvider);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+      children: [
+        _Section(
           title: '词典与查词规则',
           children: [
             ValueListenableBuilder<DictionaryInfo?>(
@@ -876,25 +825,53 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ],
         ),
         const SizedBox(height: 16),
-        _Section(
-          title: '注入预算（硬限制）',
-          children: [
-            const _KeyValueRow('世界书上限', '≤ 1000 字符'),
-            _KeyValueRow(
-              '滑动上下文',
-              prefs.translationOptions.slidingContextEnabled
-                  ? '${prefs.translationOptions.slidingContextMode.label} · ≤ 400 字符（${prefs.translationOptions.slidingContextSentences} 句）'
-                  : '已关闭',
+        Card(
+          child: SwitchListTile(
+            title: const Text('删除术语或取消收藏时保留笔记'),
+            subtitle: const Text('关闭后，删除术语或取消收藏会同步删除对应笔记'),
+            value:
+                (ref.watch(noteDeletePolicyProvider).asData?.value ??
+                    NoteDeletePolicy.keep) ==
+                NoteDeletePolicy.keep,
+            onChanged: (keep) => ref.read(noteRepositoryProvider).setDeletePolicy(
+              keep ? NoteDeletePolicy.keep : NoteDeletePolicy.cascade,
             ),
-            _KeyValueRow(
-              '单句术语上限',
-              '≤ ${prefs.translationOptions.maxTermsPerSentence} 条',
-            ),
-            const _KeyValueRow('单条术语', '≤ 220 字符'),
-            const SizedBox(height: 8),
-            const Text('按需注入世界书、匹配术语与前文参考；世界书固定置于提示词顶部以复用本地 KV Prefix Cache。'),
-          ],
+          ),
         ),
+        const SizedBox(height: 8),
+        Card(
+          child: SwitchListTile(
+            title: const Text('高级模式'),
+            subtitle: const Text('开启后显示段落编辑、智能断段修复、翻译调试记录与数据导出'),
+            value: prefs.advancedMode,
+            onChanged: repo.setAdvancedMode,
+          ),
+        ),
+        if (prefs.advancedMode) ...[
+          const SizedBox(height: 16),
+          _Section(
+            title: '开发与数据导出',
+            children: [
+              const Text(
+                '打包全部本地数据（数据库、书架 EPUB 副本、封面、修订层、分词与基准文件，自动排除本地大模型与词典文件）为单个 ZIP，仅供开发调试使用。',
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: _exportingData ? null : _exportAllAppData,
+                icon: _exportingData
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.archive_outlined),
+                label: Text(
+                  _exportingData ? '正在打包…' : '导出全部应用数据（ZIP）',
+                ),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 16),
         _Section(
           title: '离线与隐私',
@@ -916,6 +893,139 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ],
         ),
       ],
+    );
+  }
+
+  String _formatArchiveSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+  }
+
+  Future<void> _exportAllAppData() async {
+    if (_exportingData) return;
+    setState(() => _exportingData = true);
+    try {
+      final result = await ref
+          .read(appDataExportServiceProvider)
+          .buildArchive();
+      String? savedLocation;
+      try {
+        final savedUri = await FilePicker.saveFile(
+          dialogTitle: '导出全部应用数据',
+          fileName: result.suggestedFileName,
+          bytes: result.zipBytes,
+          mimeType: 'application/zip',
+        );
+        savedLocation = savedUri?.toString();
+      } catch (_) {
+        savedLocation = null;
+      }
+
+      if (savedLocation == null) {
+        final fallbackBase =
+            await getExternalStorageDirectory() ??
+            await getApplicationDocumentsDirectory();
+        final outDir = Directory('${fallbackBase.path}/exports');
+        await outDir.create(recursive: true);
+        final outFile = File('${outDir.path}/${result.suggestedFileName}');
+        await outFile.writeAsBytes(result.zipBytes, flush: true);
+        savedLocation = outFile.path;
+      }
+
+      if (!mounted) return;
+      final sizeLabel = _formatArchiveSize(result.totalBytes);
+      showAppToast(context, '已导出 ${result.fileCount} 个文件（$sizeLabel）');
+      if (savedLocation.startsWith('/') || savedLocation.contains(':\\')) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('数据导出完成'),
+            content: SelectableText(
+              '共打包 ${result.fileCount} 个文件（$sizeLabel）：\n$savedLocation',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: savedLocation!));
+                  Navigator.of(ctx).pop();
+                  showAppToast(context, '已复制导出路径');
+                },
+                child: const Text('复制路径'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('完成'),
+              ),
+            ],
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        showAppToast(context, '导出失败：$error');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _exportingData = false);
+      }
+    }
+  }
+}
+
+/// 排版分栏内的「译文排版与斜体区别」复用卡片，直接委托 [ReaderTranslationSettingsSection]
+/// 里的样式/字体/斜体控件以避免重复逻辑。
+class _TranslationTypographyCardSection extends StatelessWidget {
+  const _TranslationTypographyCardSection({
+    required this.translationBlockStyle,
+    required this.onTranslationBlockStyleChanged,
+    required this.translationTypography,
+    required this.onTranslationTypographyChanged,
+    required this.bodyFontSize,
+    required this.bodyFontFamily,
+    required this.bodyFontId,
+    required this.uiFontId,
+    required this.customFonts,
+    required this.bodyIndentEm,
+    required this.onManageCustomFonts,
+  });
+
+  final TranslationBlockStyle translationBlockStyle;
+  final ValueChanged<TranslationBlockStyle> onTranslationBlockStyleChanged;
+  final TranslationTypographyConfig translationTypography;
+  final ValueChanged<TranslationTypographyConfig> onTranslationTypographyChanged;
+  final double bodyFontSize;
+  final String? bodyFontFamily;
+  final String bodyFontId;
+  final String uiFontId;
+  final List<CustomFontEntry> customFonts;
+  final double bodyIndentEm;
+  final VoidCallback onManageCustomFonts;
+
+  @override
+  Widget build(BuildContext context) {
+    return ReaderTranslationSettingsSection(
+      showModeAndRange: false,
+      showDisplayAndFormat: true,
+      translationMode: false,
+      onTranslationModeChanged: (_) {},
+      hideTranslations: false,
+      onHideTranslationsChanged: (_) {},
+      doubleTapAction: 'translate',
+      onDoubleTapActionChanged: (_) {},
+      translationBlockStyle: translationBlockStyle,
+      onTranslationBlockStyleChanged: onTranslationBlockStyleChanged,
+      translationTypography: translationTypography,
+      onTranslationTypographyChanged: onTranslationTypographyChanged,
+      bodyFontSize: bodyFontSize,
+      bodyFontFamily: bodyFontFamily,
+      bodyFontId: bodyFontId,
+      uiFontId: uiFontId,
+      customFonts: customFonts,
+      onManageCustomFonts: onManageCustomFonts,
+      bodyIndentEm: bodyIndentEm,
     );
   }
 }

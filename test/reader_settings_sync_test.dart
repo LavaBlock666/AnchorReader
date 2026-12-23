@@ -74,7 +74,7 @@ void main() {
       );
 
       expect(find.text('阅读'), findsOneWidget);
-      expect(find.text('布局'), findsOneWidget);
+      expect(find.text('排版'), findsOneWidget);
       expect(find.text('翻译'), findsOneWidget);
       expect(find.text('阅读设置'), findsNothing);
       expect(find.text('布局设置'), findsNothing);

@@ -57,7 +57,7 @@ void main() {
     expect(find.text('导入 EPUB'), findsWidgets);
     expect(find.text('书架'), findsWidgets);
     expect(find.text('打开样书'), findsOneWidget);
-    expect(find.text('0 本'), findsOneWidget);
+    expect(find.text('(0)'), findsOneWidget);
   });
 
   testWidgets('collection section renders its books', (tester) async {

@@ -456,13 +456,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Alpha Tale'), findsOneWidget);
       expect(find.text('Zeta Chronicles'), findsNothing);
-      expect(find.text('1/2 本'), findsOneWidget);
+      expect(find.text('(1/2)'), findsOneWidget);
 
       // Tap '全部' FilterChip -> restores both books.
       await tester.tap(find.widgetWithText(FilterChip, '全部'));
       await tester.pumpAndSettle();
       expect(find.text('Zeta Chronicles'), findsOneWidget);
-      expect(find.text('2 本'), findsOneWidget);
+      expect(find.text('(2)'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();

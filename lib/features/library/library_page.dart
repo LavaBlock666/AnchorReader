@@ -759,44 +759,89 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
               children: [
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: OutlinedButton.icon(
-                    onPressed: _importing ? null : _importEpub,
-                    icon: _importing
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.add, size: 18),
-                    label: Text(_importing ? '导入中…' : '导入 EPUB'),
-                  ),
-                ),
-                const SizedBox(height: 8),
                 Row(
                   children: [
                     Text('书架', style: Theme.of(context).textTheme.titleLarge),
-                    const Spacer(),
+                    const SizedBox(width: 8),
                     Text(
                       isFiltering
-                          ? '${filteredBooks.length}/${books.length} 本'
-                          : '${books.length} 本',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(width: 8),
-                    TextButton.icon(
-                      onPressed: _createCollection,
-                      icon: const Icon(
-                        Icons.create_new_folder_outlined,
-                        size: 18,
+                          ? '(${filteredBooks.length}/${books.length})'
+                          : '(${books.length})',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
                       ),
-                      label: const Text('新建合集'),
+                    ),
+                    const Spacer(),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                      ),
+                      onPressed: _importing ? null : _importEpub,
+                      icon: _importing
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.add, size: 17),
+                      label: Text(_importing ? '导入中…' : '导入 EPUB'),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: '书架管理',
+                      icon: const Icon(Icons.more_vert_rounded),
+                      onSelected: (action) {
+                        if (action == 'new_collection') {
+                          unawaited(_createCollection());
+                        } else if (action == 'manage_tags') {
+                          unawaited(_manageTags(books));
+                        } else if (action == 'reset_view') {
+                          setState(() => _selectedTagIds.clear());
+                          unawaited(
+                            ref
+                                .read(bookRepositoryProvider)
+                                .setShelfSort(ShelfSortConfig.defaults),
+                          );
+                          showAppToast(context, '已重置书架排序与筛选');
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem<String>(
+                          value: 'new_collection',
+                          child: ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.create_new_folder_outlined, size: 20),
+                            title: Text('新建合集'),
+                          ),
+                        ),
+                        PopupMenuItem<String>(
+                          value: 'manage_tags',
+                          child: ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.local_offer_outlined, size: 20),
+                            title: Text('管理标签'),
+                          ),
+                        ),
+                        PopupMenuItem<String>(
+                          value: 'reset_view',
+                          child: ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.restart_alt_rounded, size: 20),
+                            title: Text('重置视图'),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
                 if (books.isNotEmpty || allTags.isNotEmpty) ...[
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 6),
                   Row(
                     children: [
                       PopupMenuButton<ShelfSortField>(
@@ -853,52 +898,50 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           ),
                         ),
                       ),
-                      const Spacer(),
-                      TextButton.icon(
-                        onPressed: () => unawaited(_manageTags(books)),
-                        icon: const Icon(Icons.local_offer_outlined, size: 17),
-                        label: const Text('管理标签'),
-                      ),
-                    ],
-                  ),
-                ],
-                if (allTags.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: FilterChip(
-                            label: const Text('全部'),
-                            selected: activeTagIds.isEmpty,
-                            onSelected: (_) {
-                              if (_selectedTagIds.isNotEmpty) {
-                                setState(() => _selectedTagIds.clear());
-                              }
-                            },
-                          ),
-                        ),
-                        for (final tag in allTags)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: FilterChip(
-                              label: Text(tag.name),
-                              selected: activeTagIds.contains(tag.id),
-                              onSelected: (selected) {
-                                setState(() {
-                                  if (selected) {
-                                    _selectedTagIds.add(tag.id);
-                                  } else {
-                                    _selectedTagIds.remove(tag.id);
-                                  }
-                                });
-                              },
+                      if (allTags.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: FilterChip(
+                                    visualDensity: VisualDensity.compact,
+                                    label: const Text('全部'),
+                                    selected: activeTagIds.isEmpty,
+                                    onSelected: (_) {
+                                      if (_selectedTagIds.isNotEmpty) {
+                                        setState(() => _selectedTagIds.clear());
+                                      }
+                                    },
+                                  ),
+                                ),
+                                for (final tag in allTags)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: FilterChip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: Text(tag.name),
+                                      selected: activeTagIds.contains(tag.id),
+                                      onSelected: (selected) {
+                                        setState(() {
+                                          if (selected) {
+                                            _selectedTagIds.add(tag.id);
+                                          } else {
+                                            _selectedTagIds.remove(tag.id);
+                                          }
+                                        });
+                                      },
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
+                        ),
                       ],
-                    ),
+                    ],
                   ),
                 ],
                 const SizedBox(height: 6),

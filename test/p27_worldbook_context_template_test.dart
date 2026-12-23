@@ -638,15 +638,15 @@ void main() {
       await tester.pumpAndSettle();
 
       final yMode = tester.getTopLeft(find.text('模式与范围')).dy;
-      final yFormat = tester.getTopLeft(find.text('显示与格式')).dy;
       final yContext = tester.getTopLeft(find.text('上下文与世界书')).dy;
       final yThermal = tester.getTopLeft(find.text('模型与温控')).dy;
-      final yDict = tester.getTopLeft(find.text('词典与查词规则')).dy;
 
-      expect(yMode, lessThan(yFormat));
-      expect(yFormat, lessThan(yContext));
+      expect(yMode, lessThan(yContext));
       expect(yContext, lessThan(yThermal));
-      expect(yThermal, lessThan(yDict));
+
+      await tester.tap(find.text('通用'));
+      await tester.pumpAndSettle();
+      expect(find.text('词典与查词规则'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
