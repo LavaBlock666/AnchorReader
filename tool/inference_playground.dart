@@ -304,9 +304,15 @@ Future<void> _handleRequest(
       await _sendJson(req.response, 200, {
         'glossary': [for (final g in merged) g.toJson()],
         'worldbook': imported.worldbook,
+        'worldbookEnabled': imported.worldbookEnabled,
         'preferences': imported.preferences,
         'hasExtras': imported.hasExtras,
         'importedCount': imported.entries.length,
+        'withAliasesCount': imported.withAliasesCount,
+        'withVariantsCount': imported.withVariantsCount,
+        'withAttributesCount': imported.withAttributesCount,
+        'guidanceCount': imported.guidanceCount,
+        'inactiveCount': imported.inactiveCount,
         'skippedLines': imported.skippedLines,
         'warnings': imported.warnings,
       });

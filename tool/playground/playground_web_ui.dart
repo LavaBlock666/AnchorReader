@@ -377,19 +377,27 @@ String buildPlaygroundHtml() {
     </details>
 
     <details class="card">
-      <summary><span>全局术语表 (固定译名 / 译法建议)</span></summary>
+      <summary><span>全局术语表 (固定译名 / 译法建议)</span><span id="glossarySummaryBadge" class="muted">0 条</span></summary>
       <div class="card-body">
         <div class="row">
           <button type="button" id="btnAddGlossary">+ 新增术语</button>
           <button type="button" id="btnImportXlsxCard">导入 XLSX</button>
           <label class="check"><input id="xlsxMergeMode" type="checkbox" /> 合并到现有术语</label>
           <label class="check"><input id="xlsxApplyExtras" type="checkbox" checked /> 同步表2世界书/偏好</label>
-          <span class="muted">样例若自带 glossaryOverride，会优先用样例自己的术语</span>
         </div>
-        <div style="overflow:auto">
-          <table>
+        <div class="row">
+          <input id="glossarySearch" type="text" placeholder="筛选原文 / 译名 / 别名 / 变体 / 类型 / 分组…" style="flex:1;min-width:160px" />
+          <label class="check"><input id="glossaryShowAll" type="checkbox" /> 展开全部</label>
+        </div>
+        <div id="glossaryStats" class="muted" style="font-size:11px">样例若自带 glossaryOverride，会优先用样例自己的术语</div>
+        <div style="overflow:auto;max-height:420px">
+          <table style="min-width:980px">
             <thead>
-              <tr><th>原文</th><th>译名/建议</th><th>模式</th><th>属性 JSON</th><th>备注</th><th></th></tr>
+              <tr>
+                <th>启用</th><th>原文</th><th>译名/建议</th><th>模式</th><th>类型</th>
+                <th>英文别名(|)</th><th>错误变体(|)</th><th>大小写</th><th>分组</th><th>范围</th>
+                <th>属性 JSON</th><th>备注</th><th></th>
+              </tr>
             </thead>
             <tbody id="glossaryBody"></tbody>
           </table>
@@ -740,31 +748,91 @@ function applyStateToUi() {
   renderCases();
 }
 
+const BUILTIN_TYPE_KEY = { '角色名': 'character', '地名': 'location', '组织': 'organization', '专名': 'term' };
+
+function updateGlossaryStats(allList, shownCount, matchedCount) {
+  const total = allList.length;
+  const active = allList.filter(g => g.active !== false).length;
+  const guidance = allList.filter(g => g.mode === 'guidance').length;
+  const fixed = total - guidance;
+  const aliases = allList.filter(g => (g.sourceAliases || []).length > 0).length;
+  const variants = allList.filter(g => (g.variants || []).length > 0).length;
+  const attrs = allList.filter(g => g.attributes && Object.keys(g.attributes).length > 0).length;
+  const badge = el('glossarySummaryBadge');
+  if (badge) badge.textContent = `\${total} 条`;
+  const stats = el('glossaryStats');
+  if (stats) {
+    const capNote = shownCount < matchedCount ? ` · 仅显示前 \${shownCount}/\${matchedCount} 条（勾选“展开全部”查看）` : '';
+    stats.textContent = `共 \${total} 条（启用 \${active} · 固定 \${fixed} · 建议 \${guidance} · 别名 \${aliases} · 变体 \${variants} · 属性 \${attrs}）\${capNote}`;
+  }
+}
+
 function renderGlossary() {
   const tbody = el('glossaryBody');
   tbody.innerHTML = '';
-  (state.glossary || []).forEach((g, idx) => {
+  const all = state.glossary || [];
+  const q = (el('glossarySearch')?.value || '').trim().toLowerCase();
+  const showAll = !!el('glossaryShowAll')?.checked;
+  const matched = [];
+  all.forEach((g, idx) => {
+    if (!q) { matched.push({ g, idx }); return; }
+    const hay = [
+      g.source, g.target, g.typeLabel, g.groupName, g.note,
+      ...(g.sourceAliases || []), ...(g.variants || []),
+    ].join(' ').toLowerCase();
+    if (hay.includes(q)) matched.push({ g, idx });
+  });
+  const limit = showAll ? matched.length : Math.min(matched.length, 50);
+  updateGlossaryStats(all, limit, matched.length);
+
+  for (let m = 0; m < limit; m++) {
+    const { g, idx } = matched[m];
     const tr = document.createElement('tr');
+    const isActive = g.active !== false;
+    const isCase = g.caseSensitive === true;
+    const scopeVal = (g.scope === 'collection' || g.scope === '本合集') ? 'collection' : 'book';
+    tr.style.opacity = isActive ? '1' : '0.55';
     tr.innerHTML = `
-      <td><input type="text" data-k="source" value="\${esc(g.source)}" title="别名: \${esc((g.sourceAliases || []).join(', '))}" /></td>
-      <td><input type="text" data-k="target" value="\${esc(g.target)}" /></td>
+      <td style="text-align:center"><input type="checkbox" data-k="active" \${isActive ? 'checked' : ''} /></td>
+      <td><input type="text" data-k="source" value="\${esc(g.source)}" style="min-width:105px" /></td>
+      <td><input type="text" data-k="target" value="\${esc(g.target)}" style="min-width:110px" /></td>
       <td><select data-k="mode">
         <option value="fixed" \${g.mode !== 'guidance' ? 'selected' : ''}>固定</option>
         <option value="guidance" \${g.mode === 'guidance' ? 'selected' : ''}>建议</option>
       </select></td>
-      <td><input type="text" data-k="attributes" value="\${esc(JSON.stringify(g.attributes || {}))}" /></td>
-      <td><input type="text" data-k="note" value="\${esc(g.note || '')}" /></td>
+      <td><input type="text" data-k="typeLabel" value="\${esc(g.typeLabel || '专名')}" style="min-width:68px" /></td>
+      <td><input type="text" data-k="sourceAliases" value="\${esc((g.sourceAliases || []).join('|'))}" style="min-width:100px" placeholder="a|b" /></td>
+      <td><input type="text" data-k="variants" value="\${esc((g.variants || []).join('|'))}" style="min-width:100px" placeholder="错译1|错译2" /></td>
+      <td style="text-align:center"><input type="checkbox" data-k="caseSensitive" \${isCase ? 'checked' : ''} /></td>
+      <td><input type="text" data-k="groupName" value="\${esc(g.groupName || '')}" style="min-width:72px" /></td>
+      <td><select data-k="scope">
+        <option value="book" \${scopeVal === 'book' ? 'selected' : ''}>本书</option>
+        <option value="collection" \${scopeVal === 'collection' ? 'selected' : ''}>本合集</option>
+      </select></td>
+      <td><input type="text" data-k="attributes" value="\${esc(JSON.stringify(g.attributes || {}))}" style="min-width:110px" /></td>
+      <td><input type="text" data-k="note" value="\${esc(g.note || '')}" style="min-width:90px" /></td>
       <td><button type="button" class="danger" data-del="\${idx}">删</button></td>
     `;
     tr.querySelectorAll('input,select').forEach(inp => {
       inp.onchange = () => {
         const k = inp.dataset.k;
-        if (k === 'attributes') {
+        if (k === 'active') {
+          g.active = inp.checked;
+          tr.style.opacity = g.active ? '1' : '0.55';
+        } else if (k === 'caseSensitive') {
+          g.caseSensitive = inp.checked;
+        } else if (k === 'sourceAliases' || k === 'variants') {
+          g[k] = inp.value.split(/[|｜,，;；]/).map(s => s.trim()).filter(Boolean);
+        } else if (k === 'typeLabel') {
+          g.typeLabel = inp.value.trim();
+          g.typeKey = BUILTIN_TYPE_KEY[g.typeLabel] || g.typeLabel || 'term';
+        } else if (k === 'attributes') {
           try { g.attributes = JSON.parse(inp.value || '{}'); }
           catch (_) { toast('属性 JSON 格式无效'); }
         } else {
           g[k] = inp.value;
         }
+        updateGlossaryStats(state.glossary || [], limit, matched.length);
         collectFromUi();
       };
     });
@@ -774,7 +842,7 @@ function renderGlossary() {
       collectFromUi();
     };
     tbody.appendChild(tr);
-  });
+  }
 }
 
 function renderCases() {
@@ -961,8 +1029,15 @@ async function init() {
   el('rtKV').onchange = () => { if (el('rtKV').checked) el('rtFA').checked = true; collectFromUi(); };
   el('btnFillTemplate').onclick = () => { el('optTemplate').value = DEFAULT_TEMPLATE; collectFromUi(); };
   el('btnClearTemplate').onclick = () => { el('optTemplate').value = ''; collectFromUi(); };
+  el('glossarySearch').oninput = () => renderGlossary();
+  el('glossaryShowAll').onchange = () => renderGlossary();
   el('btnAddGlossary').onclick = () => {
-    state.glossary.push({id: 'g_' + Date.now(), source: '', target: '', mode: 'fixed', typeKey: 'term', typeLabel: '专名', attributes: {}, note: '', priority: 10, active: true});
+    state.glossary.push({
+      id: 'g_' + Date.now(), source: '', target: '', mode: 'fixed',
+      typeKey: 'term', typeLabel: '专名', attributes: {}, note: '',
+      priority: 10, active: true, caseSensitive: true,
+      groupName: '', scope: 'book', sourceAliases: [], variants: []
+    });
     renderGlossary();
   };
   ['caseLabel', 'caseSource', 'caseExpected', 'caseNote', 'caseContext'].forEach(id => {
@@ -1102,14 +1177,19 @@ async function init() {
         currentGlossary: state.glossary || []
       });
       state.glossary = r.glossary || [];
+      let wbNote = '';
       if (applyExtras && r.hasExtras) {
-        if (r.worldbook) state.worldbook = r.worldbook;
+        if (r.worldbookEnabled === false) {
+          wbNote = ' · 表2世界书已停用未覆盖';
+        } else if (r.worldbook) {
+          state.worldbook = r.worldbook;
+        }
         if ((r.preferences || []).length) state.preferences = r.preferences;
       }
       applyStateToUi();
       collectFromUi();
-      const warnSuffix = (r.warnings || []).length ? '，警告: ' + r.warnings.length : '';
-      toast('已导入 XLSX 术语 ' + r.importedCount + ' 条（当前共 ' + state.glossary.length + ' 条）' + warnSuffix);
+      const warnSuffix = (r.warnings || []).length ? ' · 警告: ' + r.warnings.length : '';
+      toast('已导入 XLSX 术语 ' + r.importedCount + ' 条（别名 ' + (r.withAliasesCount ?? 0) + ' · 变体 ' + (r.withVariantsCount ?? 0) + ' · 属性 ' + (r.withAttributesCount ?? 0) + ' · 建议 ' + (r.guidanceCount ?? 0) + '）' + wbNote + warnSuffix);
     } catch (e) {
       toast('XLSX 导入失败：' + e.message);
     } finally {

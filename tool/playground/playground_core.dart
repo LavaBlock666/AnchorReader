@@ -305,6 +305,8 @@ class PlaygroundGlossaryEntry {
     this.priority = 10,
     this.active = true,
     this.caseSensitive = false,
+    this.groupName = '',
+    this.scope = GlossaryScope.book,
     this.sourceAliases = const <String>[],
     this.variants = const <String>[],
   });
@@ -320,20 +322,24 @@ class PlaygroundGlossaryEntry {
   final int priority;
   final bool active;
   final bool caseSensitive;
+  final String groupName;
+  final GlossaryScope scope;
   final List<String> sourceAliases;
   final List<String> variants;
 
   GlossaryTerm toGlossaryTerm({String bookId = 'playground'}) {
     final now = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+    final isCol = scope == GlossaryScope.collection;
     return GlossaryTerm(
       id: id,
-      bookId: bookId,
-      collectionId: null,
+      bookId: isCol ? null : bookId,
+      collectionId: isCol ? 'playground_collection' : null,
       source: source,
       target: target,
       typeKey: typeKey,
       typeLabel: typeLabel.trim().isEmpty ? termTypeLabelFor(typeKey) : typeLabel,
       mode: mode,
+      groupName: groupName,
       note: note,
       priority: priority,
       active: active,
@@ -358,6 +364,8 @@ class PlaygroundGlossaryEntry {
     'priority': priority,
     'active': active,
     'caseSensitive': caseSensitive,
+    'groupName': groupName,
+    'scope': scope == GlossaryScope.collection ? 'collection' : 'book',
     'sourceAliases': sourceAliases,
     'variants': variants,
   };
@@ -399,6 +407,11 @@ class PlaygroundGlossaryEntry {
     final typeLabel = (raw['typeLabel'] as String?)?.trim().isNotEmpty == true
         ? (raw['typeLabel'] as String).trim()
         : termTypeLabelFor(typeKey);
+    final rawScope = ((raw['scope'] as String?) ?? '').trim().toLowerCase();
+    final scope =
+        (rawScope == 'collection' || rawScope == '本合集' || rawScope == '合集')
+        ? GlossaryScope.collection
+        : GlossaryScope.book;
     return PlaygroundGlossaryEntry(
       id: (raw['id'] as String?)?.trim().isNotEmpty == true
           ? (raw['id'] as String).trim()
@@ -413,6 +426,8 @@ class PlaygroundGlossaryEntry {
       priority: (raw['priority'] as num?)?.toInt() ?? 10,
       active: raw['active'] != false,
       caseSensitive: raw['caseSensitive'] == true,
+      groupName: (raw['groupName'] as String?)?.trim() ?? '',
+      scope: scope,
       sourceAliases: sourceAliases,
       variants: variants,
     );
@@ -837,6 +852,7 @@ class PlaygroundXlsxImportResult {
   const PlaygroundXlsxImportResult({
     required this.entries,
     required this.worldbook,
+    this.worldbookEnabled = true,
     required this.preferences,
     required this.hasExtras,
     required this.skippedLines,
@@ -845,17 +861,34 @@ class PlaygroundXlsxImportResult {
 
   final List<PlaygroundGlossaryEntry> entries;
   final String worldbook;
+  final bool worldbookEnabled;
   final List<String> preferences;
   final bool hasExtras;
   final int skippedLines;
   final List<String> warnings;
 
+  int get withAliasesCount =>
+      entries.where((e) => e.sourceAliases.isNotEmpty).length;
+  int get withVariantsCount =>
+      entries.where((e) => e.variants.isNotEmpty).length;
+  int get withAttributesCount =>
+      entries.where((e) => e.attributes.isNotEmpty).length;
+  int get guidanceCount =>
+      entries.where((e) => e.mode == GlossaryTermMode.guidance).length;
+  int get inactiveCount => entries.where((e) => !e.active).length;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'entries': [for (final e in entries) e.toJson()],
     'worldbook': worldbook,
+    'worldbookEnabled': worldbookEnabled,
     'preferences': preferences,
     'hasExtras': hasExtras,
     'importedCount': entries.length,
+    'withAliasesCount': withAliasesCount,
+    'withVariantsCount': withVariantsCount,
+    'withAttributesCount': withAttributesCount,
+    'guidanceCount': guidanceCount,
+    'inactiveCount': inactiveCount,
     'skippedLines': skippedLines,
     'warnings': warnings,
   };
@@ -881,6 +914,8 @@ PlaygroundXlsxImportResult importGlossaryFromXlsxBytes(Uint8List bytes) {
         priority: d.priority,
         active: d.active,
         caseSensitive: d.caseSensitive,
+        groupName: d.groupName,
+        scope: d.scope,
         sourceAliases: d.sourceAliases,
         variants: d.variants,
       ),
@@ -888,6 +923,7 @@ PlaygroundXlsxImportResult importGlossaryFromXlsxBytes(Uint8List bytes) {
   }
   final extras = parsed.extras;
   final wb = extras?.worldbook;
+  final worldbookEnabled = wb == null ? true : wb.enabledForBook;
   final worldbook = wb == null
       ? ''
       : composeWorldbookText(
@@ -903,6 +939,7 @@ PlaygroundXlsxImportResult importGlossaryFromXlsxBytes(Uint8List bytes) {
   return PlaygroundXlsxImportResult(
     entries: entries,
     worldbook: worldbook,
+    worldbookEnabled: worldbookEnabled,
     preferences: preferences,
     hasExtras: extras?.hasAnyContent == true,
     skippedLines: parsed.skippedLines,
@@ -911,18 +948,24 @@ PlaygroundXlsxImportResult importGlossaryFromXlsxBytes(Uint8List bytes) {
 }
 
 /// Merges [incoming] glossary entries into [existing], replacing matches with
-/// the same `(source.toLowerCase(), mode.id)`.
+/// the same `(source [respecting caseSensitive], mode.id)`.
 List<PlaygroundGlossaryEntry> mergePlaygroundGlossary(
   List<PlaygroundGlossaryEntry> existing,
   List<PlaygroundGlossaryEntry> incoming,
 ) {
+  String keyFor(PlaygroundGlossaryEntry e) {
+    final norm = e.caseSensitive
+        ? e.source.trim()
+        : e.source.trim().toLowerCase();
+    return '$norm|${e.mode.id}';
+  }
+
   final out = <PlaygroundGlossaryEntry>[...existing];
   final idxByKey = <String, int>{
-    for (var i = 0; i < out.length; i++)
-      '${out[i].source.trim().toLowerCase()}|${out[i].mode.id}': i,
+    for (var i = 0; i < out.length; i++) keyFor(out[i]): i,
   };
   for (final item in incoming) {
-    final key = '${item.source.trim().toLowerCase()}|${item.mode.id}';
+    final key = keyFor(item);
     final existingIdx = idxByKey[key];
     if (existingIdx != null) {
       out[existingIdx] = item;

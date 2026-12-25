@@ -166,7 +166,7 @@ void main() {
       expect(preview.matchedFixedTerms, const ['Rowan → 花楸']);
     });
 
-    test('imports AnchorReader .xlsx workbook including aliases, attributes, guidance, and Sheet 2 extras', () {
+    test('imports AnchorReader .xlsx workbook including aliases, variants, group, scope, caseSensitive, active, attributes, guidance, and Sheet 2 extras', () {
       final now = DateTime.utc(2026, 12, 25);
       final terms = [
         GlossaryTerm(
@@ -178,26 +178,28 @@ void main() {
           typeKey: 'character',
           typeLabel: '角色名',
           mode: GlossaryTermMode.fixed,
+          groupName: '雷族',
           note: '草药师',
           priority: 10,
-          active: true,
-          caseSensitive: false,
+          active: false,
+          caseSensitive: true,
           attributes: const {'gender': '母猫'},
           sourceAliases: const ['Rowanpaw'],
-          variants: const ['洛温'],
+          variants: const ['洛温', '罗温'],
           createdAt: now,
           updatedAt: now,
         ),
         GlossaryTerm(
           id: 't2',
-          bookId: 'b1',
-          collectionId: null,
+          bookId: null,
+          collectionId: 'col_1',
           source: 'Clan',
           target: '作群体译“全族”，作组织译“部族”',
           typeKey: 'organization',
           typeLabel: '组织',
           mode: GlossaryTermMode.guidance,
-          note: '',
+          groupName: '设定',
+          note: '多义词',
           priority: 5,
           active: true,
           caseSensitive: true,
@@ -213,6 +215,7 @@ void main() {
           worldbook: WorldbookData(
             collectionText: '合集设定',
             bookText: '本书设定',
+            enabledForBook: false,
           ),
           preferences: [
             GlossaryPreferenceRecord(
@@ -231,28 +234,69 @@ void main() {
 
       final imported = importGlossaryFromXlsxBytes(bytes);
       expect(imported.entries, hasLength(2));
-      expect(imported.entries[0].source, 'Rowan');
-      expect(imported.entries[0].target, '花楸');
-      expect(imported.entries[0].sourceAliases, const ['Rowanpaw']);
-      expect(imported.entries[0].attributes['gender'], '母猫');
-      expect(imported.entries[1].mode, GlossaryTermMode.guidance);
+      final first = imported.entries[0];
+      expect(first.source, 'Rowan');
+      expect(first.target, '花楸');
+      expect(first.typeKey, 'character');
+      expect(first.typeLabel, '角色名');
+      expect(first.sourceAliases, const ['Rowanpaw']);
+      expect(first.variants, const ['洛温', '罗温']);
+      expect(first.groupName, '雷族');
+      expect(first.scope, GlossaryScope.book);
+      expect(first.caseSensitive, isTrue);
+      expect(first.active, isFalse);
+      expect(first.note, '草药师');
+      expect(first.attributes['gender'], '母猫');
+
+      final second = imported.entries[1];
+      expect(second.mode, GlossaryTermMode.guidance);
+      expect(second.groupName, '设定');
+      expect(second.scope, GlossaryScope.collection);
+      expect(second.toGlossaryTerm().collectionId, 'playground_collection');
+      expect(second.toGlossaryTerm().bookId, isNull);
+      expect(second.toGlossaryTerm().groupName, '设定');
+
+      expect(imported.withAliasesCount, 1);
+      expect(imported.withVariantsCount, 1);
+      expect(imported.withAttributesCount, 1);
+      expect(imported.guidanceCount, 1);
+      expect(imported.inactiveCount, 1);
       expect(imported.hasExtras, isTrue);
+      expect(imported.worldbookEnabled, isFalse);
       expect(imported.worldbook, contains('合集设定'));
       expect(imported.worldbook, contains('本书设定'));
       expect(imported.preferences, const ['保持对话口语化']);
 
+      // Merge respects caseSensitive (Clan vs clan stay distinct)
       final merged = mergePlaygroundGlossary(
         const [
           PlaygroundGlossaryEntry(
-            id: 'old',
-            source: 'Rowan',
-            target: '旧译名',
+            id: 'old_upper',
+            source: 'Clan',
+            target: '旧部族',
+            caseSensitive: true,
+            mode: GlossaryTermMode.guidance,
+          ),
+          PlaygroundGlossaryEntry(
+            id: 'old_lower',
+            source: 'clan',
+            target: '小写氏族',
+            caseSensitive: true,
+            mode: GlossaryTermMode.guidance,
           ),
         ],
-        imported.entries,
+        [second],
       );
       expect(merged, hasLength(2));
-      expect(merged.first.target, '花楸');
+      expect(merged[0].target, '作群体译“全族”，作组织译“部族”');
+      expect(merged[1].target, '小写氏族');
+
+      // JSON round-trip preserves groupName and scope
+      final rt = PlaygroundGlossaryEntry.fromJson(
+        jsonDecode(jsonEncode(second.toJson())),
+      );
+      expect(rt.groupName, '设定');
+      expect(rt.scope, GlossaryScope.collection);
     });
 
     test('convertInputMarkupToWire converts custom shorthand to corner-bracket wire markers', () {
