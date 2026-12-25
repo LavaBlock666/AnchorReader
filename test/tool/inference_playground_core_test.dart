@@ -456,6 +456,66 @@ void main() {
       expect(j['reviewNote'], '检查代词与语气');
     });
 
+    test('buildCompactEvalResultsJson omits glossary dump and keeps per-case context/source/output/expected', () {
+      final cfg = PlaygroundSessionConfig(
+        modelPath: 'models/Hy-MT3-1.8B-Q8_0.gguf',
+        worldbook: '示例世界书',
+        preferences: const ['偏好 A'],
+        glossary: const [
+          PlaygroundGlossaryEntry(id: 'g1', source: 'Cedar', target: '雪松'),
+          PlaygroundGlossaryEntry(id: 'g2', source: 'Rowan', target: '花楸'),
+        ],
+        cases: const [
+          PlaygroundCase(
+            id: 'c1',
+            label: 'case 1',
+            source: 'She *never* looked back.',
+            contextEntries: [ContextSentenceEntry(source: 'Rain fell heavily.')],
+            expectedOutput: '她<i>从未</i>回头。',
+            reviewNote: '检查斜体',
+          ),
+        ],
+      );
+      final payload = buildCompactEvalResultsJson(
+        cfg: cfg,
+        rawResults: const [
+          {
+            'caseId': 'c1',
+            'label': 'case 1',
+            'sourceText': 'She 「never」 looked back.',
+            'promptUser': 'VERY LONG PROMPT THAT SHOULD NOT BE SAVED',
+            'rawOutput': '她从未回头。',
+            'finalOutput': '她从未回头。',
+            'matchedFixedTerms': ['Cedar → 雪松'],
+            'elapsedMs': 1234,
+            'promptTokens': 88,
+            'cachedPromptTokens': 2,
+            'outputTokens': 10,
+          },
+        ],
+        rawBaseline: const {
+          'c1': {'finalOutput': '旧版译文'},
+        },
+      );
+
+      expect(payload['type'], 'playground_eval_results_v2');
+      expect(payload.containsKey('config'), isFalse);
+      final summary = payload['summary'] as Map<String, Object?>;
+      expect(summary['glossaryCount'], 2);
+      expect(summary.containsKey('glossary'), isFalse);
+      final item = (payload['items'] as List).single as Map<String, Object?>;
+      expect(item['context'], const ['Rain fell heavily.']);
+      expect(item['source'], 'She *never* looked back.');
+      expect(item['wireSource'], 'She 「never」 looked back.');
+      expect(item['output'], '她从未回头。');
+      expect(item.containsKey('rawOutput'), isFalse);
+      expect(item.containsKey('promptUser'), isFalse);
+      expect(item['expected'], '她<i>从未</i>回头。');
+      expect(item['reviewNote'], '检查斜体');
+      expect(item['baselineOutput'], '旧版译文');
+      expect(item['metrics'], {'ms': 1234, 'in': 88, 'cache': 2, 'out': 10});
+    });
+
     test('all synthetic P3.6-C presets build valid non-empty prompts without errors', () {
       for (final id in availablePresetIds) {
         final cfg = buildPreset(id);

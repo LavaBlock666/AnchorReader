@@ -977,6 +977,111 @@ List<PlaygroundGlossaryEntry> mergePlaygroundGlossary(
   return out;
 }
 
+/// Builds a compact evaluation results payload (`playground_eval_results_v2`)
+/// without dumping the full glossary table or verbatim prompt text.
+Map<String, Object?> buildCompactEvalResultsJson({
+  required PlaygroundSessionConfig cfg,
+  required List<Object?> rawResults,
+  Map<Object?, Object?> rawBaseline = const <Object?, Object?>{},
+  DateTime? savedAt,
+}) {
+  final caseById = <String, PlaygroundCase>{
+    for (final c in cfg.cases) c.id: c,
+  };
+  final modelKey = p.basename(cfg.modelPath);
+  final effectiveTemplate = cfg.translationOptions.promptTemplateForModel(
+    modelKey.isEmpty ? TranslationOptionsConfig.defaultModelKey : modelKey,
+  );
+
+  List<String> strList(Object? raw) {
+    if (raw is! List) return const <String>[];
+    return [
+      for (final e in raw)
+        if ('$e'.trim().isNotEmpty) '$e'.trim(),
+    ];
+  }
+
+  final items = <Map<String, Object?>>[];
+  for (final raw in rawResults) {
+    if (raw is! Map) continue;
+    final caseId = (raw['caseId'] as String?) ?? '';
+    final tc = caseById[caseId];
+    final contextEntries = (tc != null && tc.contextEntries.isNotEmpty)
+        ? tc.contextEntries
+        : cfg.contextEntries;
+    final contextLines = [
+      for (final e in contextEntries)
+        if (e.source.trim().isNotEmpty) e.source.trim(),
+    ];
+    final source = tc != null && tc.source.trim().isNotEmpty
+        ? tc.source.trim()
+        : ((raw['sourceText'] as String?) ?? '').trim();
+    final wireSource = ((raw['sourceText'] as String?) ?? '').trim();
+    final output = ((raw['finalOutput'] as String?) ?? '').trim();
+    final rawOutput = ((raw['rawOutput'] as String?) ?? '').trim();
+    final expected = (tc != null && tc.expectedOutput.isNotEmpty)
+        ? tc.expectedOutput
+        : ((raw['expectedOutput'] as String?) ?? '');
+    final reviewNote = (tc != null && tc.reviewNote.isNotEmpty)
+        ? tc.reviewNote
+        : ((raw['reviewNote'] as String?) ?? '');
+    final matchedFixed = strList(raw['matchedFixedTerms']);
+    final matchedGuidance = strList(raw['matchedGuidanceTerms']);
+    final warnings = strList(raw['warnings']);
+    final repairs = strList(raw['repairs']);
+    final baseEntry = rawBaseline[caseId];
+    final baselineOutput = baseEntry is Map
+        ? ((baseEntry['finalOutput'] as String?) ?? '').trim()
+        : '';
+
+    items.add(<String, Object?>{
+      'caseId': caseId,
+      'label': ((raw['label'] as String?) ?? tc?.label ?? caseId).trim(),
+      'context': contextLines,
+      'source': source,
+      if (wireSource.isNotEmpty && wireSource != source)
+        'wireSource': wireSource,
+      if (matchedFixed.isNotEmpty) 'matchedFixedTerms': matchedFixed,
+      if (matchedGuidance.isNotEmpty) 'matchedGuidanceTerms': matchedGuidance,
+      'output': output,
+      if (rawOutput.isNotEmpty && rawOutput != output) 'rawOutput': rawOutput,
+      'expected': expected,
+      if (reviewNote.trim().isNotEmpty) 'reviewNote': reviewNote,
+      if (warnings.isNotEmpty) 'warnings': warnings,
+      if (repairs.isNotEmpty) 'repairs': repairs,
+      if (baselineOutput.isNotEmpty) 'baselineOutput': baselineOutput,
+      'metrics': <String, Object?>{
+        'ms': raw['elapsedMs'],
+        'in': raw['promptTokens'],
+        'cache': raw['cachedPromptTokens'],
+        'out': raw['outputTokens'],
+      },
+    });
+  }
+
+  return <String, Object?>{
+    'type': 'playground_eval_results_v2',
+    'savedAt': (savedAt ?? DateTime.now()).toUtc().toIso8601String(),
+    'summary': <String, Object?>{
+      'modelPath': cfg.modelPath,
+      'contextSize': cfg.runtimeConfig.contextSize,
+      'temp': cfg.sampling.temp,
+      'topP': cfg.sampling.topP,
+      'topK': cfg.sampling.topK,
+      'penalty': cfg.sampling.penalty,
+      'styleId': cfg.translationOptions.translationStyleId,
+      'injectTermAttributes': cfg.translationOptions.injectTermAttributes,
+      'injectTermNotes': cfg.translationOptions.injectTermNotes,
+      if (cfg.worldbook.trim().isNotEmpty) 'worldbook': cfg.worldbook,
+      if (cfg.preferences.isNotEmpty) 'preferences': cfg.preferences,
+      if (effectiveTemplate.trim().isNotEmpty)
+        'customPromptTemplate': effectiveTemplate,
+      'glossaryCount': cfg.glossary.length,
+    },
+    'items': items,
+  };
+}
+
 /// Exports a JSON bundle directly compatible with AnchorReader config schemas.
 Map<String, Object?> exportAppCompatibleBundle(PlaygroundSessionConfig cfg) {
   final modelKey = p.basename(cfg.modelPath);

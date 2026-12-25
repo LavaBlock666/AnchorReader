@@ -119,5 +119,5 @@
 
 - **导入 App 调试 JSON**：直接粘贴 App「翻译调试 → 复制 JSON」输出（`TranslationDebugRecord`），自动还原 `sourceText`、`taggedSourceText`、`promptUser`、`contextEntries`、`styleId` 与采样参数。
 - **导出 App 兼容配置 JSON**：`schema: 'anchor_reader_playground_export_v1'`，含 `modelRuntimeConfig`、`translationOptionsConfig`、`sampling`、`customPromptTemplate`、`worldbook`、`preferences`、`glossary`。
-- **保存评估对比结果 JSON**：`type: 'playground_eval_results_v1'`，保存于 `.gitignore` 排除的 `tool/playground_local/`，包含 `config`、`results`（含 `expectedOutput` 与 `reviewNote`）及可选 `baseline`。
+- **保存评估对比结果 JSON**：`type: 'playground_eval_results_v2'`，保存于 `.gitignore` 排除的 `tool/playground_local/`；**不转储完整术语库与完整 Prompt**，仅保留紧凑 `summary`（含 `glossaryCount`、模型/采样/风格/世界书/偏好/模板）与每轮 `items`（`context`、`source`、`wireSource`［若不同］、`matchedFixedTerms`/`matchedGuidanceTerms`、`output`、`rawOutput`［若不同］、`expected`、`reviewNote`、`warnings`/`repairs`、`baselineOutput`、`metrics`）。加载接口同时兼容 `v1`、`v2` 与完整会话配置 JSON。
 - **输入标注简写转换（`InputMarkupConfig`）**：默认开启 `*...*` → `「...」`、`**...**` → `『...』`、`***...***` → `『「...」』`，支持用户自定义任意起止符或预设（Markdown/HTML/方括号/`~`/`#`）。

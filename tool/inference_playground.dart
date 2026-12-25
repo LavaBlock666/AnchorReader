@@ -370,21 +370,21 @@ Future<void> _handleRequest(
               ? body['results'] as List
               : const <Object?>[];
           final baseline = body['baseline'] is Map
-              ? body['baseline'] as Map
-              : const <String, Object?>{};
-          await file.writeAsString(
-            const JsonEncoder.withIndent('  ').convert(<String, Object?>{
-              'type': 'playground_eval_results_v1',
-              'savedAt': DateTime.now().toUtc().toIso8601String(),
-              'config': cfg.toJson(),
-              'results': results,
-              if (baseline.isNotEmpty) 'baseline': baseline,
-            }),
+              ? Map<Object?, Object?>.from(body['baseline'] as Map)
+              : const <Object?, Object?>{};
+          final payload = buildCompactEvalResultsJson(
+            cfg: cfg,
+            rawResults: results,
+            rawBaseline: baseline,
           );
+          final encoded = const JsonEncoder.withIndent('  ').convert(payload);
+          await file.writeAsString(encoded);
+          final items = payload['items'] as List;
           await _sendJson(req.response, 200, {
             'ok': true,
             'path': 'tool/playground_local/$safeName',
-            'resultCount': results.length,
+            'resultCount': items.length,
+            'bytes': utf8.encode(encoded).length,
           });
           return;
         }
@@ -394,6 +394,16 @@ Future<void> _handleRequest(
             return;
           }
           final decoded = jsonDecode(await file.readAsString());
+          if (decoded is Map &&
+              decoded['type'] == 'playground_eval_results_v2' &&
+              decoded['items'] is List) {
+            await _sendJson(req.response, 200, {
+              'v2Results': true,
+              if (decoded['summary'] is Map) 'summary': decoded['summary'],
+              'items': decoded['items'],
+            });
+            return;
+          }
           if (decoded is Map &&
               decoded['type'] == 'playground_eval_results_v1' &&
               decoded['config'] is Map) {

@@ -558,6 +558,7 @@ let state = {
 
 let activeCaseIdx = 0;
 let lastResults = [];
+let resultsById = {};
 let baselineById = {};
 let modalMode = '';
 
@@ -1115,7 +1116,10 @@ async function init() {
       const r = await api('/api/run', {config: state, testCase: c});
       updateStatusBadge(r.engine || {});
       el('previewBox').textContent = r.result.promptUser;
+      resultsById[r.result.caseId] = r.result;
       renderResults([r.result]);
+      const accCount = (state.cases || []).filter(item => resultsById[item.id]).length;
+      el('resultSummary').textContent = `本条完成（已累计 \${accCount} / \${state.cases.length} 条可保存）`;
       el('runHint').textContent = '完成';
     } catch (e) {
       el('runHint').textContent = '失败';
@@ -1132,7 +1136,9 @@ async function init() {
     try {
       const r = await api('/api/run_batch', {config: state});
       updateStatusBadge(r.engine || {});
-      renderResults(r.results || []);
+      const list = r.results || [];
+      list.forEach(item => { resultsById[item.caseId] = item; });
+      renderResults(list);
       el('runHint').textContent = '全部完成';
     } catch (e) {
       el('runHint').textContent = '失败';
@@ -1217,28 +1223,31 @@ async function init() {
   };
   el('btnSaveResults').onclick = async () => {
     collectFromUi();
-    if (!lastResults.length) {
-      toast('请先运行样例后再保存对比结果');
+    const collected = [];
+    (state.cases || []).forEach(c => {
+      const hit = resultsById[c.id] || lastResults.find(item => item.caseId === c.id);
+      if (!hit) return;
+      collected.push({
+        ...hit,
+        expectedOutput: c.expectedOutput || '',
+        reviewNote: c.reviewNote || '',
+      });
+    });
+    if (!collected.length) {
+      toast('请先运行至少一条样例后再保存对比结果');
       return;
     }
-    const name = prompt('保存到 tool/playground_local/ 的结果文件名（不含扩展名）：', 'p36c_eval_results');
+    const name = prompt('保存到 tool/playground_local/ 的精简结果文件名（不含扩展名）：', 'p36c_eval_results');
     if (!name) return;
-    const syncedResults = lastResults.map(r => {
-      const liveCase = (state.cases || []).find(c => c.id === r.caseId);
-      return {
-        ...r,
-        expectedOutput: liveCase ? (liveCase.expectedOutput || '') : (r.expectedOutput || ''),
-        reviewNote: liveCase ? (liveCase.reviewNote || '') : (r.reviewNote || ''),
-      };
-    });
     const r = await api('/api/local_files', {
       action: 'save_results',
       name,
       config: state,
-      results: syncedResults,
+      results: collected,
       baseline: baselineById,
     });
-    toast('已保存对比结果（' + r.resultCount + ' 条）：' + r.path);
+    const kb = r.bytes ? (' · ' + (r.bytes / 1024).toFixed(1) + ' KB') : '';
+    toast('已保存精简对比结果（' + r.resultCount + ' 条' + kb + '）：' + r.path);
   };
 
   el('btnSaveLocal').onclick = async () => {
@@ -1255,6 +1264,31 @@ async function init() {
     const pick = prompt('输入要加载的文件名：\\n' + files.join('\\n'), files[0]);
     if (!pick) return;
     const r = await api('/api/local_files', {action: 'load', name: pick});
+    if (r.v2Results) {
+      const mapped = (r.items || []).map(it => ({
+        caseId: it.caseId,
+        label: it.label,
+        sourceText: it.wireSource || it.source || '',
+        rawOutput: it.rawOutput || it.output || '',
+        finalOutput: it.output || '',
+        expectedOutput: it.expected || '',
+        reviewNote: it.reviewNote || '',
+        warnings: it.warnings || [],
+        repairs: it.repairs || [],
+        matchedFixedTerms: it.matchedFixedTerms || [],
+        matchedGuidanceTerms: it.matchedGuidanceTerms || [],
+        elapsedMs: it.metrics ? (it.metrics.ms ?? 0) : 0,
+        promptTokens: it.metrics ? it.metrics.in : null,
+        cachedPromptTokens: it.metrics ? it.metrics.cache : null,
+        outputTokens: it.metrics ? it.metrics.out : null,
+        effectiveContextSize: r.summary ? (r.summary.contextSize || 2048) : 2048,
+        backendLabel: '已加载结果',
+        promptUser: '（精简结果文件未包含完整 Prompt）',
+      }));
+      renderResults(mapped);
+      toast('已加载精简对比结果（' + mapped.length + ' 条，未覆盖当前术语库）');
+      return;
+    }
     state = r.config;
     activeCaseIdx = 0;
     if (r.baseline) baselineById = r.baseline;
