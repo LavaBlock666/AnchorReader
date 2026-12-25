@@ -52,7 +52,29 @@
 - **纯 Dart 共享约束**：`lib/domain/translation/` 中的配置与核心编解码（如 `ModelRuntimeConfig`、`TranslationOptionsConfig`、`PromptBuilder`、`inline_format_tags.dart`）及 `lib/domain/glossary/` 不得引入 `package:flutter/...`，以便 `tool/inference_playground.dart` 直接复用；
 - **EPUB 修订层 / 段落编辑重映射**→ 同步检查 `translation_remap.dart` 与 `annotation_remap.dart`。
 
-## 4. 安全、版权与工作流硬约束
+## 4. 每轮迭代与文档同步纪律（强制）
+
+### 4.1 触发条件 → 必更新文档矩阵
+
+| 改动类型 | 必更新文档 | 要求 |
+|---|---|---|
+| **每轮功能开发 / Bug 修复 / 待办推进** | [docs/plans/roadmap.md](docs/plans/roadmap.md)、[docs/plans/p3-plan.md](docs/plans/p3-plan.md) | 同步当前状态、已完成条目与遗留待办；完成完整子阶段里程碑时在 `docs/reports/p<N>/` 新建报告 |
+| **项目结构或文档结构改变**（新增/移动/删除文件、目录、脚本、测试分组或文档分类） | [docs/architecture.md](docs/architecture.md)、主 [README.md](README.md) | 更新模块清单与目录树，并在提交前校验文档内相对路径链接无断链 |
+| **用户可见功能增删改、依赖/DB 升级或大版本发布** | 主 [README.md](README.md)（发版时另建 `docs/releases/release-x.y.z.md`） | 更新版本状态（区分已发布基线与 `main` 开发进展）、核心功能、常用命令与发布说明 |
+| **核心数据格式 / 协议变更**（DB / XLSX / Prompt / 角括号线格式 / 缓存键 / 修订层 / 词典 / 工作台 JSON） | [docs/contracts.md](docs/contracts.md) | 更新契约定义并同步核查全部下游消费者（含 `tool/playground/`） |
+| **新增长期工程约定、安全/版权红线或工具链变化** | 本文件（`AGENTS.md`） | 保持精炼、避免重复历史流水 |
+
+> **历史快照冻结规则**：`docs/reports/` 下的历史阶段交付报告只读归档、**禁止回改**；涉及项目当前真实行为时，一律以 4 份活文档 + 现役 `docs/plans/` + 源码为准。
+
+### 4.2 提交前 5 步门禁自检
+
+1. 运行 `dart analyze`（`No issues found!`）与 `flutter test --reporter compact`（全绿）；
+2. 按上表「触发条件 → 必更新文档」逐项核对并同步文档（**严禁代码已改但文档滞后**）；
+3. 若本轮新增/移动了文件或文档，校验活文档与规划文档内的相对路径链接无断链；
+4. 检查 `git status`，确保不含 `samples/`、`tool/playground_local/`、`.gguf`、keystore 或 `build/` 产物；
+5. 单轮闭环即做本地 `git commit`（严禁连续多轮堆积未提交改动）。
+
+## 5. 安全、版权与工作流硬约束
 
 - **版权红线**：`samples/` 与 `tool/playground_local/` 均已写入 `.gitignore`。**严禁** `git add samples/` 或 `git add tool/playground_local/`，**严禁**将版权书籍的大段原文粘贴进代码、测试、文档或联网请求。
 - **Git 提交**：默认仅做**本地提交**，未经用户明确要求不得 `git push`。

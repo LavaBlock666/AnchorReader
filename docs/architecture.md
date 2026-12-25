@@ -55,14 +55,14 @@ flowchart TB
 ### 2.1 应用入口与核心基础设施
 | 目录 | 职责与核心文件 | 典型用法 |
 |---|---|---|
-| `lib/app/` | `app.dart`（`MaterialApp` + `AnchorScrollBehavior`）、`providers.dart`（Riverpod 全局注入）、`theme.dart` | 全局路由、主题切换、依赖装配 |
+| `lib/app/` | `app.dart`（`MaterialApp` + `AnchorScrollBehavior`）、`palette.dart`（调色板常量）、`providers.dart`（Riverpod 全局注入）、`theme.dart` | 全局路由、主题切换、依赖装配 |
 | `lib/core/db/` | `tables.dart`（14 张 Drift 表定义）、`app_database.dart`（`schemaVersion = 13` 迁移）、`app_database.g.dart`（生成代码） | 增改表后执行 `dart run build_runner build` |
-| `lib/core/widgets/` | `smooth_scroll_behavior.dart`（跨页面防抖滚动物理）、`fixed_viewport.dart` 等通用组件 | 设置/笔记/正文统一复用防抖滚动 |
+| `lib/core/widgets/` | `app_section_tab_bar.dart`、`app_segmented_button.dart`、`app_toast.dart`、`compact_option_row.dart`、`fixed_viewport.dart`、`keyboard_inset_padding.dart`、`smooth_scroll_behavior.dart`（7 个通用组件） | 全应用统一分栏、胶囊选项、轻量提示、键盘局部避让与防抖滚动 |
 
 ### 2.2 数据层（`lib/data/`）
 | 目录 | 职责与核心文件 | 典型用法 |
 |---|---|---|
-| `lib/data/models/` | 数据传输/视图辅助模型 | 跨仓库与 UI 轻量映射 |
+| `lib/data/models/` | `shelf_book.dart`（书架视图聚合模型） | 书架列表与仓库映射 |
 | `lib/data/repositories/` | `book_repository.dart`、`glossary_repository.dart`、`translation_repository.dart`、`reader_annotation_repository.dart`、`note_repository.dart`、`word_favorites_repository.dart`、`worldbook_repository.dart`、`translation_preferences_repository.dart`、`book_edit_overlay_store.dart` | 封装 Drift CRUD 与 JSON 持久化 |
 | `lib/data/services/translation/` | `llama_translation_engine.dart`（`llamadart` 加载/Vulkan 回退 CPU）、`model_manager.dart`、`model_benchmark_service.dart`、`translation_queue.dart`、`translation_service.dart`（按句规划、缓存、KV 前缀、调试环形缓冲、滚动让步） | 阅读页翻译与设置页基准测试 |
 | `lib/data/services/epub/` | `book_import_service.dart`、`epub_parser_service.dart`、`epub_document_cache.dart`（L1/L2 缓存）、`epub_patch_exporter.dart` | 导入 EPUB、解析章节、导出修订 EPUB |
@@ -79,9 +79,9 @@ flowchart TB
 | `lib/domain/reader/translation/` | `auto_translate_scope.dart`、`translation_block_style.dart`、`translation_remap.dart`、`translation_rich_text.dart`（局部标签 + 术语高亮 + 启发式兜底）、`translation_typography.dart` |
 | `lib/domain/translation/` | `prompt_builder.dart`、`prompt_template.dart`、`prompt_budget.dart`、`inline_format_tags.dart`（`「」`/`『』` 与反相斜体折叠）、`sentence_splitter.dart`（DP 均衡拆句 + 固定术语隔离）、`translation_postprocessor.dart`、`translation_cache_key.dart`、`translation_debug_log.dart`（内存 50 条环形缓冲）、`translation_options_config.dart`、`model_runtime_config.dart`、`translation_preference.dart`、`worldbook_config.dart`、`translation_style.dart`、`translation_result.dart`、`page_text_splitter.dart` |
 | `lib/domain/glossary/` | `glossary_term.dart`、`term_type.dart`、`term_matcher.dart`、`punctuation_normalizer.dart`、`glossary_codec.dart`、`glossary_xlsx_codec.dart`（双表 XLSX 编解码） |
-| `lib/domain/library/` | 书架排序、筛选与合集视图辅助 |
-| `lib/domain/notes/` | `UnifiedNote` 领域模型 |
-| `lib/domain/theme/` | 主题预设与单槽自定义色板模型 |
+| `lib/domain/library/` | `shelf_sort.dart`（4 维排序与 `filterShelfBooksByTitle` 纯书名多词 AND 搜索） |
+| `lib/domain/notes/` | `unified_note.dart`（`UnifiedNote` 领域模型） |
+| `lib/domain/theme/` | `app_theme_config.dart`（4 套主题预设与单槽自定义色板模型） |
 
 ### 2.4 界面层（`lib/features/`）
 | 目录 | 核心页面与职责 |
@@ -117,4 +117,4 @@ flowchart TB
 | `docs/reports/p0..p3/` | 历史阶段交付报告归档 |
 | `docs/screenshots/` | 文档配图 |
 
-新增文件的放置规则以根目录 [AGENTS.md](../AGENTS.md) 第 2 节为强制标准。
+新增文件的放置规则以及结构变动后的文档同步义务（必同步更新本文件与 [README.md](../README.md) 目录树），以根目录 [AGENTS.md](../AGENTS.md) 第 2、4 节为强制标准。

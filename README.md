@@ -2,7 +2,7 @@
 
 离线优先的英文小说阅读器。目标是把英文小说中的专名、种族名和世界设定稳定地带进中文译文，而不是把整本书交给会反复改名的通用机翻。
 
-**当前状态：`v1.0.3+4` 基线后持续迭代（P3.1–P3.5 已完成，P3.6 收尾专项进行中，DB `schemaVersion = 13`）**
+**当前版本：已发布基线 `v1.0.3+4`；`main` 开发分支已完成 P3.1–P3.5、P3.5 后 UX/性能收尾、项目与文档结构重构及 P3.6-C 第 1 步（DB `schemaVersion = 13`）**
 
 ## 必读文档导航
 
@@ -99,6 +99,25 @@ tool/scripts/fast_cycle.sh debug <serial>
 
 - **模型**（不入 APK）：`Hy-MT3-1.8B-Q8_0.gguf`，查找顺序：设置页导入路径 → `Android/data/com.anchorreader.app/files/models/` → 应用内部 `files/models/` → `/data/local/tmp/`。
 - **词典**：内置 `assets/dict/ecdict_mini.db`，构建脚本 `tool/scripts/build_ecdict.py`（依赖未入库的 `dict/ecdict.csv`）；运行期支持在设置页导入兼容结构的自定义 `.db` 词典。
+
+## Release 签名与发布到 GitHub Releases
+
+- **签名配置**：`android/anchor-release.jks` 与 `android/key.properties` 均已 gitignore（含密钥，请自行备份），`build.gradle.kts` 从 `key.properties` 读取 release 签名。换正式签名后不能覆盖安装 Debug 签名版本，需先卸载重装。
+- **发布步骤**：
+  1. 更新 `pubspec.yaml` 的 version / build number，并新建 `docs/releases/release-x.y.z.md`；
+  2. 执行 `dart analyze` 与全量 `flutter test --reporter compact`；
+  3. 构建 arm64 Release APK 并校验签名：
+     ```powershell
+     $env:JAVA_HOME = "D:\Java\JDK21"
+     & "D:\Android\Sdk\build-tools\36.0.0\apksigner.bat" verify --print-certs build\app\outputs\flutter-apk\app-release.apk
+     ```
+  4. 记录 APK 大小与 SHA-256，创建 tag 与 GitHub Release 上传 APK，并同步更新本 `README.md` 版本状态。
+
+## 当前已知问题
+
+- 阅读器锁定竖屏，不支持横屏旋转或分屏
+- 实验性 Vulkan GPU 卸载因机型驱动差异可能自动回退 CPU 推理
+- 应用保留 `INTERNET` 权限以预留后续模型/词典下载，当前全部阅读、查词与翻译功能完全离线运行
 
 ## 版权与隐私说明
 

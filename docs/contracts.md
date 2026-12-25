@@ -85,18 +85,21 @@
 - **反相斜体折叠（`invertItalic = true`）**：当整句绝大多数为斜体、仅少数词语还原为正体时，改用单对 `「…」` 包裹少数正体词送模，后处理反相还原为 `<i>…</i>正体词<i>…</i>`；若模型丢失/损坏标记，保守回退为整句 `<i>…</i>`。
 - **单句防回刷**：`buildTranslationRichLayout` 在单句存在显式 `<i>` 区间时，禁止启发式子句规则将 `italic` 重新覆盖到正体词上。
 
-### 3.4 翻译缓存指纹
-`TranslationCacheKey` 综合 `bookId`、`sourceHash`、`glossaryFingerprint`、`promptVersion`、`modelId`、`styleId`。  
-`blockFingerprintRaw` 包含 `split`、`merge`、`tags`、`worldbook`、`preferences`、`template`、`ctxEnabled`、`ctxMode`、`ctxN`、`ctxSeed`、`invertItalicMask`（若有）、各句 `prompt.fingerprint`（含 `inlineTagWire: 'corner_v1'` 当句含标记时）。纯展示选项（`sentenceInterleaveDisplay`、`retranslateSingleSentence`、`temperature`）不进入缓存键。
+### 3.4 译文排版非缓存配置与翻译缓存指纹
+- **非缓存显示选项**：`TranslationTypographyConfig.serifUprightBold`（默认 `true` = 字重 `600`，`false` = `400`，仅在「字体区别」+ 衬线译文字体时生效）、`sentenceInterleaveDisplay`、`retranslateSingleSentence`、`temperature` 均**不进入**翻译缓存键。
+- **缓存键组成**：`TranslationCacheKey` 综合 `bookId`、`sourceHash`、`glossaryFingerprint`、`promptVersion`、`modelId`、`styleId`。  
+  `blockFingerprintRaw` 包含 `split`、`merge`、`tags`、`worldbook`、`preferences`、`template`、`ctxEnabled`、`ctxMode`、`ctxN`、`ctxSeed`、`invertItalicMask`（若有）、各句 `prompt.fingerprint`（含 `inlineTagWire: 'corner_v1'` 当句含标记时）。
 
 ---
 
-## 四、EPUB 修订层与笔记重映射
+## 四、EPUB 修订层、文档缓存、滚动让步与笔记重映射
 
-源码：[book_edit_overlay.dart](../lib/domain/reader/epub/book_edit_overlay.dart)、[toc_helper.dart](../lib/domain/reader/epub/toc_helper.dart)、[translation_remap.dart](../lib/domain/reader/translation/translation_remap.dart)、[annotation_remap.dart](../lib/domain/reader/navigation/annotation_remap.dart)。
+源码：[book_edit_overlay.dart](../lib/domain/reader/epub/book_edit_overlay.dart)、[epub_document_cache.dart](../lib/data/services/epub/epub_document_cache.dart)、[toc_helper.dart](../lib/domain/reader/epub/toc_helper.dart)、[translation_remap.dart](../lib/domain/reader/translation/translation_remap.dart)、[annotation_remap.dart](../lib/domain/reader/navigation/annotation_remap.dart)、[translation_service.dart](../lib/data/services/translation/translation_service.dart)。
 
-- 手动合并/拆分/编辑段落保存在 `BookEditOverlay` 修订层（不破坏原始 EPUB），保存时同步重映射译文缓存、`ReaderHighlights` 与 `Bookmarks` 的 `(chapter, block, offset)`。
-- 章节展示与排序统一基于 `doc.toc` 动态解析逻辑章节标题；高亮/书签跳转支持基于 `selectedText` / `excerpt` 的文本锚点兜底定位。
+- **EPUB 文档缓存**：`EpubDocumentCache.cacheVersion = 3`（含异常空白清洗与内联样式合并）。
+- **修订层与重映射**：手动合并/拆分/编辑段落保存在 `BookEditOverlay` 修订层（不破坏原始 EPUB），保存时同步重映射译文缓存、`ReaderHighlights` 与 `Bookmarks` 的 `(chapter, block, offset)`。
+- **章节与锚点**：章节展示与排序统一基于 `doc.toc` 动态解析逻辑章节标题；高亮/书签跳转支持基于 `selectedText` / `excerpt` 的文本锚点兜底定位。
+- **翻译滚动让步**：`TranslationService.setUiScrolling` 在 UI 滚动时对自动翻译任务（`!manual`）最多让步 `600ms`；`setAutoTranslationPaused` 在抽屉/设置弹层打开时暂停自动预译。
 
 ---
 
@@ -106,7 +109,7 @@
 
 - 自定义词典独立存放在 `ApplicationSupport/user_dict/`，与内置解压目录 `dict/` 隔离。
 - 导入时在后台 Isolate 执行 `PRAGMA quick_check` 与 `entries` 必要列校验，失败不覆盖现有词典；支持一键恢复内置词典。
-- 全量 ZIP 导出排除 `models/`、`dict/`、`user_dict/` 等可重建/大体积目录。
+- 全量 ZIP 导出排除全部 5 个可重建/大体积顶层目录：`models`、`epub_doc_cache`、`exports`、`dict`、`user_dict`（以及任意 `.gguf`、`.gguf.part`、`.gguf.tmp` 文件）。
 
 ---
 
