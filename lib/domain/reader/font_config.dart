@@ -401,35 +401,21 @@ class AppFontCatalog {
     return false;
   }
 
-  static FontWeight _fontWeightFromInt(int raw) {
-    final snapped = ((raw / 100).round() * 100).clamp(100, 900);
-    return switch (snapped) {
-      100 => FontWeight.w100,
-      200 => FontWeight.w200,
-      300 => FontWeight.w300,
-      400 => FontWeight.w400,
-      500 => FontWeight.w500,
-      600 => FontWeight.w600,
-      700 => FontWeight.w700,
-      800 => FontWeight.w800,
-      _ => FontWeight.w900,
-    };
-  }
-
-  /// 在 `字体区别` 模式下且当前生效译文字体为衬线类时，调高非斜体译文正体字重以区分 400 楷体斜体；
-  /// 非衬线字体自动跳过。若 [style] 已显式带有更高字重（如粗体），不会降级。
+  /// 在 `字体区别` 模式下且当前生效译文字体为衬线类时，按开关以 `w600` 加粗非斜体译文正体，
+  /// 以区分 `w400` 楷体斜体；非衬线字体自动跳过。若 [style] 已显式带有更高字重（如粗体），不会降级。
   static TextStyle applyTranslationUprightStyle(
     TextStyle style, {
     required TranslationItalicMode italicMode,
     required String effectiveTranslationFontId,
     required List<CustomFontEntry> customFonts,
-    required int serifUprightFontWeight,
+    required bool serifUprightBold,
   }) {
-    if (italicMode != TranslationItalicMode.fontSwitch ||
+    if (!serifUprightBold ||
+        italicMode != TranslationItalicMode.fontSwitch ||
         !isSerifTranslationFont(effectiveTranslationFontId, customFonts)) {
       return style;
     }
-    final target = _fontWeightFromInt(serifUprightFontWeight.clamp(400, 700));
+    const target = FontWeight.w600;
     final current = style.fontWeight;
     if (current != null && current.value > target.value) {
       return style;

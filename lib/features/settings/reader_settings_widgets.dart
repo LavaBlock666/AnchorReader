@@ -741,7 +741,6 @@ class _ReaderTranslationSettingsSectionState
   late double _draftTemperature;
   late double _draftFontSizeScale;
   late double _draftLineHeight;
-  late int _draftSerifUprightWeight;
 
   @override
   void initState() {
@@ -764,8 +763,6 @@ class _ReaderTranslationSettingsSectionState
     );
     _draftFontSizeScale = widget.translationTypography.fontSizeScale;
     _draftLineHeight = widget.translationTypography.lineHeight;
-    _draftSerifUprightWeight =
-        widget.translationTypography.serifUprightFontWeight;
   }
 
   @override
@@ -794,8 +791,6 @@ class _ReaderTranslationSettingsSectionState
     if (oldWidget.translationTypography != widget.translationTypography) {
       _draftFontSizeScale = widget.translationTypography.fontSizeScale;
       _draftLineHeight = widget.translationTypography.lineHeight;
-      _draftSerifUprightWeight =
-          widget.translationTypography.serifUprightFontWeight;
     }
   }
 
@@ -1005,7 +1000,7 @@ class _ReaderTranslationSettingsSectionState
               italicMode: previewConfig.italicMode,
               effectiveTranslationFontId: effectiveTrFontId,
               customFonts: widget.customFonts,
-              serifUprightFontWeight: _draftSerifUprightWeight,
+              serifUprightBold: previewConfig.serifUprightBold,
             );
             final indentSpan = buildFirstLineIndentSpan(
               widget.bodyIndentEm.clamp(0.0, 4.0).toDouble(),
@@ -1187,7 +1182,7 @@ class _ReaderTranslationSettingsSectionState
                         effId,
                         widget.customFonts,
                       );
-                      final showWeightSlider = widget.translationTypography
+                      final showBoldSwitch = widget.translationTypography
                                   .italicMode ==
                               TranslationItalicMode.fontSwitch &&
                           isSerif;
@@ -1211,7 +1206,8 @@ class _ReaderTranslationSettingsSectionState
                         italicMode: widget.translationTypography.italicMode,
                         effectiveTranslationFontId: effId,
                         customFonts: widget.customFonts,
-                        serifUprightFontWeight: _draftSerifUprightWeight,
+                        serifUprightBold:
+                            widget.translationTypography.serifUprightBold,
                       );
                       final swatchItalic =
                           AppFontCatalog.applyTranslationItalicStyle(
@@ -1223,53 +1219,21 @@ class _ReaderTranslationSettingsSectionState
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (showWeightSlider) ...[
-                            const SizedBox(height: 6),
-                            Text('衬线译文正体字重：$_draftSerifUprightWeight'),
-                            Slider(
-                              value: _draftSerifUprightWeight.toDouble().clamp(
-                                    TranslationTypographyConfig
-                                        .minSerifUprightFontWeight
-                                        .toDouble(),
-                                    TranslationTypographyConfig
-                                        .maxSerifUprightFontWeight
-                                        .toDouble(),
-                                  ),
-                              min: TranslationTypographyConfig
-                                  .minSerifUprightFontWeight
-                                  .toDouble(),
-                              max: TranslationTypographyConfig
-                                  .maxSerifUprightFontWeight
-                                  .toDouble(),
-                              divisions: 3,
-                              onChanged: (value) => setState(
-                                () => _draftSerifUprightWeight =
-                                    TranslationTypographyConfig
-                                        .normalizeSerifUprightWeight(
-                                  value.round(),
+                          if (showBoldSwitch)
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('加粗衬线译文正体'),
+                              subtitle: const Text(
+                                '开启后以 600 字重显示衬线非斜体正体，与 400 楷体斜体拉开区分（非衬线字体自动跳过）',
+                              ),
+                              value: widget.translationTypography.serifUprightBold,
+                              onChanged: (value) =>
+                                  widget.onTranslationTypographyChanged?.call(
+                                widget.translationTypography.copyWith(
+                                  serifUprightBold: value,
                                 ),
                               ),
-                              onChangeEnd: (value) {
-                                final snapped = TranslationTypographyConfig
-                                    .normalizeSerifUprightWeight(value.round());
-                                setState(
-                                  () => _draftSerifUprightWeight = snapped,
-                                );
-                                widget.onTranslationTypographyChanged?.call(
-                                  widget.translationTypography.copyWith(
-                                    serifUprightFontWeight: snapped,
-                                  ),
-                                );
-                              },
                             ),
-                            Text(
-                              '调高衬线译文非斜体正体字重，以区分楷体斜体（非衬线字体自动跳过）',
-                              style: swatchTheme.textTheme.bodySmall?.copyWith(
-                                color:
-                                    swatchTheme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
                           const SizedBox(height: 6),
                           Container(
                             width: double.infinity,

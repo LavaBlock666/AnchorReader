@@ -29,14 +29,38 @@ class LibraryPage extends ConsumerStatefulWidget {
   ConsumerState<LibraryPage> createState() => _LibraryPageState();
 }
 
-class _LibraryPageState extends ConsumerState<LibraryPage> {
+class _LibraryPageState extends ConsumerState<LibraryPage>
+    with SingleTickerProviderStateMixin {
   final _importService = BookImportService();
   bool _importing = false;
   int _tab = 0;
+  final Set<int> _visitedTabs = <int>{0};
+  late final AnimationController _tabAnimController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+    value: 1.0,
+  );
+  late final Animation<double> _tabFadeAnim = CurvedAnimation(
+    parent: _tabAnimController,
+    curve: Curves.easeOutCubic,
+  );
+  late final Animation<Offset> _tabSlideAnim = Tween<Offset>(
+    begin: const Offset(0.025, 0),
+    end: Offset.zero,
+  ).animate(_tabFadeAnim);
   DateTime? _lastBackPressAt;
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   String _searchQuery = '';
+
+  void _selectHomeTab(int index) {
+    if (index == _tab) return;
+    setState(() {
+      _tab = index;
+      _visitedTabs.add(index);
+    });
+    _tabAnimController.forward(from: 0.0);
+  }
 
   @override
   void initState() {
@@ -48,6 +72,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
 
   @override
   void dispose() {
+    _tabAnimController.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
@@ -342,7 +367,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         if (didPop) return;
         final now = DateTime.now();
         if (_tab != 0) {
-          setState(() => _tab = 0);
+          _selectHomeTab(0);
           _lastBackPressAt = now;
           showAppToast(context, '再按一次退出');
           return;
@@ -400,7 +425,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       title: ['书架', '学习笔记', '设置'][i],
                       selected: _tab == i,
                       color: Theme.of(context).scaffoldBackgroundColor,
-                      onTap: () => setState(() => _tab = i),
+                      onTap: () => _selectHomeTab(i),
                     ),
                   const SizedBox(width: 8),
                 ],
@@ -411,22 +436,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
       ),
       body: Padding(
         padding: const EdgeInsets.only(top: 14),
-        child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 220),
-        transitionBuilder: (child, animation) => FadeTransition(
-          opacity: animation,
+        child: FadeTransition(
+          opacity: _tabFadeAnim,
           child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0.02, 0),
-              end: Offset.zero,
-            ).animate(animation),
-            child: child,
-          ),
-        ),
-        child: KeyedSubtree(
-          key: ValueKey(_tab),
-          child: _tab == 0
-              ? shelf.when(
+            position: _tabSlideAnim,
+            child: IndexedStack(
+              index: _tab,
+              children: [
+                shelf.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, stack) => Center(
           child: Padding(
@@ -718,17 +735,22 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
             ),
           );
         },
-      )
-              : _tab == 1
-                  ? WordFavoritesPage(
-                      repository: ref.read(wordFavoritesRepositoryProvider),
-                      dictionaryService: ref.read(dictionaryServiceProvider),
-                      glossaryRepository: ref.read(glossaryRepositoryProvider),
-                      noteRepository: ref.read(noteRepositoryProvider),
-                      embedded: true,
-                    )
-                  : const SettingsPage(embedded: true),
-        ),
+      ),
+                _visitedTabs.contains(1)
+                    ? WordFavoritesPage(
+                        repository: ref.read(wordFavoritesRepositoryProvider),
+                        dictionaryService: ref.read(dictionaryServiceProvider),
+                        glossaryRepository: ref.read(glossaryRepositoryProvider),
+                        noteRepository: ref.read(noteRepositoryProvider),
+                        embedded: true,
+                      )
+                    : const SizedBox.shrink(),
+                _visitedTabs.contains(2)
+                    ? const SettingsPage(embedded: true)
+                    : const SizedBox.shrink(),
+              ],
+            ),
+          ),
         ),
       ),
       ),

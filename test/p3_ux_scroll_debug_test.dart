@@ -13,10 +13,12 @@ import 'package:anchor_reader/data/services/llama_translation_engine.dart';
 import 'package:anchor_reader/data/services/model_manager.dart';
 import 'package:anchor_reader/data/services/translation_queue.dart';
 import 'package:anchor_reader/data/services/translation_service.dart';
+import 'package:anchor_reader/domain/library/shelf_sort.dart';
 import 'package:anchor_reader/domain/reader/reader_preferences.dart';
 import 'package:anchor_reader/domain/translation/model_runtime_config.dart';
 import 'package:anchor_reader/domain/translation/translation_debug_log.dart';
 import 'package:anchor_reader/domain/translation/translation_options_config.dart';
+import 'package:anchor_reader/features/library/library_page.dart';
 import 'package:anchor_reader/features/settings/settings_page.dart';
 import 'package:anchor_reader/features/settings/translation_debug_log_page.dart';
 import 'package:drift/native.dart';
@@ -266,6 +268,92 @@ void main() {
         tester.getTopLeft(find.text('翻译调试')).dy,
         lessThan(tester.getTopLeft(find.text('开发与数据导出')).dy),
       );
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.runAsync(db.close);
+    }
+  });
+
+  testWidgets('SettingsPage defers body mount on first frame for smooth animation', (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final repo = BookRepository(db);
+    final prefsController = StreamController<ReaderPreferences>.broadcast();
+    addTearDown(prefsController.close);
+
+    try {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            bookRepositoryProvider.overrideWithValue(repo),
+            readerPreferencesProvider.overrideWith((ref) async* {
+              yield ReaderPreferences.defaults;
+              yield* prefsController.stream;
+            }),
+          ],
+          child: MaterialApp(
+            theme: buildAnchorTheme(),
+            home: const SettingsPage(),
+          ),
+        ),
+      );
+
+      // First frame renders only the TabBar so transitions never drop frames.
+      expect(find.text('阅读'), findsOneWidget);
+      expect(find.text('界面字体'), findsNothing);
+
+      // After animation settles, tab 0 body mounts cleanly.
+      await tester.pumpAndSettle();
+      expect(find.text('界面字体'), findsOneWidget);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.runAsync(db.close);
+    }
+  });
+
+  testWidgets('LibraryPage keeps SettingsPage alive across home tab switches', (tester) async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    final repo = BookRepository(db);
+    final prefsController = StreamController<ReaderPreferences>.broadcast();
+    addTearDown(prefsController.close);
+
+    try {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            databaseProvider.overrideWithValue(db),
+            bookRepositoryProvider.overrideWithValue(repo),
+            readerPreferencesProvider.overrideWith((ref) async* {
+              yield ReaderPreferences.defaults;
+              yield* prefsController.stream;
+            }),
+            shelfSortProvider.overrideWith(
+              (ref) => Stream<ShelfSortConfig>.value(ShelfSortConfig.defaults),
+            ),
+          ],
+          child: MaterialApp(
+            theme: buildAnchorTheme(),
+            home: const LibraryPage(seedSample: false),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Settings -> select 排版 tab.
+      await tester.tap(find.byIcon(Icons.settings_outlined));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('排版'));
+      await tester.pumpAndSettle();
+      expect(find.text('正文字体'), findsAtLeastNWidgets(1));
+
+      // Switch back to 书架 then back to 设置 -> 排版 stays active (kept alive).
+      await tester.tap(find.byIcon(Icons.library_books_outlined).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.settings_outlined));
+      await tester.pumpAndSettle();
+      expect(find.text('正文字体'), findsAtLeastNWidgets(1));
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();

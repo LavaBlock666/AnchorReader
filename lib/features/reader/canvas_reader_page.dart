@@ -8433,7 +8433,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         italicMode: _translationTypography.italicMode,
         effectiveTranslationFontId: _effectiveTranslationFontId,
         customFonts: _customFonts,
-        serifUprightFontWeight: _translationTypography.serifUprightFontWeight,
+        serifUprightBold: _translationTypography.serifUprightBold,
       );
     }
     final inherited = detectWholeBlockStyle(sourceBlock);
@@ -8457,7 +8457,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         italicMode: _translationTypography.italicMode,
         effectiveTranslationFontId: _effectiveTranslationFontId,
         customFonts: _customFonts,
-        serifUprightFontWeight: _translationTypography.serifUprightFontWeight,
+        serifUprightBold: _translationTypography.serifUprightBold,
       );
     }
     return styled;

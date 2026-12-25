@@ -43,14 +43,17 @@ class SettingsPage extends ConsumerStatefulWidget {
   ConsumerState<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends ConsumerState<SettingsPage> {
+class _SettingsPageState extends ConsumerState<SettingsPage>
+    with TickerProviderStateMixin {
   static const List<String> _settingsTabs = <String>['阅读', '排版', '翻译', '高级'];
 
   Future<ModelStatus>? _status;
   Future<LookupTokenRulesStatus>? _tokenRulesStatus;
   Future<ThermalSnapshot>? _thermalStatus;
   Future<int>? _dictEntryCount;
-  final Set<int> _builtTabs = <int>{0};
+  final Set<int> _builtTabs = <int>{};
+  late final AnimationController _deferMountController;
+  late final AnimationController _panelFadeController;
   String _activeModelKey = ModelManager.modelFileName;
   bool _importing = false;
   bool _updatingRules = false;
@@ -62,8 +65,38 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   void initState() {
     super.initState();
-    // Tab 0 (阅读) needs zero disk/SQLite I/O; heavy futures load lazily when
-    // entering 翻译 (tab 2) or 高级 (tab 3) to eliminate first-open stutter.
+    // Defer heavy tab body mounting past the opening transition/TabBar slide
+    // so home-page slide-in and TabBar indicator animations stay smooth.
+    _panelFadeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 150),
+      value: 1.0,
+    );
+    _deferMountController = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: widget.embedded ? 90 : 32),
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.completed && mounted) {
+          if (_builtTabs.contains(_section)) return;
+          setState(() {
+            _builtTabs.add(_section);
+            if (_section == 2) {
+              _ensureTranslationTabLoaded();
+            } else if (_section == 3) {
+              _ensureAdvancedTabLoaded();
+            }
+          });
+          _panelFadeController.forward(from: 0.0);
+        }
+      });
+    _deferMountController.forward(from: 0.0);
+  }
+
+  @override
+  void dispose() {
+    _deferMountController.dispose();
+    _panelFadeController.dispose();
+    super.dispose();
   }
 
   void _ensureTranslationTabLoaded() {
@@ -85,15 +118,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 
   void _selectSection(int section) {
-    setState(() {
-      _section = section;
-      _builtTabs.add(section);
-      if (section == 2) {
-        _ensureTranslationTabLoaded();
-      } else if (section == 3) {
-        _ensureAdvancedTabLoaded();
-      }
-    });
+    if (section == _section) return;
+    setState(() => _section = section);
+    if (_builtTabs.contains(section)) {
+      _deferMountController.stop();
+      _panelFadeController.forward(from: 0.0);
+    } else {
+      _deferMountController.forward(from: 0.0);
+    }
   }
 
   Future<void> _openPromptTemplateEditorFromSettings(
@@ -337,20 +369,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             onChanged: _selectSection,
           ),
           Expanded(
-            child: IndexedStack(
-              index: _section,
-              children: [
-                _readingPanel(context, prefs),
-                _builtTabs.contains(1)
-                    ? _typographyPanel(context, prefs)
-                    : const SizedBox.shrink(),
-                _builtTabs.contains(2)
-                    ? _translationPanel(context, prefs)
-                    : const SizedBox.shrink(),
-                _builtTabs.contains(3)
-                    ? _advancedPanel(context, prefs)
-                    : const SizedBox.shrink(),
-              ],
+            child: FadeTransition(
+              opacity: _panelFadeController,
+              child: IndexedStack(
+                index: _section,
+                children: [
+                  _builtTabs.contains(0)
+                      ? _readingPanel(context, prefs)
+                      : const SizedBox.shrink(),
+                  _builtTabs.contains(1)
+                      ? _typographyPanel(context, prefs)
+                      : const SizedBox.shrink(),
+                  _builtTabs.contains(2)
+                      ? _translationPanel(context, prefs)
+                      : const SizedBox.shrink(),
+                  _builtTabs.contains(3)
+                      ? _advancedPanel(context, prefs)
+                      : const SizedBox.shrink(),
+                ],
+              ),
             ),
           ),
         ],

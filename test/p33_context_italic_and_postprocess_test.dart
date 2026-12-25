@@ -155,26 +155,40 @@ void main() {
     });
   });
 
-  group('P3.3 #28 Serif upright weight contrast for Chinese italics', () {
-    test('TranslationTypographyConfig persists serifUprightFontWeight (default 500, 400..700)', () {
+  group('P3.3 #28 Serif upright bold switch contrast for Chinese italics', () {
+    test('TranslationTypographyConfig persists serifUprightBold (default true=600) and migrates legacy weight', () {
       const defaults = TranslationTypographyConfig.defaults;
-      expect(defaults.serifUprightFontWeight, 500);
+      expect(defaults.serifUprightBold, isTrue);
+      expect(defaults.serifUprightFontWeight, 600);
 
       final modified = defaults.copyWith(
         italicMode: TranslationItalicMode.fontSwitch,
-        serifUprightFontWeight: 600,
+        serifUprightBold: false,
       );
       final parsed = TranslationTypographyConfig.parse(modified.encode());
       expect(parsed, modified);
-      expect(parsed.serifUprightFontWeight, 600);
+      expect(parsed.serifUprightBold, isFalse);
+      expect(parsed.serifUprightFontWeight, 400);
 
-      final clamped = TranslationTypographyConfig.parse(
-        '{"serifUprightFontWeight":950}',
+      // Legacy numeric weight migration: <=400 -> false, >400 -> true.
+      expect(
+        TranslationTypographyConfig.parse('{"serifUprightFontWeight":400}')
+            .serifUprightBold,
+        isFalse,
       );
-      expect(clamped.serifUprightFontWeight, 700);
+      expect(
+        TranslationTypographyConfig.parse('{"serifUprightFontWeight":500}')
+            .serifUprightBold,
+        isTrue,
+      );
+      expect(
+        TranslationTypographyConfig.parse('{"serifUprightFontWeight":600}')
+            .serifUprightBold,
+        isTrue,
+      );
     });
 
-    test('applyTranslationUprightStyle boosts serif upright only under fontSwitch while italic stays w400', () {
+    test('applyTranslationUprightStyle boosts serif upright to w600 only when fontSwitch + bold switch enabled while italic stays w400', () {
       const base = TextStyle(fontSize: 20, fontWeight: FontWeight.w400);
 
       expect(
@@ -200,19 +214,29 @@ void main() {
         italicMode: TranslationItalicMode.normal,
         effectiveTranslationFontId: AppFontCatalog.systemSerifId,
         customFonts: const [],
-        serifUprightFontWeight: 600,
+        serifUprightBold: true,
       );
       expect(normalUpright.fontWeight, FontWeight.w400);
 
-      // fontSwitch + serif bumps upright text to configured weight (e.g. 600).
+      // fontSwitch + serif + bold=true bumps upright text to w600.
       final serifUpright = AppFontCatalog.applyTranslationUprightStyle(
         base,
         italicMode: TranslationItalicMode.fontSwitch,
         effectiveTranslationFontId: AppFontCatalog.systemSerifId,
         customFonts: const [],
-        serifUprightFontWeight: 600,
+        serifUprightBold: true,
       );
       expect(serifUpright.fontWeight, FontWeight.w600);
+
+      // fontSwitch + serif + bold=false keeps upright text at w400.
+      final serifUnbold = AppFontCatalog.applyTranslationUprightStyle(
+        base,
+        italicMode: TranslationItalicMode.fontSwitch,
+        effectiveTranslationFontId: AppFontCatalog.systemSerifId,
+        customFonts: const [],
+        serifUprightBold: false,
+      );
+      expect(serifUnbold.fontWeight, FontWeight.w400);
 
       // fontSwitch + sans skips upright boost.
       final sansUpright = AppFontCatalog.applyTranslationUprightStyle(
@@ -220,7 +244,7 @@ void main() {
         italicMode: TranslationItalicMode.fontSwitch,
         effectiveTranslationFontId: AppFontCatalog.systemSansId,
         customFonts: const [],
-        serifUprightFontWeight: 600,
+        serifUprightBold: true,
       );
       expect(sansUpright.fontWeight, FontWeight.w400);
 
@@ -236,7 +260,7 @@ void main() {
       expect(switchedItalic.fontWeight, FontWeight.w400);
     });
 
-    testWidgets('settings section renders single sliding context switch and serif upright weight slider', (tester) async {
+    testWidgets('settings section renders single sliding context switch and serif upright bold toggle', (tester) async {
       var opts = TranslationOptionsConfig.defaults;
       var typo = TranslationTypographyConfig.defaults;
 
@@ -267,15 +291,18 @@ void main() {
       expect(find.text('滑动上下文'), findsOneWidget);
       expect(find.text('原文 + 译文'), findsNothing);
       expect(find.textContaining('对照样张：'), findsOneWidget);
-      expect(find.text('斜体叠加主题强调色'), findsNothing);
-      expect(find.textContaining('衬线译文正体字重：'), findsNothing);
+      expect(find.text('加粗衬线译文正体'), findsNothing);
 
       await tester.ensureVisible(find.text('字体区别'));
       await tester.tap(find.text('字体区别'));
       await tester.pumpAndSettle();
-      expect(find.text('衬线译文正体字重：500'), findsOneWidget);
-      expect(find.text('斜体叠加主题强调色'), findsNothing);
-      expect(find.text('斜体微调字重/字号（+0.04em）'), findsNothing);
+      expect(find.text('加粗衬线译文正体'), findsOneWidget);
+      expect(find.textContaining('衬线译文正体字重：'), findsNothing);
+
+      await tester.ensureVisible(find.text('加粗衬线译文正体'));
+      await tester.tap(find.text('加粗衬线译文正体'));
+      await tester.pumpAndSettle();
+      expect(typo.serifUprightBold, isFalse);
 
       await tester.ensureVisible(find.text('滑动上下文'));
       await tester.tap(find.text('滑动上下文'));
