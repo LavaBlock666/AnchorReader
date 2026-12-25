@@ -23,6 +23,203 @@ const String defaultHyMt3StopToken = '<｜hy_place▁holder▁no▁2｜>';
 const String defaultAppGuidanceHeader =
     '译法建议（仅供参考，请结合语境灵活判断，不必生硬套用）：';
 
+/// Configurable shorthand markers typed by the user in the Playground and
+/// automatically converted to the app's single-token wire markers (`「」`/`『』`)
+/// before prompt building and inference.
+class InputMarkupConfig {
+  const InputMarkupConfig({
+    this.enabled = true,
+    this.italicOpen = '*',
+    this.italicClose = '*',
+    this.boldOpen = '**',
+    this.boldClose = '**',
+  });
+
+  static const defaults = InputMarkupConfig();
+
+  final bool enabled;
+  final String italicOpen;
+  final String italicClose;
+  final String boldOpen;
+  final String boldClose;
+
+  InputMarkupConfig copyWith({
+    bool? enabled,
+    String? italicOpen,
+    String? italicClose,
+    String? boldOpen,
+    String? boldClose,
+  }) {
+    return InputMarkupConfig(
+      enabled: enabled ?? this.enabled,
+      italicOpen: italicOpen ?? this.italicOpen,
+      italicClose: italicClose ?? this.italicClose,
+      boldOpen: boldOpen ?? this.boldOpen,
+      boldClose: boldClose ?? this.boldClose,
+    );
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'enabled': enabled,
+    'italicOpen': italicOpen,
+    'italicClose': italicClose,
+    'boldOpen': boldOpen,
+    'boldClose': boldClose,
+  };
+
+  factory InputMarkupConfig.fromJson(Object? raw) {
+    if (raw is! Map) return defaults;
+    return InputMarkupConfig(
+      enabled: raw['enabled'] != false,
+      italicOpen: (raw['italicOpen'] as String?) ?? '*',
+      italicClose: (raw['italicClose'] as String?) ?? '*',
+      boldOpen: (raw['boldOpen'] as String?) ?? '**',
+      boldClose: (raw['boldClose'] as String?) ?? '**',
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is InputMarkupConfig &&
+          other.enabled == enabled &&
+          other.italicOpen == italicOpen &&
+          other.italicClose == italicClose &&
+          other.boldOpen == boldOpen &&
+          other.boldClose == boldClose);
+
+  @override
+  int get hashCode =>
+      Object.hash(enabled, italicOpen, italicClose, boldOpen, boldClose);
+}
+
+bool _isWireMarkerLiteral(String open, String close) {
+  return open.contains(inlineItalicWireOpen) ||
+      open.contains(inlineItalicWireClose) ||
+      open.contains(inlineBoldWireOpen) ||
+      open.contains(inlineBoldWireClose) ||
+      close.contains(inlineItalicWireOpen) ||
+      close.contains(inlineItalicWireClose) ||
+      close.contains(inlineBoldWireOpen) ||
+      close.contains(inlineBoldWireClose);
+}
+
+/// Converts user-entered shorthand markers (e.g. `*italic*`, `**bold**`,
+/// `***both***`, `[i]...[/i]`, `%...%`) into canonical single-token wire
+/// markers (`「...」` / `『...』`) sent to the model.
+({String text, bool convertedItalic, bool convertedBold})
+    convertInputMarkupToWire(String input, InputMarkupConfig cfg) {
+  if (!cfg.enabled || input.isEmpty) {
+    return (text: input, convertedItalic: false, convertedBold: false);
+  }
+
+  final iOpen = cfg.italicOpen;
+  final iClose = cfg.italicClose;
+  final bOpen = cfg.boldOpen;
+  final bClose = cfg.boldClose;
+  final useItalic =
+      iOpen.isNotEmpty && iClose.isNotEmpty && !_isWireMarkerLiteral(iOpen, iClose);
+  final useBold =
+      bOpen.isNotEmpty && bClose.isNotEmpty && !_isWireMarkerLiteral(bOpen, bClose);
+
+  var out = input;
+  var convertedItalic = false;
+  var convertedBold = false;
+
+  // Handle combined triple-marker shorthand such as Markdown `***both***`.
+  if (useItalic &&
+      useBold &&
+      bOpen == '$iOpen$iOpen' &&
+      bClose == '$iClose$iClose') {
+    final tripleOpen = '$iOpen$bOpen';
+    final tripleClose = '$bClose$iClose';
+    final tripleRe = RegExp(
+      '${RegExp.escape(tripleOpen)}([^\\n]+?)${RegExp.escape(tripleClose)}',
+    );
+    out = out.replaceAllMapped(tripleRe, (m) {
+      final inner = m.group(1)!;
+      if (inner.trim().isEmpty) return m.group(0)!;
+      convertedBold = true;
+      convertedItalic = true;
+      return '$inlineBoldWireOpen$inlineItalicWireOpen$inner$inlineItalicWireClose$inlineBoldWireClose';
+    });
+  }
+
+  ({String text, bool hit}) replacePair(
+    String src,
+    String open,
+    String close,
+    String wireOpen,
+    String wireClose,
+  ) {
+    var hit = false;
+    final re = RegExp(
+      '${RegExp.escape(open)}([^\\n]+?)${RegExp.escape(close)}',
+    );
+    final replaced = src.replaceAllMapped(re, (m) {
+      final inner = m.group(1)!;
+      if (inner.trim().isEmpty) return m.group(0)!;
+      hit = true;
+      return '$wireOpen$inner$wireClose';
+    });
+    return (text: replaced, hit: hit);
+  }
+
+  final steps = <({
+    bool isBold,
+    String open,
+    String close,
+    String wireOpen,
+    String wireClose,
+  })>[
+    if (useBold)
+      (
+        isBold: true,
+        open: bOpen,
+        close: bClose,
+        wireOpen: inlineBoldWireOpen,
+        wireClose: inlineBoldWireClose,
+      ),
+    if (useItalic)
+      (
+        isBold: false,
+        open: iOpen,
+        close: iClose,
+        wireOpen: inlineItalicWireOpen,
+        wireClose: inlineItalicWireClose,
+      ),
+  ]..sort((a, b) {
+      final lenCmp = b.open.length.compareTo(a.open.length);
+      if (lenCmp != 0) return lenCmp;
+      if (a.isBold == b.isBold) return 0;
+      return a.isBold ? -1 : 1;
+    });
+
+  for (final step in steps) {
+    final res = replacePair(
+      out,
+      step.open,
+      step.close,
+      step.wireOpen,
+      step.wireClose,
+    );
+    out = res.text;
+    if (res.hit) {
+      if (step.isBold) {
+        convertedBold = true;
+      } else {
+        convertedItalic = true;
+      }
+    }
+  }
+
+  return (
+    text: out,
+    convertedItalic: convertedItalic,
+    convertedBold: convertedBold,
+  );
+}
+
 class SamplingConfig {
   const SamplingConfig({
     this.temp = 0.0,
@@ -393,6 +590,7 @@ class PlaygroundSessionConfig {
     this.rawPromptMode = false,
     this.rawPromptText = '',
     this.contextMaxChars = PromptBudget.slidingContextMaxChars,
+    this.inputMarkup = InputMarkupConfig.defaults,
     this.cases = const <PlaygroundCase>[],
   });
 
@@ -409,6 +607,7 @@ class PlaygroundSessionConfig {
   final bool rawPromptMode;
   final String rawPromptText;
   final int contextMaxChars;
+  final InputMarkupConfig inputMarkup;
   final List<PlaygroundCase> cases;
 
   PlaygroundSessionConfig copyWith({
@@ -423,6 +622,7 @@ class PlaygroundSessionConfig {
     bool? rawPromptMode,
     String? rawPromptText,
     int? contextMaxChars,
+    InputMarkupConfig? inputMarkup,
     List<PlaygroundCase>? cases,
   }) {
     return PlaygroundSessionConfig(
@@ -437,6 +637,7 @@ class PlaygroundSessionConfig {
       rawPromptMode: rawPromptMode ?? this.rawPromptMode,
       rawPromptText: rawPromptText ?? this.rawPromptText,
       contextMaxChars: contextMaxChars ?? this.contextMaxChars,
+      inputMarkup: inputMarkup ?? this.inputMarkup,
       cases: cases ?? this.cases,
     );
   }
@@ -460,6 +661,7 @@ class PlaygroundSessionConfig {
     'rawPromptMode': rawPromptMode,
     'rawPromptText': rawPromptText,
     'contextMaxChars': contextMaxChars,
+    'inputMarkup': inputMarkup.toJson(),
     'cases': [for (final c in cases) c.toJson()],
   };
 
@@ -518,6 +720,7 @@ class PlaygroundSessionConfig {
       contextMaxChars: ((raw['contextMaxChars'] as num?)?.toInt() ??
               PromptBudget.slidingContextMaxChars)
           .clamp(80, 2000),
+      inputMarkup: InputMarkupConfig.fromJson(raw['inputMarkup']),
       cases: cases,
     );
   }
@@ -905,7 +1108,13 @@ PlaygroundPreviewResult buildPlaygroundPreview(
       if (g.variants.isNotEmpty) g.id: g.variants,
   };
 
-  final matches = matcher.match(sourceText, glossaryTerms);
+  final converted = convertInputMarkupToWire(sourceText, cfg.inputMarkup);
+  final wireSource = converted.text;
+
+  final matches = matcher.match(
+    stripWireInlineMarkers(wireSource),
+    glossaryTerms,
+  );
   final effectiveCtxMode =
       testCase?.slidingContextModeOverride ??
       cfg.translationOptions.slidingContextMode;
@@ -938,19 +1147,21 @@ PlaygroundPreviewResult buildPlaygroundPreview(
 
   final hasItalic =
       testCase?.expectItalic == true ||
-      sourceText.contains(inlineItalicWireOpen) ||
-      sourceText.contains(inlineItalicWireClose) ||
-      sourceText.contains('<i>') ||
-      sourceText.contains('<I>');
+      converted.convertedItalic ||
+      wireSource.contains(inlineItalicWireOpen) ||
+      wireSource.contains(inlineItalicWireClose) ||
+      wireSource.contains('<i>') ||
+      wireSource.contains('<I>');
   final hasBold =
       testCase?.expectBold == true ||
-      sourceText.contains(inlineBoldWireOpen) ||
-      sourceText.contains(inlineBoldWireClose) ||
-      sourceText.contains('<b>') ||
-      sourceText.contains('<B>');
+      converted.convertedBold ||
+      wireSource.contains(inlineBoldWireOpen) ||
+      wireSource.contains(inlineBoldWireClose) ||
+      wireSource.contains('<b>') ||
+      wireSource.contains('<B>');
 
   final buildRes = builder.build(
-    sourceText: sourceText,
+    sourceText: wireSource,
     matches: matches,
     style: TranslationStyle.byId(cfg.translationOptions.translationStyleId),
     maxTerms: cfg.translationOptions.maxTermsPerSentence,
@@ -1009,7 +1220,7 @@ PlaygroundPreviewResult buildPlaygroundPreview(
 
   return PlaygroundPreviewResult(
     promptUser: promptUser,
-    sourceText: sourceText,
+    sourceText: wireSource,
     matchedFixedTerms: fixedNames,
     matchedGuidanceTerms: guidanceNames,
     matchedGlossaryTerms: [for (final m in buildRes.matches) m.term],
@@ -1217,9 +1428,10 @@ class PlaygroundEngineHost {
 
       var raw = completion.text;
       var retried = false;
+      final plainSourceForCheck = stripWireInlineMarkers(preview.sourceText);
       if (cfg.sampling.foreignScriptRetry &&
           raw.trim().isNotEmpty &&
-          hasUnexpectedForeignScript(preview.sourceText, raw)) {
+          hasUnexpectedForeignScript(plainSourceForCheck, raw)) {
         retried = true;
         final retryPrompt = cfg.sampling.temp > 0
             ? preview.promptUser
@@ -1243,9 +1455,9 @@ class PlaygroundEngineHost {
             )
             .collect();
         if (second.text.trim().isNotEmpty &&
-            (!hasUnexpectedForeignScript(preview.sourceText, second.text) ||
-                countUnexpectedForeignChars(preview.sourceText, second.text) <
-                    countUnexpectedForeignChars(preview.sourceText, raw))) {
+            (!hasUnexpectedForeignScript(plainSourceForCheck, second.text) ||
+                countUnexpectedForeignChars(plainSourceForCheck, second.text) <
+                    countUnexpectedForeignChars(plainSourceForCheck, raw))) {
           raw = second.text;
         }
       }
@@ -1280,7 +1492,7 @@ class PlaygroundEngineHost {
         ],
         warnings: [
           ...processed.warnings,
-          if (hasUnexpectedForeignScript(preview.sourceText, processed.text))
+          if (hasUnexpectedForeignScript(plainSourceForCheck, processed.text))
             '检测到异常非中文字符，已尝试低温重译',
         ],
         promptTokens: usage?.promptTokens,

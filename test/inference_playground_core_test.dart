@@ -254,6 +254,102 @@ void main() {
       expect(merged.first.target, '花楸');
     });
 
+    test('convertInputMarkupToWire converts custom shorthand to corner-bracket wire markers', () {
+      // Default Markdown shorthand
+      final md1 = convertInputMarkupToWire(
+        'She *really* warned **StarClan** and ***both***!',
+        InputMarkupConfig.defaults,
+      );
+      expect(md1.text, 'She 「really」 warned 『StarClan』 and 『「both」』!');
+      expect(md1.convertedItalic, isTrue);
+      expect(md1.convertedBold, isTrue);
+
+      // Nested bold wrapping italic
+      final nested = convertInputMarkupToWire(
+        '**bold *both* bold** and 2 * 3 = 6',
+        InputMarkupConfig.defaults,
+      );
+      expect(nested.text, '『bold 「both」 bold』 and 2 * 3 = 6');
+
+      // Custom symmetric shorthand (% / $)
+      final customSym = convertInputMarkupToWire(
+        'I %never% warned \$them\$.',
+        const InputMarkupConfig(
+          italicOpen: '%',
+          italicClose: '%',
+          boldOpen: r'$',
+          boldClose: r'$',
+        ),
+      );
+      expect(customSym.text, 'I 「never」 warned 『them』.');
+
+      // Custom asymmetric shorthand ([i]...[/i] / [b]...[/b])
+      final customAsym = convertInputMarkupToWire(
+        'I [i]never[/i] warned [b]Cedar[/b].',
+        const InputMarkupConfig(
+          italicOpen: '[i]',
+          italicClose: '[/i]',
+          boldOpen: '[b]',
+          boldClose: '[/b]',
+        ),
+      );
+      expect(customAsym.text, 'I 「never」 warned 『Cedar』.');
+
+      // HTML shorthand converted to single-token wire markers
+      final html = convertInputMarkupToWire(
+        'I <i>never</i> warned <b>Cedar</b>.',
+        const InputMarkupConfig(
+          italicOpen: '<i>',
+          italicClose: '</i>',
+          boldOpen: '<b>',
+          boldClose: '</b>',
+        ),
+      );
+      expect(html.text, 'I 「never」 warned 『Cedar』.');
+
+      // Disabled leaves input untouched
+      final disabled = convertInputMarkupToWire(
+        'She *really* knew.',
+        const InputMarkupConfig(enabled: false),
+      );
+      expect(disabled.text, 'She *really* knew.');
+      expect(disabled.convertedItalic, isFalse);
+
+      // End-to-end preview converts shorthand, matches glossary, and adds tagClause
+      const cfg = PlaygroundSessionConfig(
+        glossary: [
+          PlaygroundGlossaryEntry(id: 'g1', source: 'Cedar', target: '雪松'),
+        ],
+      );
+      final preview = buildPlaygroundPreview(
+        cfg,
+        testCase: const PlaygroundCase(
+          id: 'im1',
+          label: 'shorthand',
+          source: 'She *really* warned **Cedar**!',
+        ),
+      );
+      expect(preview.sourceText, 'She 「really」 warned 『Cedar』!');
+      expect(preview.promptUser, contains('She 「really」 warned 『Cedar』!'));
+      expect(preview.promptUser, contains('原文中的「」和『』为格式分隔符'));
+      expect(preview.matchedFixedTerms, const ['Cedar → 雪松']);
+
+      // Round-trip preserves inputMarkup
+      final customCfg = cfg.copyWith(
+        inputMarkup: const InputMarkupConfig(
+          enabled: true,
+          italicOpen: '[i]',
+          italicClose: '[/i]',
+          boldOpen: '[b]',
+          boldClose: '[/b]',
+        ),
+      );
+      final decoded = PlaygroundSessionConfig.fromJson(
+        jsonDecode(jsonEncode(customCfg.toJson())),
+      );
+      expect(decoded.inputMarkup, customCfg.inputMarkup);
+    });
+
     test('playground preview detects corner-bracket wire markers for prompt tagClause', () {
       const cfg = PlaygroundSessionConfig();
       const tc = PlaygroundCase(

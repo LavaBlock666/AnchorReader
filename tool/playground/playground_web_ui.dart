@@ -421,6 +421,21 @@ String buildPlaygroundHtml() {
             <label class="check"><input id="caseInvertItalic" type="checkbox" /> 反相斜体</label>
           </div>
         </div>
+        <div style="border:1px solid var(--border);border-radius:6px;padding:7px 9px;background:var(--code-bg);display:flex;flex-direction:column;gap:5px">
+          <div class="row">
+            <label class="check"><input id="imEnabled" type="checkbox" checked /> 输入标注自动转 「」/『』</label>
+            <select id="imPreset" style="width:auto;min-width:130px;padding:3px 6px">
+              <option value="md">Markdown (* / **)</option>
+              <option value="html">HTML (&lt;i&gt; / &lt;b&gt;)</option>
+              <option value="bracket">方括号 ([i] / [b])</option>
+              <option value="tilde_hash">波浪/井号 (~ / #)</option>
+              <option value="custom">自定义</option>
+            </select>
+            <label class="row muted" style="gap:3px">斜体<input id="imItalicOpen" type="text" style="width:46px;padding:3px 5px" value="*" />/<input id="imItalicClose" type="text" style="width:46px;padding:3px 5px" value="*" /></label>
+            <label class="row muted" style="gap:3px">粗体<input id="imBoldOpen" type="text" style="width:46px;padding:3px 5px" value="**" />/<input id="imBoldClose" type="text" style="width:46px;padding:3px 5px" value="**" /></label>
+          </div>
+          <div id="imHint" class="muted" style="font-size:11px"></div>
+        </div>
         <label class="field">待译原文 (source)
           <textarea id="caseSource" rows="3"></textarea>
         </label>
@@ -512,6 +527,11 @@ let state = {
   rawPromptMode: false,
   rawPromptText: '',
   contextMaxChars: 400,
+  inputMarkup: {
+    enabled: true,
+    italicOpen: '*', italicClose: '*',
+    boldOpen: '**', boldClose: '**'
+  },
   cases: [{
     id: 'c1', label: '示例 1',
     source: 'She glanced across the frozen creek and wondered whether they would wait until dawn.',
@@ -606,6 +626,13 @@ function collectFromUi() {
     modelPromptTemplates: map,
   };
   state.contextMaxChars = Number(el('optCtxMaxChars').value) || 400;
+  state.inputMarkup = {
+    enabled: el('imEnabled').checked,
+    italicOpen: el('imItalicOpen').value,
+    italicClose: el('imItalicClose').value,
+    boldOpen: el('imBoldOpen').value,
+    boldClose: el('imBoldClose').value,
+  };
   state.rawPromptMode = el('rawPromptMode').checked;
   state.rawPromptText = el('rawPromptText').value;
   state.worldbook = el('worldbook').value;
@@ -627,6 +654,30 @@ function syncActiveCaseFromEditor() {
     .map(s => s.trim())
     .filter(Boolean)
     .map(s => ({source: s}));
+}
+
+const IM_PRESETS = {
+  md: { italicOpen: '*', italicClose: '*', boldOpen: '**', boldClose: '**' },
+  html: { italicOpen: '<i>', italicClose: '</i>', boldOpen: '<b>', boldClose: '</b>' },
+  bracket: { italicOpen: '[i]', italicClose: '[/i]', boldOpen: '[b]', boldClose: '[/b]' },
+  tilde_hash: { italicOpen: '~', italicClose: '~', boldOpen: '#', boldClose: '#' },
+};
+
+function detectImPreset(im) {
+  for (const [k, v] of Object.entries(IM_PRESETS)) {
+    if (im.italicOpen === v.italicOpen && im.italicClose === v.italicClose &&
+        im.boldOpen === v.boldOpen && im.boldClose === v.boldClose) return k;
+  }
+  return 'custom';
+}
+
+function updateImHint() {
+  const enabled = el('imEnabled').checked;
+  const io = el('imItalicOpen').value, ic = el('imItalicClose').value;
+  const bo = el('imBoldOpen').value, bc = el('imBoldClose').value;
+  el('imHint').textContent = enabled
+    ? `送模前自动转换：\${io}really\${ic} → 「really」 · \${bo}StarClan\${bc} → 『StarClan』（亦支持直接输入 「」/『』）`
+    : '已关闭自动转换，输入原文将按原样发送（仍识别直接输入的 「」/『』）。';
 }
 
 function applyStateToUi() {
@@ -664,6 +715,15 @@ function applyStateToUi() {
 
   el('worldbook').value = state.worldbook || '';
   el('preferences').value = (state.preferences || []).join('\\n');
+
+  const im = state.inputMarkup || { enabled: true, italicOpen: '*', italicClose: '*', boldOpen: '**', boldClose: '**' };
+  el('imEnabled').checked = im.enabled !== false;
+  el('imItalicOpen').value = im.italicOpen ?? '*';
+  el('imItalicClose').value = im.italicClose ?? '*';
+  el('imBoldOpen').value = im.boldOpen ?? '**';
+  el('imBoldClose').value = im.boldClose ?? '**';
+  el('imPreset').value = detectImPreset(im);
+  updateImHint();
 
   renderGlossary();
   renderCases();
@@ -845,6 +905,30 @@ async function init() {
     el('rawPromptWrap').style.display = el('rawPromptMode').checked ? 'flex' : 'none';
     collectFromUi();
   };
+  el('imEnabled').onchange = () => { updateImHint(); collectFromUi(); };
+  el('imPreset').onchange = () => {
+    const p = IM_PRESETS[el('imPreset').value];
+    if (p) {
+      el('imItalicOpen').value = p.italicOpen;
+      el('imItalicClose').value = p.italicClose;
+      el('imBoldOpen').value = p.boldOpen;
+      el('imBoldClose').value = p.boldClose;
+    }
+    updateImHint();
+    collectFromUi();
+  };
+  ['imItalicOpen', 'imItalicClose', 'imBoldOpen', 'imBoldClose'].forEach(id => {
+    el(id).oninput = () => {
+      el('imPreset').value = detectImPreset({
+        italicOpen: el('imItalicOpen').value,
+        italicClose: el('imItalicClose').value,
+        boldOpen: el('imBoldOpen').value,
+        boldClose: el('imBoldClose').value,
+      });
+      updateImHint();
+      collectFromUi();
+    };
+  });
   el('rtKV').onchange = () => { if (el('rtKV').checked) el('rtFA').checked = true; collectFromUi(); };
   el('btnFillTemplate').onclick = () => { el('optTemplate').value = DEFAULT_TEMPLATE; collectFromUi(); };
   el('btnClearTemplate').onclick = () => { el('optTemplate').value = ''; collectFromUi(); };
