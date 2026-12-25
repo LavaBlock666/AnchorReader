@@ -5,8 +5,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/widgets/app_toast.dart';
-import '../../data/services/custom_font_service.dart';
-import '../../domain/reader/font_config.dart';
+import '../../data/services/system/custom_font_service.dart';
+import '../../domain/reader/typography/font_config.dart';
 
 /// 字体选择下拉行：按层级展示同步项、系统项、内置 OFL 字体与手动导入字体。
 class FontPickerDropdownRow extends StatelessWidget {

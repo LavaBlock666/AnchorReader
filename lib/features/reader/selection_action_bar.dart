@@ -5,11 +5,11 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../domain/reader/hyphenator.dart';
-import '../../domain/reader/lookup_token_rules.dart';
-import '../../domain/reader/reader_annotations.dart';
-import '../../domain/reader/reader_tap_hit.dart';
-import '../../domain/reader/text_selection_range.dart';
+import '../../domain/reader/typography/hyphenator.dart';
+import '../../domain/reader/interaction/lookup_token_rules.dart';
+import '../../domain/reader/navigation/reader_annotations.dart';
+import '../../domain/reader/interaction/reader_tap_hit.dart';
+import '../../domain/reader/interaction/text_selection_range.dart';
 
 /// Compact floating action pill shown after a long-press drag selection.
 ///

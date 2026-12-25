@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../domain/reader/scroll_jitter_filter.dart';
+import '../../domain/reader/navigation/scroll_jitter_filter.dart';
 
 /// Shared clamping scroll physics enhanced with [ScrollJitterFilter] to remove
 /// touchscreen micro-jitter and sub-pixel snapping judder across vertical lists.

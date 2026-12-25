@@ -5,7 +5,7 @@ import '../../app/palette.dart';
 import '../../app/theme.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/keyboard_inset_padding.dart';
-import '../../domain/reader/translation_block_style.dart';
+import '../../domain/reader/translation/translation_block_style.dart';
 import '../../domain/theme/app_theme_config.dart';
 import 'reader_settings_widgets.dart';
 

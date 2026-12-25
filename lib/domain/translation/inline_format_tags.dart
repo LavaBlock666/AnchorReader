@@ -1,5 +1,5 @@
-import '../reader/epub_document.dart';
-import '../reader/translation_rich_text.dart';
+import '../reader/epub/epub_document.dart';
+import '../reader/translation/translation_rich_text.dart';
 
 const String inlineItalicWireOpen = '「';
 const String inlineItalicWireClose = '」';

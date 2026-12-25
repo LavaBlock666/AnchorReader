@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/widgets/compact_option_row.dart';
-import '../../domain/reader/typography_settings.dart';
+import '../../domain/reader/typography/typography_settings.dart';
 import 'reader_settings_widgets.dart';
 
 class TypographyControls extends StatefulWidget {

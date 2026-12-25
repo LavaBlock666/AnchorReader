@@ -3,14 +3,14 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/glossary/glossary_term.dart';
-import '../../domain/reader/epub_document.dart';
-import '../../domain/reader/first_line_indent.dart';
-import '../../domain/reader/forced_hyphenation.dart';
-import '../../domain/reader/hyphenator.dart';
-import '../../domain/reader/image_layout.dart';
-import '../../domain/reader/non_paragraph_lookup.dart';
-import '../../domain/reader/translation_rich_text.dart';
-import '../../domain/reader/visible_hyphenation.dart';
+import '../../domain/reader/epub/epub_document.dart';
+import '../../domain/reader/typography/first_line_indent.dart';
+import '../../domain/reader/typography/forced_hyphenation.dart';
+import '../../domain/reader/typography/hyphenator.dart';
+import '../../domain/reader/typography/image_layout.dart';
+import '../../domain/reader/interaction/non_paragraph_lookup.dart';
+import '../../domain/reader/translation/translation_rich_text.dart';
+import '../../domain/reader/typography/visible_hyphenation.dart';
 import '../../domain/translation/inline_format_tags.dart';
 import '../../domain/translation/sentence_splitter.dart';
 

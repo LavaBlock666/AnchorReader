@@ -10,19 +10,19 @@ import '../data/repositories/translation_preferences_repository.dart';
 import '../data/repositories/translation_repository.dart';
 import '../data/repositories/word_favorites_repository.dart';
 import '../data/repositories/worldbook_repository.dart';
-import '../data/services/app_data_export_service.dart';
-import '../data/services/custom_font_service.dart';
-import '../data/services/llama_translation_engine.dart';
-import '../data/services/lookup_token_rules_store.dart';
-import '../data/services/model_manager.dart';
-import '../data/services/dictionary_service.dart';
-import '../data/services/translation_service.dart';
+import '../data/services/system/app_data_export_service.dart';
+import '../data/services/system/custom_font_service.dart';
+import '../data/services/translation/llama_translation_engine.dart';
+import '../data/services/dictionary/lookup_token_rules_store.dart';
+import '../data/services/translation/model_manager.dart';
+import '../data/services/dictionary/dictionary_service.dart';
+import '../data/services/translation/translation_service.dart';
 import '../domain/glossary/glossary_term.dart';
 import '../domain/library/shelf_sort.dart';
 import '../domain/notes/unified_note.dart';
 import '../domain/translation/translation_preference.dart';
-import '../domain/reader/font_config.dart';
-import '../domain/reader/reader_preferences.dart';
+import '../domain/reader/typography/font_config.dart';
+import '../domain/reader/typography/reader_preferences.dart';
 import '../domain/theme/app_theme_config.dart';
 
 final databaseProvider = Provider<AppDatabase>((ref) {

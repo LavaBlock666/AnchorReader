@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/widgets/app_toast.dart';
-import '../../data/services/lookup_token_rules_store.dart';
+import '../../data/services/dictionary/lookup_token_rules_store.dart';
 
 /// 轻量应用内 JSON 编辑器，用于维护本地 `lookup_token_rules.json` 模板。
 class LookupTokenRulesEditorPage extends StatefulWidget {

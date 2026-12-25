@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../domain/reader/book_search.dart';
+import '../../domain/reader/navigation/book_search.dart';
 
 /// Right-side drawer (`Scaffold.endDrawer`) for full-book original-text search,
 /// mirroring `_TocDrawer`'s visual style and keeping query/matches across

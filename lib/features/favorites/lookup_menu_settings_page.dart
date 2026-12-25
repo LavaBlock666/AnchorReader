@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../domain/reader/lookup_menu.dart';
+import '../../domain/reader/interaction/lookup_menu.dart';
 
 class LookupMenuSettingsPage extends StatefulWidget {
   const LookupMenuSettingsPage({super.key, required this.initial});

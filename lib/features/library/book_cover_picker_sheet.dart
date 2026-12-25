@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_repository.dart';
-import '../../data/services/epub_parser_service.dart';
+import '../../data/services/epub/epub_parser_service.dart';
 
 Future<void> showBookCoverPickerSheet(
   BuildContext context, {

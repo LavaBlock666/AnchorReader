@@ -7,7 +7,7 @@ import '../../core/widgets/app_toast.dart';
 import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/note_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
-import '../../data/services/dictionary_service.dart';
+import '../../data/services/dictionary/dictionary_service.dart';
 import '../../domain/glossary/glossary_term.dart';
 import 'unified_notes_view.dart';
 import 'word_detail_page.dart';

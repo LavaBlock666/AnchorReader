@@ -1,8 +1,8 @@
 import 'package:anchor_reader/core/db/app_database.dart';
-import 'package:anchor_reader/data/services/llama_translation_engine.dart';
-import 'package:anchor_reader/data/services/model_benchmark_service.dart';
-import 'package:anchor_reader/data/services/model_manager.dart';
-import 'package:anchor_reader/data/services/system_status_service.dart';
+import 'package:anchor_reader/data/services/translation/llama_translation_engine.dart';
+import 'package:anchor_reader/data/services/translation/model_benchmark_service.dart';
+import 'package:anchor_reader/data/services/translation/model_manager.dart';
+import 'package:anchor_reader/data/services/system/system_status_service.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';

@@ -2,8 +2,8 @@ import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
-import '../../domain/reader/annotation_remap.dart';
-import '../../domain/reader/reader_annotations.dart';
+import '../../domain/reader/navigation/annotation_remap.dart';
+import '../../domain/reader/navigation/reader_annotations.dart';
 
 class ReaderAnnotationRepository {
   ReaderAnnotationRepository(this._db);

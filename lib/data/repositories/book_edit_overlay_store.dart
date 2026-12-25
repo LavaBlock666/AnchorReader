@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
-import '../../domain/reader/book_edit_overlay.dart';
+import '../../domain/reader/epub/book_edit_overlay.dart';
 
 class BookEditOverlayStore {
   BookEditOverlayStore({

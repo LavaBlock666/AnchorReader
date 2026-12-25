@@ -2,7 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
-import '../../data/services/dictionary_service.dart';
+import '../../data/services/dictionary/dictionary_service.dart';
 import '../../domain/glossary/glossary_term.dart';
 import 'word_note_page.dart';
 

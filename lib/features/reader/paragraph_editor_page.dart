@@ -12,12 +12,12 @@ import '../../core/widgets/keyboard_inset_padding.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_edit_overlay_store.dart';
 import '../../data/repositories/book_repository.dart';
-import '../../data/services/epub_patch_exporter.dart';
-import '../../domain/reader/book_edit_overlay.dart';
-import '../../domain/reader/editor_chapters.dart';
-import '../../domain/reader/epub_document.dart';
-import '../../domain/reader/paragraph_repair.dart';
-import '../../domain/reader/toc_helper.dart';
+import '../../data/services/epub/epub_patch_exporter.dart';
+import '../../domain/reader/epub/book_edit_overlay.dart';
+import '../../domain/reader/epub/editor_chapters.dart';
+import '../../domain/reader/epub/epub_document.dart';
+import '../../domain/reader/epub/paragraph_repair.dart';
+import '../../domain/reader/epub/toc_helper.dart';
 
 enum ParagraphEditActionKind {
   savedOverlay,

@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/providers.dart';
 import '../../core/widgets/app_toast.dart';
-import '../../data/services/model_benchmark_service.dart';
+import '../../data/services/translation/model_benchmark_service.dart';
 
 class ModelBenchmarkPage extends ConsumerStatefulWidget {
   const ModelBenchmarkPage({super.key});

@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/shelf_book.dart';
-import '../../data/services/translation_service.dart';
+import '../../data/services/translation/translation_service.dart';
 import '../../domain/translation/translation_debug_log.dart';
 import '../../domain/translation/translation_result.dart';
 import '../settings/translation_debug_log_page.dart';

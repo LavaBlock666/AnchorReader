@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/widgets/smooth_scroll_behavior.dart';
-import '../data/services/launch_theme_sync.dart';
+import '../data/services/system/launch_theme_sync.dart';
 import '../domain/theme/app_theme_config.dart';
 import '../features/library/library_page.dart';
 import 'palette.dart';

@@ -12,7 +12,7 @@ import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/fixed_viewport.dart';
 import '../../core/db/app_database.dart';
 import '../../data/models/shelf_book.dart';
-import '../../data/services/book_import_service.dart';
+import '../../data/services/epub/book_import_service.dart';
 import '../../domain/library/shelf_sort.dart';
 import 'book_cover_picker_sheet.dart';
 import '../reader/canvas_reader_page.dart';
