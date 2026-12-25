@@ -358,14 +358,48 @@ Future<void> _handleRequest(
           });
           return;
         }
+        if (action == 'save_results') {
+          final cfg = PlaygroundSessionConfig.fromJson(body['config']);
+          final results = body['results'] is List
+              ? body['results'] as List
+              : const <Object?>[];
+          final baseline = body['baseline'] is Map
+              ? body['baseline'] as Map
+              : const <String, Object?>{};
+          await file.writeAsString(
+            const JsonEncoder.withIndent('  ').convert(<String, Object?>{
+              'type': 'playground_eval_results_v1',
+              'savedAt': DateTime.now().toUtc().toIso8601String(),
+              'config': cfg.toJson(),
+              'results': results,
+              if (baseline.isNotEmpty) 'baseline': baseline,
+            }),
+          );
+          await _sendJson(req.response, 200, {
+            'ok': true,
+            'path': 'tool/playground_local/$safeName',
+            'resultCount': results.length,
+          });
+          return;
+        }
         if (action == 'load') {
           if (!file.existsSync()) {
             await _sendJson(req.response, 404, {'error': '文件不存在: $safeName'});
             return;
           }
-          final cfg = PlaygroundSessionConfig.fromJson(
-            jsonDecode(await file.readAsString()),
-          );
+          final decoded = jsonDecode(await file.readAsString());
+          if (decoded is Map &&
+              decoded['type'] == 'playground_eval_results_v1' &&
+              decoded['config'] is Map) {
+            final cfg = PlaygroundSessionConfig.fromJson(decoded['config']);
+            await _sendJson(req.response, 200, {
+              'config': cfg.toJson(),
+              if (decoded['results'] is List) 'results': decoded['results'],
+              if (decoded['baseline'] is Map) 'baseline': decoded['baseline'],
+            });
+            return;
+          }
+          final cfg = PlaygroundSessionConfig.fromJson(decoded);
           await _sendJson(req.response, 200, {'config': cfg.toJson()});
           return;
         }

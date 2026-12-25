@@ -430,6 +430,8 @@ class PlaygroundCase {
     this.expectItalic = false,
     this.expectBold = false,
     this.invertItalic = false,
+    this.expectedOutput = '',
+    this.reviewNote = '',
     this.preferencesOverride,
     this.glossaryOverride,
     this.customPromptTemplateOverride,
@@ -451,6 +453,8 @@ class PlaygroundCase {
   final bool expectItalic;
   final bool expectBold;
   final bool invertItalic;
+  final String expectedOutput;
+  final String reviewNote;
   final List<String>? preferencesOverride;
   final List<PlaygroundGlossaryEntry>? glossaryOverride;
   final String? customPromptTemplateOverride;
@@ -479,6 +483,8 @@ class PlaygroundCase {
     'expectItalic': expectItalic,
     'expectBold': expectBold,
     'invertItalic': invertItalic,
+    if (expectedOutput.isNotEmpty) 'expectedOutput': expectedOutput,
+    if (reviewNote.isNotEmpty) 'reviewNote': reviewNote,
     if (preferencesOverride != null) 'preferencesOverride': preferencesOverride,
     if (glossaryOverride != null)
       'glossaryOverride': [for (final g in glossaryOverride!) g.toJson()],
@@ -533,6 +539,8 @@ class PlaygroundCase {
       expectItalic: raw['expectItalic'] == true,
       expectBold: raw['expectBold'] == true,
       invertItalic: raw['invertItalic'] == true,
+      expectedOutput: (raw['expectedOutput'] as String?) ?? '',
+      reviewNote: (raw['reviewNote'] as String?) ?? '',
       preferencesOverride: prefsOverride,
       glossaryOverride: glossaryOverride,
       customPromptTemplateOverride:
@@ -987,6 +995,8 @@ class PlaygroundRunResult {
     required this.promptUser,
     required this.rawOutput,
     required this.finalOutput,
+    this.expectedOutput = '',
+    this.reviewNote = '',
     required this.repairs,
     required this.warnings,
     required this.promptTokens,
@@ -1011,6 +1021,8 @@ class PlaygroundRunResult {
   final String promptUser;
   final String rawOutput;
   final String finalOutput;
+  final String expectedOutput;
+  final String reviewNote;
   final List<String> repairs;
   final List<String> warnings;
   final int? promptTokens;
@@ -1035,6 +1047,8 @@ class PlaygroundRunResult {
     'promptUser': promptUser,
     'rawOutput': rawOutput,
     'finalOutput': finalOutput,
+    if (expectedOutput.isNotEmpty) 'expectedOutput': expectedOutput,
+    if (reviewNote.isNotEmpty) 'reviewNote': reviewNote,
     'repairs': repairs,
     'warnings': warnings,
     'promptTokens': promptTokens,
@@ -1487,6 +1501,8 @@ class PlaygroundEngineHost {
         promptUser: preview.promptUser,
         rawOutput: raw.trim(),
         finalOutput: processed.text,
+        expectedOutput: testCase.expectedOutput,
+        reviewNote: testCase.reviewNote,
         repairs: [
           for (final r in processed.repairs) '${r.wrongText} → ${r.correctText}',
         ],

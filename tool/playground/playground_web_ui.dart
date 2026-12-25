@@ -439,6 +439,12 @@ String buildPlaygroundHtml() {
         <label class="field">待译原文 (source)
           <textarea id="caseSource" rows="3"></textarea>
         </label>
+        <label class="field">预期译文（选填，用于结果对照与分析）
+          <textarea id="caseExpected" rows="2" placeholder="输入你期望的中文译文…"></textarea>
+        </label>
+        <label class="field">问题批注（选填）
+          <input id="caseNote" type="text" placeholder="如：代词翻成人、多义词误译、漏译等" />
+        </label>
         <label class="field">样例前文参考（每行一句，留空则用上方全局）
           <textarea id="caseContext" rows="2"></textarea>
         </label>
@@ -466,7 +472,10 @@ String buildPlaygroundHtml() {
     <section class="card">
       <div class="card-head">
         <span>推理结果 &amp; A/B 对比</span>
-        <span id="resultSummary" class="muted"></span>
+        <div class="row">
+          <span id="resultSummary" class="muted"></span>
+          <button type="button" id="btnSaveResults">保存对比结果到本地</button>
+        </div>
       </div>
       <div class="card-body" id="resultsArea">
         <div class="muted">暂无结果。</div>
@@ -646,6 +655,8 @@ function syncActiveCaseFromEditor() {
   if (!c) return;
   c.label = el('caseLabel').value;
   c.source = el('caseSource').value;
+  c.expectedOutput = el('caseExpected').value;
+  c.reviewNote = el('caseNote').value;
   c.expectItalic = el('caseItalic').checked;
   c.expectBold = el('caseBold').checked;
   c.invertItalic = el('caseInvertItalic').checked;
@@ -779,6 +790,7 @@ function renderCases() {
     if (c.preferencesOverride) tags.push('独立偏好');
     if (c.guidanceHeaderOverride) tags.push('自定义建议头');
     if (c.invertItalic) tags.push('反相斜体');
+    if ((c.expectedOutput || '').trim()) tags.push('有预期');
     if (c.contextSizeOverride) tags.push('ctx=' + c.contextSizeOverride);
     div.innerHTML = `
       <div class="row" style="justify-content:space-between">
@@ -798,6 +810,8 @@ function renderCases() {
   if (c) {
     el('caseLabel').value = c.label || '';
     el('caseSource').value = c.source || '';
+    el('caseExpected').value = c.expectedOutput || '';
+    el('caseNote').value = c.reviewNote || '';
     el('caseItalic').checked = !!c.expectItalic;
     el('caseBold').checked = !!c.expectBold;
     el('caseInvertItalic').checked = !!c.invertItalic;
@@ -818,11 +832,24 @@ function renderResults(results) {
   area.innerHTML = '';
   lastResults.forEach(r => {
     const base = baselineById[r.caseId];
+    const liveCase = (state.cases || []).find(c => c.id === r.caseId);
+    const expected = (liveCase && liveCase.expectedOutput != null && liveCase.expectedOutput.trim() !== '')
+      ? liveCase.expectedOutput
+      : (r.expectedOutput || '');
+    const note = (liveCase && liveCase.reviewNote != null && liveCase.reviewNote.trim() !== '')
+      ? liveCase.reviewNote
+      : (r.reviewNote || '');
     const div = document.createElement('div');
     div.className = 'result-card';
     const meta = `耗时 \${r.elapsedMs}ms · in=\${r.promptTokens ?? '-'} cache=\${r.cachedPromptTokens ?? '-'} out=\${r.outputTokens ?? '-'} · ctx=\${r.effectiveContextSize} · \${r.backendLabel || ''}`;
     const warns = (r.warnings || []).length ? `<div style="color:var(--warn)">警告：\${esc(r.warnings.join('；'))}</div>` : '';
     const reps = (r.repairs || []).length ? `<div class="muted">修复：\${esc(r.repairs.join('；'))}</div>` : '';
+    const expHtml = expected.trim()
+      ? `<div style="margin-top:2px"><div class="muted" style="color:var(--ok)">预期译文</div><div class="out-text" style="border-color:var(--ok)">\${esc(expected)}</div></div>`
+      : '';
+    const noteHtml = note.trim()
+      ? `<div class="muted">批注：\${esc(note)}</div>`
+      : '';
     const outHtml = base
       ? `<div class="ab-grid">
            <div><div class="muted">基线 A（\${base.elapsedMs}ms, in=\${base.promptTokens ?? '-'}）</div><div class="out-text">\${esc(base.finalOutput)}</div></div>
@@ -834,7 +861,9 @@ function renderResults(results) {
         <strong>\${esc(r.label || r.caseId)}</strong>
         <span class="muted">\${esc(meta)}</span>
       </div>
+      \${expHtml}
       \${outHtml}
+      \${noteHtml}
       \${warns}
       \${reps}
       <details><summary class="muted" style="cursor:pointer">查看原始输出与 Prompt</summary>
@@ -936,9 +965,25 @@ async function init() {
     state.glossary.push({id: 'g_' + Date.now(), source: '', target: '', mode: 'fixed', typeKey: 'term', typeLabel: '专名', attributes: {}, note: '', priority: 10, active: true});
     renderGlossary();
   };
+  ['caseLabel', 'caseSource', 'caseExpected', 'caseNote', 'caseContext'].forEach(id => {
+    el(id).oninput = () => {
+      syncActiveCaseFromEditor();
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
+      if (id === 'caseExpected' || id === 'caseNote') {
+        if (lastResults.length) renderResults(lastResults);
+      }
+    };
+  });
+  ['caseItalic', 'caseBold', 'caseInvertItalic'].forEach(id => {
+    el(id).onchange = () => {
+      syncActiveCaseFromEditor();
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
+    };
+  });
+
   el('btnAddCase').onclick = () => {
     syncActiveCaseFromEditor();
-    state.cases.push({id: 'c_' + Date.now(), label: '样例 ' + (state.cases.length + 1), source: '', contextEntries: [], expectItalic: false, expectBold: false});
+    state.cases.push({id: 'c_' + Date.now(), label: '样例 ' + (state.cases.length + 1), source: '', expectedOutput: '', reviewNote: '', contextEntries: [], expectItalic: false, expectBold: false, invertItalic: false});
     activeCaseIdx = state.cases.length - 1;
     renderCases();
   };
@@ -1090,6 +1135,32 @@ async function init() {
       ''
     );
   };
+  el('btnSaveResults').onclick = async () => {
+    collectFromUi();
+    if (!lastResults.length) {
+      toast('请先运行样例后再保存对比结果');
+      return;
+    }
+    const name = prompt('保存到 tool/playground_local/ 的结果文件名（不含扩展名）：', 'p36c_eval_results');
+    if (!name) return;
+    const syncedResults = lastResults.map(r => {
+      const liveCase = (state.cases || []).find(c => c.id === r.caseId);
+      return {
+        ...r,
+        expectedOutput: liveCase ? (liveCase.expectedOutput || '') : (r.expectedOutput || ''),
+        reviewNote: liveCase ? (liveCase.reviewNote || '') : (r.reviewNote || ''),
+      };
+    });
+    const r = await api('/api/local_files', {
+      action: 'save_results',
+      name,
+      config: state,
+      results: syncedResults,
+      baseline: baselineById,
+    });
+    toast('已保存对比结果（' + r.resultCount + ' 条）：' + r.path);
+  };
+
   el('btnSaveLocal').onclick = async () => {
     collectFromUi();
     const name = prompt('保存到 tool/playground_local/ 下的文件名（不含扩展名）：', 'my_session');
@@ -1106,7 +1177,9 @@ async function init() {
     const r = await api('/api/local_files', {action: 'load', name: pick});
     state = r.config;
     activeCaseIdx = 0;
+    if (r.baseline) baselineById = r.baseline;
     applyStateToUi();
+    if (r.results) renderResults(r.results);
     toast('已加载：' + pick);
   };
 

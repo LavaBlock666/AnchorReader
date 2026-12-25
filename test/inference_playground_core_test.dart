@@ -5,6 +5,7 @@ import 'package:anchor_reader/domain/glossary/glossary_term.dart';
 import 'package:anchor_reader/domain/glossary/glossary_xlsx_codec.dart';
 import 'package:anchor_reader/domain/glossary/term_matcher.dart';
 import 'package:anchor_reader/domain/translation/model_runtime_config.dart';
+import 'package:anchor_reader/domain/translation/prompt_budget.dart';
 import 'package:anchor_reader/domain/translation/prompt_builder.dart';
 import 'package:anchor_reader/domain/translation/translation_debug_log.dart';
 import 'package:anchor_reader/domain/translation/translation_options_config.dart';
@@ -360,6 +361,55 @@ void main() {
       );
       final preview = buildPlaygroundPreview(cfg, testCase: tc);
       expect(preview.promptUser, contains('原文中的「」和『』为格式分隔符'));
+    });
+
+    test('PlaygroundCase expectedOutput and reviewNote round-trip cleanly into PlaygroundRunResult', () {
+      const tc = PlaygroundCase(
+        id: 'ev1',
+        label: 'eval case',
+        source: 'She glanced across the frozen creek.',
+        expectedOutput: '她望向结冰的小溪对岸。',
+        reviewNote: '检查代词与语气',
+      );
+      final roundTripped = PlaygroundCase.fromJson(
+        jsonDecode(jsonEncode(tc.toJson())),
+      );
+      expect(roundTripped.expectedOutput, '她望向结冰的小溪对岸。');
+      expect(roundTripped.reviewNote, '检查代词与语气');
+
+      final res = PlaygroundRunResult(
+        caseId: tc.id,
+        label: tc.label,
+        group: '',
+        sourceText: tc.source,
+        promptUser: 'prompt',
+        rawOutput: '她瞥过冰冻的小溪。',
+        finalOutput: '她瞥过冰冻的小溪。',
+        expectedOutput: tc.expectedOutput,
+        reviewNote: tc.reviewNote,
+        repairs: const [],
+        warnings: const [],
+        promptTokens: 40,
+        cachedPromptTokens: 0,
+        outputTokens: 12,
+        elapsedMs: 1200,
+        foreignScriptRetried: false,
+        backendLabel: 'CPU',
+        effectiveContextSize: 2048,
+        matchedFixedTerms: const [],
+        matchedGuidanceTerms: const [],
+        report: const PromptBudgetReport(
+          systemChars: 0,
+          sourceChars: 34,
+          glossaryChars: 0,
+          termCount: 0,
+          promptChars: 6,
+          truncated: false,
+        ),
+      );
+      final j = res.toJson();
+      expect(j['expectedOutput'], '她望向结冰的小溪对岸。');
+      expect(j['reviewNote'], '检查代词与语气');
     });
 
     test('all synthetic P3.6-C presets build valid non-empty prompts without errors', () {
