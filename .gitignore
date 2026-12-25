@@ -76,3 +76,6 @@ __pycache__/
 
 # Local sample EPUBs (copyrighted, never commit)
 /samples/
+
+# Local inference playground scratch configs & outputs
+/tool/playground_local/

@@ -1,0 +1,1008 @@
+import 'dart:convert';
+
+import 'package:anchor_reader/domain/translation/prompt_template.dart';
+import 'package:anchor_reader/domain/translation/translation_preference.dart';
+
+String buildPlaygroundHtml() {
+  final defaultTemplateJson = jsonEncode(defaultPromptTemplate);
+  final builtinPrefsJson = jsonEncode(builtInTranslationPreferencePresets);
+  return '''<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AnchorReader 本地推理调试工作台</title>
+<style>
+  :root {
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --border: #d8dee6;
+    --text: #1c2430;
+    --muted: #5f6c7b;
+    --brand: #265985;
+    --brand-soft: #e6eff7;
+    --ok: #1f7a4c;
+    --warn: #b45309;
+    --err: #b42318;
+    --code-bg: #f1f4f8;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12161c;
+      --card: #1a2029;
+      --border: #2c3542;
+      --text: #e6ecf2;
+      --muted: #98a4b3;
+      --brand: #5b9bd5;
+      --brand-soft: #1f3145;
+      --code-bg: #141921;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px;
+    background: var(--card);
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; white-space: nowrap; }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    border: 1px solid var(--border);
+    background: var(--code-bg);
+  }
+  .badge.ok { color: var(--ok); border-color: var(--ok); }
+  .badge.warn { color: var(--warn); border-color: var(--warn); }
+  .badge.err { color: var(--err); border-color: var(--err); }
+  .spacer { flex: 1; }
+  main {
+    display: grid;
+    grid-template-columns: minmax(340px, 460px) minmax(420px, 1fr);
+    gap: 12px;
+    padding: 12px 16px 32px;
+    align-items: start;
+  }
+  @media (max-width: 980px) {
+    main { grid-template-columns: 1fr; }
+  }
+  .col { display: flex; flex-direction: column; gap: 10px; }
+  details.card, section.card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  details.card > summary, .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 12px;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+    background: var(--card);
+    border-bottom: 1px solid transparent;
+  }
+  details.card[open] > summary, .card-head { border-bottom-color: var(--border); }
+  .card-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  label.field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+  label.check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+  input[type="text"], input[type="number"], select, textarea {
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+  }
+  textarea { font-family: var(--mono); font-size: 12px; resize: vertical; min-height: 70px; }
+  button {
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button:hover { background: var(--brand-soft); border-color: var(--brand); }
+  button.primary { background: var(--brand); color: #fff; border-color: var(--brand); }
+  button.primary:hover { opacity: 0.92; }
+  button.danger:hover { border-color: var(--err); color: var(--err); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip {
+    padding: 2px 7px;
+    font-size: 11px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    cursor: pointer;
+    background: var(--code-bg);
+  }
+  .chip:hover { border-color: var(--brand); color: var(--brand); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { border: 1px solid var(--border); padding: 4px 5px; vertical-align: top; }
+  th { background: var(--code-bg); text-align: left; font-weight: 600; }
+  .case-item {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .case-item.active { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
+  pre.box {
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    font: 12px/1.5 var(--mono);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 360px;
+    overflow: auto;
+  }
+  .result-card {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px;
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .ab-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .out-text { font-size: 14px; line-height: 1.6; padding: 6px 8px; background: var(--card); border-radius: 6px; border: 1px solid var(--border); }
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: min(680px, 94vw);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  #toast {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    background: #1c2430;
+    color: #fff;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    display: none;
+    z-index: 60;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>AnchorReader 推理工作台</h1>
+  <select id="modelSelect" style="max-width:260px"></select>
+  <span id="statusBadge" class="badge">未加载</span>
+  <select id="presetSelect" style="max-width:250px">
+    <option value="">-- 载入合成预设 --</option>
+  </select>
+  <button id="btnLoadPreset">载入预设</button>
+  <span class="spacer"></span>
+  <button id="btnImportDebug">导入 App 调试 JSON</button>
+  <button id="btnExportApp">导出 App 配置 JSON</button>
+  <button id="btnSaveLocal">存到本地目录</button>
+  <button id="btnLoadLocal">读本地文件</button>
+  <button id="btnUnload" class="danger">卸载模型</button>
+</header>
+
+<main>
+  <!-- Left Column: Engine / Sampling / Prompt / Knowledge -->
+  <div class="col">
+    <details class="card" open>
+      <summary><span>引擎配置 (ModelRuntimeConfig)</span><span class="muted">与 App 同源</span></summary>
+      <div class="card-body">
+        <div class="grid3">
+          <label class="field">档位
+            <select id="rtPreset">
+              <option value="power_saver">power_saver (低温省电)</option>
+              <option value="balanced">balanced (均衡)</option>
+              <option value="performance">performance (性能优先)</option>
+              <option value="custom">custom (自定义)</option>
+            </select>
+          </label>
+          <label class="field">contextSize
+            <select id="rtCtx">
+              <option value="1024">1024</option>
+              <option value="2048">2048</option>
+              <option value="3072">3072</option>
+              <option value="4096">4096</option>
+            </select>
+          </label>
+          <label class="field">threads (2–8)
+            <input id="rtThreads" type="number" min="2" max="8" value="4" />
+          </label>
+        </div>
+        <div class="grid2">
+          <label class="field">batchSize
+            <select id="rtBatch">
+              <option value="64">64</option>
+              <option value="128">128</option>
+              <option value="192">192</option>
+              <option value="256">256</option>
+              <option value="512">512</option>
+            </select>
+          </label>
+          <label class="field">cooldownMs
+            <input id="rtCooldown" type="number" min="0" max="1000" value="0" />
+          </label>
+        </div>
+        <div class="row">
+          <label class="check"><input id="rtFA" type="checkbox" checked /> FlashAttention</label>
+          <label class="check"><input id="rtKV" type="checkbox" checked /> KV Q8_0 量化</label>
+          <label class="check"><input id="rtGpu" type="checkbox" /> 尝试 Vulkan GPU（失败自动回退 CPU）</label>
+        </div>
+      </div>
+    </details>
+
+    <details class="card" open>
+      <summary><span>采样参数</span><span class="muted">temp / topP / topK / penalty</span></summary>
+      <div class="card-body">
+        <div class="grid3">
+          <label class="field">temp
+            <input id="spTemp" type="number" step="0.1" min="0" max="2" value="0.0" />
+          </label>
+          <label class="field">topP
+            <input id="spTopP" type="number" step="0.05" min="0.05" max="1" value="0.6" />
+          </label>
+          <label class="field">topK
+            <input id="spTopK" type="number" step="1" min="1" max="200" value="20" />
+          </label>
+        </div>
+        <div class="grid2">
+          <label class="field">penalty
+            <input id="spPenalty" type="number" step="0.01" min="0.8" max="2" value="1.05" />
+          </label>
+          <label class="field">maxTokens
+            <input id="spMaxTokens" type="number" step="64" min="32" max="4096" value="1024" />
+          </label>
+        </div>
+        <label class="field">stopSequences（逗号分隔）
+          <input id="spStops" type="text" value="&lt;｜hy_place▁holder▁no▁2｜&gt;" />
+        </label>
+        <label class="check"><input id="spRetry" type="checkbox" checked /> 异常非中文字符低温重译</label>
+      </div>
+    </details>
+
+    <details class="card" open>
+      <summary><span>提示词与策略 (TranslationOptionsConfig)</span></summary>
+      <div class="card-body">
+        <div class="grid2">
+          <label class="field">翻译风格
+            <select id="optStyle">
+              <option value="literary">literary（默认文学）</option>
+              <option value="literal">literal（偏直译）</option>
+              <option value="colloquial">colloquial（自然口语）</option>
+              <option value="formal">formal（严谨书面）</option>
+            </select>
+          </label>
+          <label class="field">maxTermsPerSentence
+            <input id="optMaxTerms" type="number" min="5" max="30" value="12" />
+          </label>
+        </div>
+        <div class="grid3">
+          <label class="field">滑动上下文
+            <select id="optCtxMode">
+              <option value="source_only">仅原文</option>
+              <option value="off">关闭</option>
+            </select>
+          </label>
+          <label class="field">前文句数
+            <input id="optCtxSentences" type="number" min="1" max="8" value="2" />
+          </label>
+          <label class="field">前文字符上限
+            <input id="optCtxMaxChars" type="number" min="80" max="2000" step="50" value="400" />
+          </label>
+        </div>
+        <div class="row">
+          <label class="check"><input id="optAttrs" type="checkbox" checked /> 注入术语属性</label>
+          <label class="check"><input id="optNotes" type="checkbox" /> 注入术语备注</label>
+          <label class="check"><input id="rawPromptMode" type="checkbox" /> Raw Prompt 直发</label>
+        </div>
+        <label class="field">
+          <span class="row" style="justify-content:space-between">
+            <span>自定义 Prompt 模板（留空使用 App 默认拼装）</span>
+            <span class="row">
+              <button type="button" id="btnFillTemplate">填入默认模板</button>
+              <button type="button" id="btnClearTemplate">清空</button>
+            </span>
+          </span>
+          <textarea id="optTemplate" rows="6" placeholder="可用占位符：{{worldbook}} {{context}} {{glossary}} {{guidance}} {{preferences}} {{style}} {{source}}"></textarea>
+        </label>
+        <label class="field" id="rawPromptWrap" style="display:none">Raw Prompt 内容
+          <textarea id="rawPromptText" rows="7"></textarea>
+        </label>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span>世界书 &amp; 翻译偏好</span></summary>
+      <div class="card-body">
+        <label class="field">世界书（≤ 1000 字符）
+          <textarea id="worldbook" rows="3"></textarea>
+        </label>
+        <div class="muted">快速加入内置偏好：</div>
+        <div class="chips" id="prefChips"></div>
+        <label class="field">当前生效偏好（每行一条）
+          <textarea id="preferences" rows="4"></textarea>
+        </label>
+      </div>
+    </details>
+
+    <details class="card">
+      <summary><span>全局术语表 (固定译名 / 译法建议)</span></summary>
+      <div class="card-body">
+        <div class="row">
+          <button type="button" id="btnAddGlossary">+ 新增术语</button>
+          <span class="muted">样例若自带 glossaryOverride，会优先用样例自己的术语</span>
+        </div>
+        <div style="overflow:auto">
+          <table>
+            <thead>
+              <tr><th>原文</th><th>译名/建议</th><th>模式</th><th>属性 JSON</th><th>备注</th><th></th></tr>
+            </thead>
+            <tbody id="glossaryBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <!-- Right Column: Cases / Preview / Results / A-B Compare -->
+  <div class="col">
+    <section class="card">
+      <div class="card-head">
+        <span>测试样例 (<span id="caseCount">0</span>)</span>
+        <div class="row">
+          <button type="button" id="btnAddCase">+ 新增样例</button>
+          <button type="button" id="btnDupCase">复制当前</button>
+          <button type="button" id="btnDelCase" class="danger">删除当前</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <div id="caseList" style="display:flex;flex-direction:column;gap:6px;max-height:280px;overflow:auto"></div>
+        <div class="grid2" style="margin-top:4px">
+          <label class="field">当前样例标题
+            <input id="caseLabel" type="text" />
+          </label>
+          <div class="row" style="padding-top:16px">
+            <label class="check"><input id="caseItalic" type="checkbox" /> 含 &lt;i&gt; 斜体</label>
+            <label class="check"><input id="caseBold" type="checkbox" /> 含 &lt;b&gt; 粗体</label>
+          </div>
+        </div>
+        <label class="field">待译原文 (source)
+          <textarea id="caseSource" rows="3"></textarea>
+        </label>
+        <label class="field">样例前文参考（每行一句，留空则用上方全局）
+          <textarea id="caseContext" rows="2"></textarea>
+        </label>
+        <div class="row">
+          <button type="button" id="btnPreview">预览完整 Prompt</button>
+          <button type="button" id="btnRunOne" class="primary">运行当前样例</button>
+          <button type="button" id="btnRunAll" class="primary">运行全部样例</button>
+          <button type="button" id="btnSaveBaseline">存为对照基线 A</button>
+          <button type="button" id="btnClearBaseline">清空基线 A</button>
+          <span id="runHint" class="muted"></span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <span>Prompt 实时预览</span>
+        <span id="previewMeta" class="muted"></span>
+      </div>
+      <div class="card-body">
+        <pre id="previewBox" class="box">点击「预览完整 Prompt」或运行样例查看实际发给模型的 Prompt。</pre>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <span>推理结果 &amp; A/B 对比</span>
+        <span id="resultSummary" class="muted"></span>
+      </div>
+      <div class="card-body" id="resultsArea">
+        <div class="muted">暂无结果。</div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- Modal -->
+<div id="modalBackdrop" class="modal-backdrop">
+  <div class="modal">
+    <div class="row" style="justify-content:space-between">
+      <strong id="modalTitle">导入 / 导出</strong>
+      <button type="button" id="btnCloseModal">关闭</button>
+    </div>
+    <div id="modalHint" class="muted"></div>
+    <textarea id="modalText" rows="12"></textarea>
+    <div class="row" style="justify-content:flex-end">
+      <button type="button" id="btnModalCopy">复制内容</button>
+      <button type="button" id="btnModalConfirm" class="primary">确认导入</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const DEFAULT_TEMPLATE = $defaultTemplateJson;
+const BUILTIN_PREFS = $builtinPrefsJson;
+const STORAGE_KEY = 'anchor_playground_state_v1';
+
+let state = {
+  modelPath: 'models/Hy-MT3-1.8B-Q8_0.gguf',
+  runtimeConfig: {
+    preset: 'balanced', threads: 4, contextSize: 2048, batchSize: 256,
+    cooldownMs: 0, flashAttention: true, kvCacheQuantized: true,
+    experimentalVulkanGpu: false, thermalProtection: true,
+    loadPolicy: 'on_demand', unloadPolicy: 'idle_3min'
+  },
+  translationOptions: {
+    sentenceSplitEnabled: true, sentenceMergeMode: 'balanced',
+    sentenceInterleaveDisplay: false, retranslateSingleSentence: false,
+    maxTermsPerSentence: 12, injectTermAttributes: true, injectTermNotes: false,
+    preserveInlineFormatTags: true, slidingContextMode: 'source_only',
+    slidingContextEnabled: true, slidingContextSentences: 2,
+    translationStyleId: 'literary', temperature: 0.0,
+    customPromptTemplate: '', modelPromptTemplates: {}
+  },
+  sampling: {
+    temp: 0.0, topP: 0.6, topK: 20, penalty: 1.05, maxTokens: 1024,
+    stopSequences: ['<｜hy_place▁holder▁no▁2｜>'], foreignScriptRetry: true
+  },
+  worldbook: '',
+  preferences: [],
+  contextEntries: [],
+  glossary: [],
+  rawPromptMode: false,
+  rawPromptText: '',
+  contextMaxChars: 400,
+  cases: [{
+    id: 'c1', label: '示例 1',
+    source: 'She glanced across the frozen creek and wondered whether they would wait until dawn.',
+    contextEntries: [], expectItalic: false, expectBold: false
+  }]
+};
+
+let activeCaseIdx = 0;
+let lastResults = [];
+let baselineById = {};
+let modalMode = '';
+
+const el = id => document.getElementById(id);
+const toast = msg => {
+  const t = el('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  clearTimeout(toast._tid);
+  toast._tid = setTimeout(() => t.style.display = 'none', 2600);
+};
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? undefined : {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(body)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+
+function updateStatusBadge(st) {
+  const b = el('statusBadge');
+  b.className = 'badge';
+  if (st.state === 'loaded') {
+    b.classList.add('ok');
+    b.textContent = '已加载 · ' + (st.backendLabel || '');
+  } else if (st.state === 'loading') {
+    b.classList.add('warn');
+    b.textContent = '加载中…';
+  } else if (st.state === 'error') {
+    b.classList.add('err');
+    b.textContent = '加载失败';
+    b.title = st.lastError || '';
+  } else {
+    b.textContent = '未加载';
+  }
+}
+
+function collectFromUi() {
+  state.modelPath = el('modelSelect').value || state.modelPath;
+  state.runtimeConfig = {
+    ...state.runtimeConfig,
+    preset: el('rtPreset').value,
+    contextSize: Number(el('rtCtx').value) || 2048,
+    threads: Number(el('rtThreads').value) || 4,
+    batchSize: Number(el('rtBatch').value) || 256,
+    cooldownMs: Number(el('rtCooldown').value) || 0,
+    flashAttention: el('rtFA').checked || el('rtKV').checked,
+    kvCacheQuantized: el('rtKV').checked,
+    experimentalVulkanGpu: el('rtGpu').checked,
+  };
+  state.sampling = {
+    temp: Number(el('spTemp').value) || 0,
+    topP: Number(el('spTopP').value) || 0.6,
+    topK: Number(el('spTopK').value) || 20,
+    penalty: Number(el('spPenalty').value) || 1.05,
+    maxTokens: Number(el('spMaxTokens').value) || 1024,
+    stopSequences: el('spStops').value.split(',').map(s => s.trim()).filter(Boolean),
+    foreignScriptRetry: el('spRetry').checked,
+  };
+  const tpl = el('optTemplate').value;
+  const modelKey = state.modelPath.split('/').pop() || 'Hy-MT3-1.8B-Q8_0.gguf';
+  const map = {...(state.translationOptions.modelPromptTemplates || {})};
+  if (tpl.trim()) map[modelKey] = tpl; else delete map[modelKey];
+  state.translationOptions = {
+    ...state.translationOptions,
+    translationStyleId: el('optStyle').value,
+    maxTermsPerSentence: Number(el('optMaxTerms').value) || 12,
+    slidingContextMode: el('optCtxMode').value,
+    slidingContextEnabled: el('optCtxMode').value !== 'off',
+    slidingContextSentences: Number(el('optCtxSentences').value) || 2,
+    injectTermAttributes: el('optAttrs').checked,
+    injectTermNotes: el('optNotes').checked,
+    temperature: state.sampling.temp,
+    customPromptTemplate: tpl,
+    modelPromptTemplates: map,
+  };
+  state.contextMaxChars = Number(el('optCtxMaxChars').value) || 400;
+  state.rawPromptMode = el('rawPromptMode').checked;
+  state.rawPromptText = el('rawPromptText').value;
+  state.worldbook = el('worldbook').value;
+  state.preferences = el('preferences').value.split('\\n').map(s => s.trim()).filter(Boolean);
+  syncActiveCaseFromEditor();
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
+}
+
+function syncActiveCaseFromEditor() {
+  const c = state.cases[activeCaseIdx];
+  if (!c) return;
+  c.label = el('caseLabel').value;
+  c.source = el('caseSource').value;
+  c.expectItalic = el('caseItalic').checked;
+  c.expectBold = el('caseBold').checked;
+  c.contextEntries = el('caseContext').value
+    .split('\\n')
+    .map(s => s.trim())
+    .filter(Boolean)
+    .map(s => ({source: s}));
+}
+
+function applyStateToUi() {
+  if (state.modelPath && [...el('modelSelect').options].some(o => o.value === state.modelPath)) {
+    el('modelSelect').value = state.modelPath;
+  }
+  el('rtPreset').value = state.runtimeConfig.preset || 'balanced';
+  el('rtCtx').value = String(state.runtimeConfig.contextSize || 2048);
+  el('rtThreads').value = String(state.runtimeConfig.threads || 4);
+  el('rtBatch').value = String(state.runtimeConfig.batchSize || 256);
+  el('rtCooldown').value = String(state.runtimeConfig.cooldownMs ?? 0);
+  el('rtFA').checked = !!state.runtimeConfig.flashAttention;
+  el('rtKV').checked = !!state.runtimeConfig.kvCacheQuantized;
+  el('rtGpu').checked = !!state.runtimeConfig.experimentalVulkanGpu;
+
+  el('spTemp').value = String(state.sampling.temp ?? 0);
+  el('spTopP').value = String(state.sampling.topP ?? 0.6);
+  el('spTopK').value = String(state.sampling.topK ?? 20);
+  el('spPenalty').value = String(state.sampling.penalty ?? 1.05);
+  el('spMaxTokens').value = String(state.sampling.maxTokens ?? 1024);
+  el('spStops').value = (state.sampling.stopSequences || []).join(', ');
+  el('spRetry').checked = state.sampling.foreignScriptRetry !== false;
+
+  el('optStyle').value = state.translationOptions.translationStyleId || 'literary';
+  el('optMaxTerms').value = String(state.translationOptions.maxTermsPerSentence || 12);
+  el('optCtxMode').value = state.translationOptions.slidingContextMode === 'off' ? 'off' : 'source_only';
+  el('optCtxSentences').value = String(state.translationOptions.slidingContextSentences || 2);
+  el('optCtxMaxChars').value = String(state.contextMaxChars || 400);
+  el('optAttrs').checked = state.translationOptions.injectTermAttributes !== false;
+  el('optNotes').checked = !!state.translationOptions.injectTermNotes;
+  el('optTemplate').value = state.translationOptions.customPromptTemplate || '';
+  el('rawPromptMode').checked = !!state.rawPromptMode;
+  el('rawPromptWrap').style.display = state.rawPromptMode ? 'flex' : 'none';
+  el('rawPromptText').value = state.rawPromptText || '';
+
+  el('worldbook').value = state.worldbook || '';
+  el('preferences').value = (state.preferences || []).join('\\n');
+
+  renderGlossary();
+  renderCases();
+}
+
+function renderGlossary() {
+  const tbody = el('glossaryBody');
+  tbody.innerHTML = '';
+  (state.glossary || []).forEach((g, idx) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><input type="text" data-k="source" value="\${esc(g.source)}" /></td>
+      <td><input type="text" data-k="target" value="\${esc(g.target)}" /></td>
+      <td><select data-k="mode">
+        <option value="fixed" \${g.mode !== 'guidance' ? 'selected' : ''}>固定</option>
+        <option value="guidance" \${g.mode === 'guidance' ? 'selected' : ''}>建议</option>
+      </select></td>
+      <td><input type="text" data-k="attributes" value="\${esc(JSON.stringify(g.attributes || {}))}" /></td>
+      <td><input type="text" data-k="note" value="\${esc(g.note || '')}" /></td>
+      <td><button type="button" class="danger" data-del="\${idx}">删</button></td>
+    `;
+    tr.querySelectorAll('input,select').forEach(inp => {
+      inp.onchange = () => {
+        const k = inp.dataset.k;
+        if (k === 'attributes') {
+          try { g.attributes = JSON.parse(inp.value || '{}'); }
+          catch (_) { toast('属性 JSON 格式无效'); }
+        } else {
+          g[k] = inp.value;
+        }
+        collectFromUi();
+      };
+    });
+    tr.querySelector('[data-del]').onclick = () => {
+      state.glossary.splice(idx, 1);
+      renderGlossary();
+      collectFromUi();
+    };
+    tbody.appendChild(tr);
+  });
+}
+
+function renderCases() {
+  el('caseCount').textContent = String(state.cases.length);
+  const list = el('caseList');
+  list.innerHTML = '';
+  if (activeCaseIdx >= state.cases.length) activeCaseIdx = Math.max(0, state.cases.length - 1);
+  state.cases.forEach((c, idx) => {
+    const div = document.createElement('div');
+    div.className = 'case-item' + (idx === activeCaseIdx ? ' active' : '');
+    const tags = [];
+    if (c.glossaryOverride) tags.push('独立术语');
+    if (c.preferencesOverride) tags.push('独立偏好');
+    if (c.guidanceHeaderOverride) tags.push('自定义建议头');
+    if (c.contextSizeOverride) tags.push('ctx=' + c.contextSizeOverride);
+    div.innerHTML = `
+      <div class="row" style="justify-content:space-between">
+        <strong>\${esc(c.label || c.id)}</strong>
+        <span class="muted">\${esc(tags.join(' · '))}</span>
+      </div>
+      <div class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">\${esc(c.source)}</div>
+    `;
+    div.onclick = () => {
+      syncActiveCaseFromEditor();
+      activeCaseIdx = idx;
+      renderCases();
+    };
+    list.appendChild(div);
+  });
+  const c = state.cases[activeCaseIdx];
+  if (c) {
+    el('caseLabel').value = c.label || '';
+    el('caseSource').value = c.source || '';
+    el('caseItalic').checked = !!c.expectItalic;
+    el('caseBold').checked = !!c.expectBold;
+    el('caseContext').value = (c.contextEntries || []).map(e => e.source).join('\\n');
+  }
+}
+
+function renderResults(results) {
+  lastResults = results || [];
+  const area = el('resultsArea');
+  if (!lastResults.length) {
+    area.innerHTML = '<div class="muted">暂无结果。</div>';
+    el('resultSummary').textContent = '';
+    return;
+  }
+  const totalMs = lastResults.reduce((a, r) => a + (r.elapsedMs || 0), 0);
+  el('resultSummary').textContent = `\${lastResults.length} 条 · 总耗时 \${totalMs} ms`;
+  area.innerHTML = '';
+  lastResults.forEach(r => {
+    const base = baselineById[r.caseId];
+    const div = document.createElement('div');
+    div.className = 'result-card';
+    const meta = `耗时 \${r.elapsedMs}ms · in=\${r.promptTokens ?? '-'} cache=\${r.cachedPromptTokens ?? '-'} out=\${r.outputTokens ?? '-'} · ctx=\${r.effectiveContextSize} · \${r.backendLabel || ''}`;
+    const warns = (r.warnings || []).length ? `<div style="color:var(--warn)">警告：\${esc(r.warnings.join('；'))}</div>` : '';
+    const reps = (r.repairs || []).length ? `<div class="muted">修复：\${esc(r.repairs.join('；'))}</div>` : '';
+    const outHtml = base
+      ? `<div class="ab-grid">
+           <div><div class="muted">基线 A（\${base.elapsedMs}ms, in=\${base.promptTokens ?? '-'}）</div><div class="out-text">\${esc(base.finalOutput)}</div></div>
+           <div><div class="muted">当前 B（\${r.elapsedMs}ms, in=\${r.promptTokens ?? '-'}）</div><div class="out-text">\${esc(r.finalOutput)}</div></div>
+         </div>`
+      : `<div class="out-text">\${esc(r.finalOutput)}</div>`;
+    div.innerHTML = `
+      <div class="row" style="justify-content:space-between">
+        <strong>\${esc(r.label || r.caseId)}</strong>
+        <span class="muted">\${esc(meta)}</span>
+      </div>
+      \${outHtml}
+      \${warns}
+      \${reps}
+      <details><summary class="muted" style="cursor:pointer">查看原始输出与 Prompt</summary>
+        <div class="muted" style="margin-top:4px">rawOutput:</div>
+        <pre class="box">\${esc(r.rawOutput)}</pre>
+        <div class="muted" style="margin-top:4px">promptUser:</div>
+        <pre class="box">\${esc(r.promptUser)}</pre>
+      </details>
+    `;
+    area.appendChild(div);
+  });
+}
+
+function openModal(mode, title, hint, text, confirmLabel) {
+  modalMode = mode;
+  el('modalTitle').textContent = title;
+  el('modalHint').textContent = hint;
+  el('modalText').value = text || '';
+  el('btnModalConfirm').style.display = confirmLabel ? 'inline-flex' : 'none';
+  el('btnModalConfirm').textContent = confirmLabel || '';
+  el('modalBackdrop').classList.add('open');
+}
+
+async function init() {
+  const chips = el('prefChips');
+  BUILTIN_PREFS.forEach(p => {
+    const s = document.createElement('span');
+    s.className = 'chip';
+    s.textContent = p;
+    s.onclick = () => {
+      const cur = el('preferences').value.split('\\n').map(x => x.trim()).filter(Boolean);
+      if (!cur.includes(p)) {
+        cur.push(p);
+        el('preferences').value = cur.join('\\n');
+        collectFromUi();
+      }
+    };
+    chips.appendChild(s);
+  });
+
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) state = {...state, ...JSON.parse(saved)};
+  } catch (_) {}
+
+  const [modelsResp, presetsResp, stateResp] = await Promise.all([
+    api('/api/models'),
+    api('/api/presets'),
+    api('/api/state'),
+  ]);
+  const ms = el('modelSelect');
+  ms.innerHTML = '';
+  (modelsResp.models || []).forEach(m => {
+    const o = document.createElement('option');
+    o.value = m; o.textContent = m;
+    ms.appendChild(o);
+  });
+  const ps = el('presetSelect');
+  (presetsResp.presets || []).forEach(p => {
+    const o = document.createElement('option');
+    o.value = p.id; o.textContent = p.label;
+    ps.appendChild(o);
+  });
+  updateStatusBadge(stateResp.engine || {});
+  applyStateToUi();
+
+  el('rawPromptMode').onchange = () => {
+    el('rawPromptWrap').style.display = el('rawPromptMode').checked ? 'flex' : 'none';
+    collectFromUi();
+  };
+  el('rtKV').onchange = () => { if (el('rtKV').checked) el('rtFA').checked = true; collectFromUi(); };
+  el('btnFillTemplate').onclick = () => { el('optTemplate').value = DEFAULT_TEMPLATE; collectFromUi(); };
+  el('btnClearTemplate').onclick = () => { el('optTemplate').value = ''; collectFromUi(); };
+  el('btnAddGlossary').onclick = () => {
+    state.glossary.push({id: 'g_' + Date.now(), source: '', target: '', mode: 'fixed', typeKey: 'term', typeLabel: '专名', attributes: {}, note: '', priority: 10, active: true});
+    renderGlossary();
+  };
+  el('btnAddCase').onclick = () => {
+    syncActiveCaseFromEditor();
+    state.cases.push({id: 'c_' + Date.now(), label: '样例 ' + (state.cases.length + 1), source: '', contextEntries: [], expectItalic: false, expectBold: false});
+    activeCaseIdx = state.cases.length - 1;
+    renderCases();
+  };
+  el('btnDupCase').onclick = () => {
+    syncActiveCaseFromEditor();
+    const c = state.cases[activeCaseIdx];
+    if (!c) return;
+    const copy = JSON.parse(JSON.stringify(c));
+    copy.id = 'c_' + Date.now();
+    copy.label = (c.label || '样例') + ' (副本)';
+    state.cases.splice(activeCaseIdx + 1, 0, copy);
+    activeCaseIdx++;
+    renderCases();
+  };
+  el('btnDelCase').onclick = () => {
+    if (state.cases.length <= 1) { toast('至少保留一条样例'); return; }
+    state.cases.splice(activeCaseIdx, 1);
+    activeCaseIdx = Math.max(0, activeCaseIdx - 1);
+    renderCases();
+  };
+
+  el('btnLoadPreset').onclick = async () => {
+    const id = el('presetSelect').value;
+    if (!id) { toast('请先选择一个预设'); return; }
+    try {
+      const data = await api('/api/preset?id=' + encodeURIComponent(id));
+      state = {...data.config, modelPath: el('modelSelect').value || data.config.modelPath};
+      activeCaseIdx = 0;
+      applyStateToUi();
+      toast('已载入预设：' + id);
+    } catch (e) { toast('载入失败：' + e.message); }
+  };
+
+  el('btnPreview').onclick = async () => {
+    collectFromUi();
+    const c = state.cases[activeCaseIdx];
+    if (!c) return;
+    try {
+      const r = await api('/api/preview', {config: state, testCase: c});
+      el('previewBox').textContent = r.promptUser;
+      const rep = r.report || {};
+      const trims = (rep.trimmedSections || []).length ? ' · 裁剪:' + rep.trimmedSections.join(',') : '';
+      el('previewMeta').textContent = `字符=\${rep.promptChars} · 估算tokens=\${rep.estimatedTokens} / ctx=\${r.effectiveContextSize}\${trims}`;
+    } catch (e) { toast('预览失败：' + e.message); }
+  };
+
+  el('btnRunOne').onclick = async () => {
+    collectFromUi();
+    const c = state.cases[activeCaseIdx];
+    if (!c) return;
+    el('runHint').textContent = '推理中…';
+    el('btnRunOne').disabled = true; el('btnRunAll').disabled = true;
+    try {
+      const r = await api('/api/run', {config: state, testCase: c});
+      updateStatusBadge(r.engine || {});
+      el('previewBox').textContent = r.result.promptUser;
+      renderResults([r.result]);
+      el('runHint').textContent = '完成';
+    } catch (e) {
+      el('runHint').textContent = '失败';
+      toast('推理失败：' + e.message);
+    } finally {
+      el('btnRunOne').disabled = false; el('btnRunAll').disabled = false;
+    }
+  };
+
+  el('btnRunAll').onclick = async () => {
+    collectFromUi();
+    el('runHint').textContent = `批跑中（共 \${state.cases.length} 条）…`;
+    el('btnRunOne').disabled = true; el('btnRunAll').disabled = true;
+    try {
+      const r = await api('/api/run_batch', {config: state});
+      updateStatusBadge(r.engine || {});
+      renderResults(r.results || []);
+      el('runHint').textContent = '全部完成';
+    } catch (e) {
+      el('runHint').textContent = '失败';
+      toast('批跑失败：' + e.message);
+    } finally {
+      el('btnRunOne').disabled = false; el('btnRunAll').disabled = false;
+    }
+  };
+
+  el('btnSaveBaseline').onclick = () => {
+    if (!lastResults.length) { toast('先运行至少一条样例'); return; }
+    baselineById = {};
+    lastResults.forEach(r => { baselineById[r.caseId] = r; });
+    renderResults(lastResults);
+    toast('已存为对照基线 A（' + lastResults.length + ' 条）');
+  };
+  el('btnClearBaseline').onclick = () => { baselineById = {}; renderResults(lastResults); toast('已清空基线 A'); };
+
+  el('btnUnload').onclick = async () => {
+    const r = await api('/api/unload', {});
+    updateStatusBadge(r.engine || {});
+    toast('模型已卸载');
+  };
+
+  el('btnImportDebug').onclick = () => openModal(
+    'import_debug',
+    '导入 App 翻译调试 JSON',
+    '粘贴 App 中「翻译调试 → 复制 JSON」得到的完整记录。',
+    '',
+    '导入并还原'
+  );
+  el('btnExportApp').onclick = async () => {
+    collectFromUi();
+    const r = await api('/api/export_app_config', {config: state});
+    openModal(
+      'export_app',
+      '导出 App 兼容配置 JSON',
+      '含 modelRuntimeConfig / translationOptionsConfig / customPromptTemplate / worldbook / preferences / glossary。',
+      JSON.stringify(r, null, 2),
+      ''
+    );
+  };
+  el('btnSaveLocal').onclick = async () => {
+    collectFromUi();
+    const name = prompt('保存到 tool/playground_local/ 下的文件名（不含扩展名）：', 'my_session');
+    if (!name) return;
+    const r = await api('/api/local_files', {action: 'save', name, config: state});
+    toast('已保存：' + r.path);
+  };
+  el('btnLoadLocal').onclick = async () => {
+    const list = await api('/api/local_files');
+    const files = list.files || [];
+    if (!files.length) { toast('tool/playground_local/ 暂无保存的 JSON'); return; }
+    const pick = prompt('输入要加载的文件名：\\n' + files.join('\\n'), files[0]);
+    if (!pick) return;
+    const r = await api('/api/local_files', {action: 'load', name: pick});
+    state = r.config;
+    activeCaseIdx = 0;
+    applyStateToUi();
+    toast('已加载：' + pick);
+  };
+
+  el('btnCloseModal').onclick = () => el('modalBackdrop').classList.remove('open');
+  el('btnModalCopy').onclick = async () => {
+    await navigator.clipboard.writeText(el('modalText').value);
+    toast('已复制');
+  };
+  el('btnModalConfirm').onclick = async () => {
+    if (modalMode === 'import_debug') {
+      try {
+        const r = await api('/api/import_debug_json', {rawJson: el('modalText').value});
+        state = {...r.config, modelPath: el('modelSelect').value || r.config.modelPath};
+        activeCaseIdx = 0;
+        applyStateToUi();
+        el('modalBackdrop').classList.remove('open');
+        toast('已还原调试现场');
+      } catch (e) { toast('解析失败：' + e.message); }
+    }
+  };
+}
+
+init().catch(e => toast('初始化失败：' + e.message));
+</script>
+</body>
+</html>''';
+}

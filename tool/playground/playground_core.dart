@@ -1,0 +1,1179 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:anchor_reader/domain/glossary/glossary_term.dart';
+import 'package:anchor_reader/domain/glossary/term_matcher.dart';
+import 'package:anchor_reader/domain/glossary/term_type.dart';
+import 'package:anchor_reader/domain/translation/model_runtime_config.dart';
+import 'package:anchor_reader/domain/translation/prompt_budget.dart';
+import 'package:anchor_reader/domain/translation/prompt_builder.dart';
+import 'package:anchor_reader/domain/translation/translation_options_config.dart';
+import 'package:anchor_reader/domain/translation/translation_postprocessor.dart';
+import 'package:anchor_reader/domain/translation/translation_style.dart';
+import 'package:llamadart/llamadart.dart';
+import 'package:path/path.dart' as p;
+
+const String defaultHyMt3StopToken = '<｜hy_place▁holder▁no▁2｜>';
+const String defaultAppGuidanceHeader =
+    '译法建议（仅供参考，请结合语境灵活判断，不必生硬套用）：';
+
+class SamplingConfig {
+  const SamplingConfig({
+    this.temp = 0.0,
+    this.topP = 0.6,
+    this.topK = 20,
+    this.penalty = 1.05,
+    this.maxTokens = 1024,
+    this.stopSequences = const <String>[defaultHyMt3StopToken],
+    this.foreignScriptRetry = true,
+  });
+
+  static const defaults = SamplingConfig();
+
+  final double temp;
+  final double topP;
+  final int topK;
+  final double penalty;
+  final int maxTokens;
+  final List<String> stopSequences;
+  final bool foreignScriptRetry;
+
+  SamplingConfig copyWith({
+    double? temp,
+    double? topP,
+    int? topK,
+    double? penalty,
+    int? maxTokens,
+    List<String>? stopSequences,
+    bool? foreignScriptRetry,
+  }) {
+    return SamplingConfig(
+      temp: temp ?? this.temp,
+      topP: topP ?? this.topP,
+      topK: topK ?? this.topK,
+      penalty: penalty ?? this.penalty,
+      maxTokens: maxTokens ?? this.maxTokens,
+      stopSequences: stopSequences ?? this.stopSequences,
+      foreignScriptRetry: foreignScriptRetry ?? this.foreignScriptRetry,
+    );
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'temp': temp,
+    'topP': topP,
+    'topK': topK,
+    'penalty': penalty,
+    'maxTokens': maxTokens,
+    'stopSequences': stopSequences,
+    'foreignScriptRetry': foreignScriptRetry,
+  };
+
+  factory SamplingConfig.fromJson(Object? raw) {
+    if (raw is! Map) return defaults;
+    final stops = raw['stopSequences'];
+    final stopList = stops is List
+        ? stops
+              .map((e) => '$e')
+              .where((e) => e.isNotEmpty)
+              .toList(growable: false)
+        : const <String>[defaultHyMt3StopToken];
+    return SamplingConfig(
+      temp: ((raw['temp'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 2.0),
+      topP: ((raw['topP'] as num?)?.toDouble() ?? 0.6).clamp(0.01, 1.0),
+      topK: ((raw['topK'] as num?)?.toInt() ?? 20).clamp(1, 200),
+      penalty: ((raw['penalty'] as num?)?.toDouble() ?? 1.05).clamp(0.8, 2.0),
+      maxTokens: ((raw['maxTokens'] as num?)?.toInt() ?? 1024).clamp(32, 4096),
+      stopSequences: stopList,
+      foreignScriptRetry: raw['foreignScriptRetry'] != false,
+    );
+  }
+}
+
+class PlaygroundGlossaryEntry {
+  const PlaygroundGlossaryEntry({
+    required this.id,
+    required this.source,
+    required this.target,
+    this.mode = GlossaryTermMode.fixed,
+    this.typeKey = 'character',
+    this.typeLabel = '角色名',
+    this.attributes = const <String, String>{},
+    this.note = '',
+    this.priority = 10,
+    this.active = true,
+    this.caseSensitive = false,
+    this.variants = const <String>[],
+  });
+
+  final String id;
+  final String source;
+  final String target;
+  final GlossaryTermMode mode;
+  final String typeKey;
+  final String typeLabel;
+  final Map<String, String> attributes;
+  final String note;
+  final int priority;
+  final bool active;
+  final bool caseSensitive;
+  final List<String> variants;
+
+  GlossaryTerm toGlossaryTerm({String bookId = 'playground'}) {
+    final now = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+    return GlossaryTerm(
+      id: id,
+      bookId: bookId,
+      collectionId: null,
+      source: source,
+      target: target,
+      typeKey: typeKey,
+      typeLabel: typeLabel.trim().isEmpty ? termTypeLabelFor(typeKey) : typeLabel,
+      mode: mode,
+      note: note,
+      priority: priority,
+      active: active,
+      caseSensitive: caseSensitive,
+      attributes: attributes,
+      createdAt: now,
+      updatedAt: now,
+      variants: variants,
+    );
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id': id,
+    'source': source,
+    'target': target,
+    'mode': mode.id,
+    'typeKey': typeKey,
+    'typeLabel': typeLabel,
+    'attributes': attributes,
+    'note': note,
+    'priority': priority,
+    'active': active,
+    'caseSensitive': caseSensitive,
+    'variants': variants,
+  };
+
+  factory PlaygroundGlossaryEntry.fromJson(Object? raw, {int fallbackIdx = 0}) {
+    if (raw is! Map) {
+      return PlaygroundGlossaryEntry(
+        id: 't$fallbackIdx',
+        source: '',
+        target: '',
+      );
+    }
+    final rawAttrs = raw['attributes'];
+    final attrs = <String, String>{};
+    if (rawAttrs is Map) {
+      for (final e in rawAttrs.entries) {
+        final k = '${e.key}'.trim();
+        final v = '${e.value}'.trim();
+        if (k.isNotEmpty && v.isNotEmpty) attrs[k] = v;
+      }
+    }
+    final rawVariants = raw['variants'];
+    final variants = rawVariants is List
+        ? rawVariants
+              .map((e) => '$e'.trim())
+              .where((e) => e.isNotEmpty)
+              .toList(growable: false)
+        : const <String>[];
+    final typeKey = (raw['typeKey'] as String?)?.trim().isNotEmpty == true
+        ? (raw['typeKey'] as String).trim()
+        : 'character';
+    final typeLabel = (raw['typeLabel'] as String?)?.trim().isNotEmpty == true
+        ? (raw['typeLabel'] as String).trim()
+        : termTypeLabelFor(typeKey);
+    return PlaygroundGlossaryEntry(
+      id: (raw['id'] as String?)?.trim().isNotEmpty == true
+          ? (raw['id'] as String).trim()
+          : 't$fallbackIdx',
+      source: (raw['source'] as String?)?.trim() ?? '',
+      target: (raw['target'] as String?)?.trim() ?? '',
+      mode: GlossaryTermMode.fromId(raw['mode'] as String?),
+      typeKey: typeKey,
+      typeLabel: typeLabel,
+      attributes: attrs,
+      note: (raw['note'] as String?)?.trim() ?? '',
+      priority: (raw['priority'] as num?)?.toInt() ?? 10,
+      active: raw['active'] != false,
+      caseSensitive: raw['caseSensitive'] == true,
+      variants: variants,
+    );
+  }
+}
+
+class PlaygroundCase {
+  const PlaygroundCase({
+    required this.id,
+    required this.label,
+    required this.source,
+    this.group = '',
+    this.contextEntries = const <ContextSentenceEntry>[],
+    this.rawPromptOverride,
+    this.expectItalic = false,
+    this.expectBold = false,
+    this.preferencesOverride,
+    this.glossaryOverride,
+    this.customPromptTemplateOverride,
+    this.guidanceHeaderOverride,
+    this.contextMaxCharsOverride,
+    this.contextSizeOverride,
+    this.injectTermAttributesOverride,
+    this.injectTermNotesOverride,
+    this.slidingContextModeOverride,
+    this.meta = const <String, Object?>{},
+  });
+
+  final String id;
+  final String label;
+  final String source;
+  final String group;
+  final List<ContextSentenceEntry> contextEntries;
+  final String? rawPromptOverride;
+  final bool expectItalic;
+  final bool expectBold;
+  final List<String>? preferencesOverride;
+  final List<PlaygroundGlossaryEntry>? glossaryOverride;
+  final String? customPromptTemplateOverride;
+  final String? guidanceHeaderOverride;
+  final int? contextMaxCharsOverride;
+  final int? contextSizeOverride;
+  final bool? injectTermAttributesOverride;
+  final bool? injectTermNotesOverride;
+  final SlidingContextMode? slidingContextModeOverride;
+  final Map<String, Object?> meta;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id': id,
+    'label': label,
+    'source': source,
+    if (group.isNotEmpty) 'group': group,
+    'contextEntries': [
+      for (final e in contextEntries)
+        <String, Object?>{
+          'source': e.source,
+          if (e.target != null && e.target!.trim().isNotEmpty)
+            'target': e.target,
+        },
+    ],
+    if (rawPromptOverride != null) 'rawPromptOverride': rawPromptOverride,
+    'expectItalic': expectItalic,
+    'expectBold': expectBold,
+    if (preferencesOverride != null) 'preferencesOverride': preferencesOverride,
+    if (glossaryOverride != null)
+      'glossaryOverride': [for (final g in glossaryOverride!) g.toJson()],
+    if (customPromptTemplateOverride != null)
+      'customPromptTemplateOverride': customPromptTemplateOverride,
+    if (guidanceHeaderOverride != null)
+      'guidanceHeaderOverride': guidanceHeaderOverride,
+    if (contextMaxCharsOverride != null)
+      'contextMaxCharsOverride': contextMaxCharsOverride,
+    if (contextSizeOverride != null) 'contextSizeOverride': contextSizeOverride,
+    if (injectTermAttributesOverride != null)
+      'injectTermAttributesOverride': injectTermAttributesOverride,
+    if (injectTermNotesOverride != null)
+      'injectTermNotesOverride': injectTermNotesOverride,
+    if (slidingContextModeOverride != null)
+      'slidingContextModeOverride': slidingContextModeOverride!.id,
+    if (meta.isNotEmpty) 'meta': meta,
+  };
+
+  factory PlaygroundCase.fromJson(Object? raw, {int fallbackIdx = 0}) {
+    if (raw is! Map) {
+      return PlaygroundCase(id: 'c$fallbackIdx', label: '样例', source: '');
+    }
+    final ctxList = _decodeContextEntries(raw['contextEntries']);
+    final prefsOverride = raw['preferencesOverride'] is List
+        ? (raw['preferencesOverride'] as List)
+              .map((e) => '$e')
+              .where((e) => e.trim().isNotEmpty)
+              .toList(growable: false)
+        : null;
+    final glossaryOverride = raw['glossaryOverride'] is List
+        ? [
+            for (var i = 0; i < (raw['glossaryOverride'] as List).length; i++)
+              PlaygroundGlossaryEntry.fromJson(
+                (raw['glossaryOverride'] as List)[i],
+                fallbackIdx: i,
+              ),
+          ]
+        : null;
+    final rawMeta = raw['meta'];
+    return PlaygroundCase(
+      id: (raw['id'] as String?)?.trim().isNotEmpty == true
+          ? (raw['id'] as String).trim()
+          : 'c$fallbackIdx',
+      label: (raw['label'] as String?)?.trim().isNotEmpty == true
+          ? (raw['label'] as String).trim()
+          : '样例 ${fallbackIdx + 1}',
+      source: (raw['source'] as String?) ?? '',
+      group: (raw['group'] as String?)?.trim() ?? '',
+      contextEntries: ctxList,
+      rawPromptOverride: raw['rawPromptOverride'] as String?,
+      expectItalic: raw['expectItalic'] == true,
+      expectBold: raw['expectBold'] == true,
+      preferencesOverride: prefsOverride,
+      glossaryOverride: glossaryOverride,
+      customPromptTemplateOverride:
+          raw['customPromptTemplateOverride'] as String?,
+      guidanceHeaderOverride: raw['guidanceHeaderOverride'] as String?,
+      contextMaxCharsOverride: (raw['contextMaxCharsOverride'] as num?)?.toInt(),
+      contextSizeOverride: (raw['contextSizeOverride'] as num?)?.toInt(),
+      injectTermAttributesOverride:
+          raw['injectTermAttributesOverride'] as bool?,
+      injectTermNotesOverride: raw['injectTermNotesOverride'] as bool?,
+      slidingContextModeOverride: raw['slidingContextModeOverride'] is String
+          ? SlidingContextMode.fromId(
+              raw['slidingContextModeOverride'] as String,
+            )
+          : null,
+      meta: rawMeta is Map
+          ? Map<String, Object?>.from(rawMeta)
+          : const <String, Object?>{},
+    );
+  }
+}
+
+List<ContextSentenceEntry> _decodeContextEntries(Object? raw) {
+  if (raw is! List) return const <ContextSentenceEntry>[];
+  final out = <ContextSentenceEntry>[];
+  for (final item in raw) {
+    if (item is String) {
+      final clean = item.trim();
+      if (clean.isNotEmpty) out.add(ContextSentenceEntry(source: clean));
+    } else if (item is Map) {
+      final src = (item['source'] as String?)?.trim() ?? '';
+      if (src.isEmpty) continue;
+      final tgt = (item['target'] as String?)?.trim();
+      out.add(
+        ContextSentenceEntry(
+          source: src,
+          target: (tgt == null || tgt.isEmpty) ? null : tgt,
+        ),
+      );
+    }
+  }
+  return out;
+}
+
+class PlaygroundSessionConfig {
+  const PlaygroundSessionConfig({
+    this.modelPath = defaultModelPath,
+    this.runtimeConfig = ModelRuntimeConfig.defaults,
+    this.translationOptions = TranslationOptionsConfig.defaults,
+    this.sampling = SamplingConfig.defaults,
+    this.worldbook = '',
+    this.preferences = const <String>[],
+    this.contextEntries = const <ContextSentenceEntry>[],
+    this.glossary = const <PlaygroundGlossaryEntry>[],
+    this.rawPromptMode = false,
+    this.rawPromptText = '',
+    this.contextMaxChars = PromptBudget.slidingContextMaxChars,
+    this.cases = const <PlaygroundCase>[],
+  });
+
+  static const String defaultModelPath = 'models/Hy-MT3-1.8B-Q8_0.gguf';
+
+  final String modelPath;
+  final ModelRuntimeConfig runtimeConfig;
+  final TranslationOptionsConfig translationOptions;
+  final SamplingConfig sampling;
+  final String worldbook;
+  final List<String> preferences;
+  final List<ContextSentenceEntry> contextEntries;
+  final List<PlaygroundGlossaryEntry> glossary;
+  final bool rawPromptMode;
+  final String rawPromptText;
+  final int contextMaxChars;
+  final List<PlaygroundCase> cases;
+
+  PlaygroundSessionConfig copyWith({
+    String? modelPath,
+    ModelRuntimeConfig? runtimeConfig,
+    TranslationOptionsConfig? translationOptions,
+    SamplingConfig? sampling,
+    String? worldbook,
+    List<String>? preferences,
+    List<ContextSentenceEntry>? contextEntries,
+    List<PlaygroundGlossaryEntry>? glossary,
+    bool? rawPromptMode,
+    String? rawPromptText,
+    int? contextMaxChars,
+    List<PlaygroundCase>? cases,
+  }) {
+    return PlaygroundSessionConfig(
+      modelPath: modelPath ?? this.modelPath,
+      runtimeConfig: runtimeConfig ?? this.runtimeConfig,
+      translationOptions: translationOptions ?? this.translationOptions,
+      sampling: sampling ?? this.sampling,
+      worldbook: worldbook ?? this.worldbook,
+      preferences: preferences ?? this.preferences,
+      contextEntries: contextEntries ?? this.contextEntries,
+      glossary: glossary ?? this.glossary,
+      rawPromptMode: rawPromptMode ?? this.rawPromptMode,
+      rawPromptText: rawPromptText ?? this.rawPromptText,
+      contextMaxChars: contextMaxChars ?? this.contextMaxChars,
+      cases: cases ?? this.cases,
+    );
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'modelPath': modelPath,
+    'runtimeConfig': runtimeConfig.toJson(),
+    'translationOptions': jsonDecode(translationOptions.encode()),
+    'sampling': sampling.toJson(),
+    'worldbook': worldbook,
+    'preferences': preferences,
+    'contextEntries': [
+      for (final e in contextEntries)
+        <String, Object?>{
+          'source': e.source,
+          if (e.target != null && e.target!.trim().isNotEmpty)
+            'target': e.target,
+        },
+    ],
+    'glossary': [for (final g in glossary) g.toJson()],
+    'rawPromptMode': rawPromptMode,
+    'rawPromptText': rawPromptText,
+    'contextMaxChars': contextMaxChars,
+    'cases': [for (final c in cases) c.toJson()],
+  };
+
+  factory PlaygroundSessionConfig.fromJson(Object? raw) {
+    if (raw is! Map) return const PlaygroundSessionConfig();
+    final rtRaw = raw['runtimeConfig'];
+    final runtime = rtRaw is Map
+        ? ModelRuntimeConfig.parse(jsonEncode(rtRaw))
+        : rtRaw is String
+        ? ModelRuntimeConfig.parse(rtRaw)
+        : ModelRuntimeConfig.defaults;
+    final optRaw = raw['translationOptions'];
+    final options = optRaw is Map
+        ? TranslationOptionsConfig.parse(jsonEncode(optRaw))
+        : optRaw is String
+        ? TranslationOptionsConfig.parse(optRaw)
+        : TranslationOptionsConfig.defaults;
+    final prefs = raw['preferences'] is List
+        ? (raw['preferences'] as List)
+              .map((e) => '$e'.trim())
+              .where((e) => e.isNotEmpty)
+              .toList(growable: false)
+        : const <String>[];
+    final glossary = raw['glossary'] is List
+        ? [
+            for (var i = 0; i < (raw['glossary'] as List).length; i++)
+              PlaygroundGlossaryEntry.fromJson(
+                (raw['glossary'] as List)[i],
+                fallbackIdx: i,
+              ),
+          ]
+        : const <PlaygroundGlossaryEntry>[];
+    final cases = raw['cases'] is List
+        ? [
+            for (var i = 0; i < (raw['cases'] as List).length; i++)
+              PlaygroundCase.fromJson(
+                (raw['cases'] as List)[i],
+                fallbackIdx: i,
+              ),
+          ]
+        : const <PlaygroundCase>[];
+    final modelPath = (raw['modelPath'] as String?)?.trim().isNotEmpty == true
+        ? (raw['modelPath'] as String).trim()
+        : defaultModelPath;
+    return PlaygroundSessionConfig(
+      modelPath: modelPath,
+      runtimeConfig: runtime,
+      translationOptions: options,
+      sampling: SamplingConfig.fromJson(raw['sampling']),
+      worldbook: (raw['worldbook'] as String?) ?? '',
+      preferences: prefs,
+      contextEntries: _decodeContextEntries(raw['contextEntries']),
+      glossary: glossary,
+      rawPromptMode: raw['rawPromptMode'] == true,
+      rawPromptText: (raw['rawPromptText'] as String?) ?? '',
+      contextMaxChars: ((raw['contextMaxChars'] as num?)?.toInt() ??
+              PromptBudget.slidingContextMaxChars)
+          .clamp(80, 2000),
+      cases: cases,
+    );
+  }
+}
+
+/// Parses JSON copied from App's `TranslationDebugRecord.toPrettyJson()`.
+PlaygroundSessionConfig importFromAppDebugJson(String rawJson) {
+  final decoded = jsonDecode(rawJson);
+  if (decoded is! Map) {
+    throw const FormatException('调试 JSON 根节点必须是对象');
+  }
+  final sourceText = (decoded['sourceText'] as String?) ?? '';
+  final taggedSource = (decoded['taggedSourceText'] as String?) ?? sourceText;
+  final promptUser = (decoded['promptUser'] as String?) ?? '';
+  final styleId = (decoded['styleId'] as String?) ?? 'literary';
+  final temp = ((decoded['temperature'] as num?)?.toDouble() ?? 0.0);
+  final topP = ((decoded['topP'] as num?)?.toDouble() ?? 0.6);
+  final topK = ((decoded['topK'] as num?)?.toInt() ?? 20);
+  final penalty = ((decoded['penalty'] as num?)?.toDouble() ?? 1.05);
+  final maxTokens = ((decoded['maxTokens'] as num?)?.toInt() ?? 1024);
+  final contextSize = ((decoded['contextSize'] as num?)?.toInt() ?? 2048);
+
+  final ctxRaw = decoded['contextEntries'];
+  final ctxEntries = <ContextSentenceEntry>[];
+  if (ctxRaw is List) {
+    for (final item in ctxRaw) {
+      if (item is String && item.trim().isNotEmpty) {
+        final parts = item.split(' —— ');
+        if (parts.length >= 2) {
+          ctxEntries.add(
+            ContextSentenceEntry(
+              source: parts.first.trim(),
+              target: parts.sublist(1).join(' —— ').trim(),
+            ),
+          );
+        } else {
+          ctxEntries.add(ContextSentenceEntry(source: item.trim()));
+        }
+      } else if (item is Map) {
+        final src = (item['source'] as String?)?.trim() ?? '';
+        if (src.isNotEmpty) {
+          ctxEntries.add(
+            ContextSentenceEntry(
+              source: src,
+              target: (item['target'] as String?)?.trim(),
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  final hasItalic = taggedSource.contains('<i>') || taggedSource.contains('<I>');
+  final hasBold = taggedSource.contains('<b>') || taggedSource.contains('<B>');
+
+  final blockKey = (decoded['blockKey'] as String?) ?? 'debug_import';
+  final id = decoded['id'] ?? '';
+  final runtime = ModelRuntimeConfig.defaults.copyWith(
+    contextSize: contextSize,
+  );
+  final options = TranslationOptionsConfig.defaults.copyWith(
+    translationStyleId: styleId,
+    temperature: temp,
+    slidingContextMode: ctxEntries.isEmpty
+        ? SlidingContextMode.off
+        : SlidingContextMode.sourceOnly,
+  );
+
+  return PlaygroundSessionConfig(
+    runtimeConfig: runtime,
+    translationOptions: options,
+    sampling: SamplingConfig(
+      temp: temp,
+      topP: topP,
+      topK: topK,
+      penalty: penalty,
+      maxTokens: maxTokens,
+    ),
+    contextEntries: ctxEntries,
+    rawPromptMode: promptUser.trim().isNotEmpty,
+    rawPromptText: promptUser,
+    cases: [
+      PlaygroundCase(
+        id: 'debug_${id == '' ? '1' : id}',
+        label: '导入调试记录 ($blockKey)',
+        source: taggedSource.isNotEmpty ? taggedSource : sourceText,
+        contextEntries: ctxEntries,
+        expectItalic: hasItalic,
+        expectBold: hasBold,
+        rawPromptOverride: promptUser.trim().isNotEmpty ? promptUser : null,
+      ),
+    ],
+  );
+}
+
+/// Exports a JSON bundle directly compatible with AnchorReader config schemas.
+Map<String, Object?> exportAppCompatibleBundle(PlaygroundSessionConfig cfg) {
+  final modelKey = p.basename(cfg.modelPath);
+  return <String, Object?>{
+    'schema': 'anchor_reader_playground_export_v1',
+    'modelKey': modelKey,
+    'modelRuntimeConfig': cfg.runtimeConfig.toJson(),
+    'translationOptionsConfig': jsonDecode(cfg.translationOptions.encode()),
+    'sampling': cfg.sampling.toJson(),
+    'customPromptTemplate': cfg.translationOptions.promptTemplateForModel(
+      modelKey.isEmpty ? TranslationOptionsConfig.defaultModelKey : modelKey,
+    ),
+    'worldbook': cfg.worldbook,
+    'preferences': cfg.preferences,
+    'glossary': [for (final g in cfg.glossary) g.toJson()],
+  };
+}
+
+class PlaygroundPreviewResult {
+  const PlaygroundPreviewResult({
+    required this.promptUser,
+    required this.sourceText,
+    required this.matchedFixedTerms,
+    required this.matchedGuidanceTerms,
+    required this.matchedGlossaryTerms,
+    required this.variantsByTerm,
+    required this.report,
+    required this.effectiveContextSize,
+    required this.usedRawPrompt,
+  });
+
+  final String promptUser;
+  final String sourceText;
+  final List<String> matchedFixedTerms;
+  final List<String> matchedGuidanceTerms;
+  final List<GlossaryTerm> matchedGlossaryTerms;
+  final Map<String, List<String>> variantsByTerm;
+  final PromptBudgetReport report;
+  final int effectiveContextSize;
+  final bool usedRawPrompt;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'promptUser': promptUser,
+    'sourceText': sourceText,
+    'matchedFixedTerms': matchedFixedTerms,
+    'matchedGuidanceTerms': matchedGuidanceTerms,
+    'effectiveContextSize': effectiveContextSize,
+    'usedRawPrompt': usedRawPrompt,
+    'report': report.toJson(),
+  };
+}
+
+class PlaygroundRunResult {
+  const PlaygroundRunResult({
+    required this.caseId,
+    required this.label,
+    required this.group,
+    required this.sourceText,
+    required this.promptUser,
+    required this.rawOutput,
+    required this.finalOutput,
+    required this.repairs,
+    required this.warnings,
+    required this.promptTokens,
+    required this.cachedPromptTokens,
+    required this.outputTokens,
+    required this.elapsedMs,
+    required this.foreignScriptRetried,
+    required this.backendLabel,
+    required this.effectiveContextSize,
+    required this.matchedFixedTerms,
+    required this.matchedGuidanceTerms,
+    required this.report,
+    this.fallbackNote,
+    this.meta = const <String, Object?>{},
+    this.errorMessage,
+  });
+
+  final String caseId;
+  final String label;
+  final String group;
+  final String sourceText;
+  final String promptUser;
+  final String rawOutput;
+  final String finalOutput;
+  final List<String> repairs;
+  final List<String> warnings;
+  final int? promptTokens;
+  final int? cachedPromptTokens;
+  final int? outputTokens;
+  final int elapsedMs;
+  final bool foreignScriptRetried;
+  final String backendLabel;
+  final String? fallbackNote;
+  final int effectiveContextSize;
+  final List<String> matchedFixedTerms;
+  final List<String> matchedGuidanceTerms;
+  final PromptBudgetReport report;
+  final Map<String, Object?> meta;
+  final String? errorMessage;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'caseId': caseId,
+    'label': label,
+    if (group.isNotEmpty) 'group': group,
+    'sourceText': sourceText,
+    'promptUser': promptUser,
+    'rawOutput': rawOutput,
+    'finalOutput': finalOutput,
+    'repairs': repairs,
+    'warnings': warnings,
+    'promptTokens': promptTokens,
+    'cachedPromptTokens': cachedPromptTokens,
+    'outputTokens': outputTokens,
+    'elapsedMs': elapsedMs,
+    'foreignScriptRetried': foreignScriptRetried,
+    'backendLabel': backendLabel,
+    if (fallbackNote != null) 'fallbackNote': fallbackNote,
+    'effectiveContextSize': effectiveContextSize,
+    'matchedFixedTerms': matchedFixedTerms,
+    'matchedGuidanceTerms': matchedGuidanceTerms,
+    'report': report.toJson(),
+    if (meta.isNotEmpty) 'meta': meta,
+    if (errorMessage != null) 'errorMessage': errorMessage,
+  };
+}
+
+/// Builds a prompt preview identically to AnchorReader's `PromptBuilder`.
+PlaygroundPreviewResult buildPlaygroundPreview(
+  PlaygroundSessionConfig cfg, {
+  PlaygroundCase? testCase,
+}) {
+  final matcher = TermMatcher();
+  final builder = PromptBuilder();
+
+  final sourceText = (testCase?.source ?? '').trim();
+  final effectiveContextSize =
+      testCase?.contextSizeOverride ?? cfg.runtimeConfig.contextSize;
+
+  final useRaw =
+      (testCase?.rawPromptOverride != null &&
+          testCase!.rawPromptOverride!.trim().isNotEmpty) ||
+      (cfg.rawPromptMode && cfg.rawPromptText.trim().isNotEmpty);
+
+  if (useRaw) {
+    final prompt = (testCase?.rawPromptOverride != null &&
+            testCase!.rawPromptOverride!.trim().isNotEmpty)
+        ? testCase.rawPromptOverride!
+        : cfg.rawPromptText;
+    return PlaygroundPreviewResult(
+      promptUser: prompt,
+      sourceText: sourceText,
+      matchedFixedTerms: const <String>[],
+      matchedGuidanceTerms: const <String>[],
+      matchedGlossaryTerms: const <GlossaryTerm>[],
+      variantsByTerm: const <String, List<String>>{},
+      effectiveContextSize: effectiveContextSize,
+      usedRawPrompt: true,
+      report: PromptBudgetReport(
+        systemChars: 0,
+        sourceChars: sourceText.length,
+        glossaryChars: 0,
+        termCount: 0,
+        promptChars: prompt.length,
+        truncated: false,
+        estimatedTokens: PromptBudget.estimatePromptTokens(prompt),
+        contextSize: effectiveContextSize,
+      ),
+    );
+  }
+
+  final glossaryEntries = testCase?.glossaryOverride ?? cfg.glossary;
+  final glossaryTerms = [
+    for (final g in glossaryEntries)
+      if (g.active && g.source.trim().isNotEmpty && g.target.trim().isNotEmpty)
+        g.toGlossaryTerm(),
+  ];
+  final variantsByTerm = <String, List<String>>{
+    for (final g in glossaryEntries)
+      if (g.variants.isNotEmpty) g.id: g.variants,
+  };
+
+  final matches = matcher.match(sourceText, glossaryTerms);
+  final effectiveCtxMode =
+      testCase?.slidingContextModeOverride ??
+      cfg.translationOptions.slidingContextMode;
+  final rawCtx = (testCase != null && testCase.contextEntries.isNotEmpty)
+      ? testCase.contextEntries
+      : cfg.contextEntries;
+  final effectiveCtx = effectiveCtxMode == SlidingContextMode.off
+      ? const <ContextSentenceEntry>[]
+      : [
+          for (final e in rawCtx)
+            ContextSentenceEntry(source: e.source),
+        ];
+
+  final modelKey = p.basename(cfg.modelPath);
+  final effectiveTemplate =
+      testCase?.customPromptTemplateOverride ??
+      cfg.translationOptions.promptTemplateForModel(
+        modelKey.isEmpty ? TranslationOptionsConfig.defaultModelKey : modelKey,
+      );
+
+  final effectivePrefs = testCase?.preferencesOverride ?? cfg.preferences;
+  final effectiveAttrs =
+      testCase?.injectTermAttributesOverride ??
+      cfg.translationOptions.injectTermAttributes;
+  final effectiveNotes =
+      testCase?.injectTermNotesOverride ??
+      cfg.translationOptions.injectTermNotes;
+  final effectiveCtxMaxChars =
+      testCase?.contextMaxCharsOverride ?? cfg.contextMaxChars;
+
+  final hasItalic =
+      testCase?.expectItalic == true ||
+      sourceText.contains('<i>') ||
+      sourceText.contains('<I>');
+  final hasBold =
+      testCase?.expectBold == true ||
+      sourceText.contains('<b>') ||
+      sourceText.contains('<B>');
+
+  final buildRes = builder.build(
+    sourceText: sourceText,
+    matches: matches,
+    style: TranslationStyle.byId(cfg.translationOptions.translationStyleId),
+    maxTerms: cfg.translationOptions.maxTermsPerSentence,
+    injectTermAttributes: effectiveAttrs,
+    injectTermNotes: effectiveNotes,
+    hasItalicTags: hasItalic,
+    hasBoldTags: hasBold,
+    worldbookText: cfg.worldbook,
+    worldbookMaxChars: cfg.translationOptions.worldbookMaxChars,
+    contextEntries: effectiveCtx,
+    contextMaxChars: effectiveCtxMaxChars,
+    preferences: effectivePrefs,
+    customPromptTemplate: effectiveTemplate,
+    contextSize: effectiveContextSize,
+  );
+
+  var promptUser = buildRes.user;
+  final customHeader = testCase?.guidanceHeaderOverride;
+  if (customHeader != null &&
+      customHeader.isNotEmpty &&
+      promptUser.contains(defaultAppGuidanceHeader)) {
+    promptUser = promptUser.replaceFirst(
+      defaultAppGuidanceHeader,
+      customHeader,
+    );
+  }
+
+  final fixedNames = <String>[
+    for (final m in buildRes.matches)
+      if (!m.term.isGuidance) '${m.matchedText} → ${m.term.target}',
+  ];
+  final guidanceNames = <String>[
+    for (final m in buildRes.matches)
+      if (m.term.isGuidance) '${m.matchedText}：${m.term.target}',
+  ];
+
+  final report = customHeader != null && customHeader != defaultAppGuidanceHeader
+      ? PromptBudgetReport(
+          systemChars: buildRes.report.systemChars,
+          sourceChars: buildRes.report.sourceChars,
+          glossaryChars: buildRes.report.glossaryChars,
+          termCount: buildRes.report.termCount,
+          promptChars: promptUser.length,
+          truncated: buildRes.report.truncated,
+          worldbookChars: buildRes.report.worldbookChars,
+          contextChars: buildRes.report.contextChars,
+          guidanceCount: buildRes.report.guidanceCount,
+          guidanceChars: buildRes.report.guidanceChars,
+          preferencesChars: buildRes.report.preferencesChars,
+          estimatedTokens: PromptBudget.estimatePromptTokens(promptUser),
+          contextSize: buildRes.report.contextSize,
+          trimmedSections: buildRes.report.trimmedSections,
+          usedCustomTemplate: buildRes.report.usedCustomTemplate,
+        )
+      : buildRes.report;
+
+  return PlaygroundPreviewResult(
+    promptUser: promptUser,
+    sourceText: sourceText,
+    matchedFixedTerms: fixedNames,
+    matchedGuidanceTerms: guidanceNames,
+    matchedGlossaryTerms: [for (final m in buildRes.matches) m.term],
+    variantsByTerm: variantsByTerm,
+    report: report,
+    effectiveContextSize: effectiveContextSize,
+    usedRawPrompt: false,
+  );
+}
+
+List<String> scanModels(String rootDir) {
+  final modelsDir = Directory(p.join(rootDir, 'models'));
+  if (!modelsDir.existsSync()) return const <String>[];
+  final out = <String>[];
+  for (final entity in modelsDir.listSync()) {
+    if (entity is File && entity.path.toLowerCase().endsWith('.gguf')) {
+      final rel = p.relative(entity.path, from: rootDir).replaceAll('\\', '/');
+      out.add(rel);
+    }
+  }
+  out.sort();
+  return out;
+}
+
+/// Manages a cached, strictly serialized `LlamaEngine` instance mirroring
+/// AnchorReader's `LlamaTranslationEngine`.
+class PlaygroundEngineHost {
+  PlaygroundEngineHost({this.rootDir = '.'});
+
+  final String rootDir;
+
+  LlamaEngine? _engine;
+  String? _loadedModelPath;
+  String? _loadedSignature;
+  String _state = 'unloaded';
+  String _backendLabel = '未加载';
+  String? _fallbackNote;
+  String? _lastError;
+  double? _loadProgress;
+  Future<void> _pending = Future<void>.value();
+
+  Map<String, Object?> get statusJson => <String, Object?>{
+    'state': _state,
+    'backendLabel': _backendLabel,
+    'loadedModelPath': _loadedModelPath,
+    'loadedSignature': _loadedSignature,
+    'loadProgress': _loadProgress,
+    'fallbackNote': _fallbackNote,
+    'lastError': _lastError,
+  };
+
+  Future<T> _serialize<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _pending = _pending.then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (err, st) {
+        completer.completeError(err, st);
+      }
+    });
+    return completer.future;
+  }
+
+  ModelParams _buildParams(
+    ModelRuntimeConfig config, {
+    required bool tryGpu,
+  }) {
+    return ModelParams(
+      contextSize: config.contextSize,
+      device: tryGpu ? ComputeDevice.gpu : ComputeDevice.cpu,
+      gpuLayers: tryGpu ? ModelParams.maxGpuLayers : 0,
+      numberOfThreads: config.threads,
+      numberOfThreadsBatch: config.effectiveBatchThreads,
+      batchSize: config.batchSize,
+      microBatchSize: config.effectiveMicroBatchSize,
+      useMmap: true,
+      flashAttention: config.effectiveFlashAttention
+          ? FlashAttention.enabled
+          : FlashAttention.disabled,
+      cacheTypeK: config.kvCacheQuantized ? KvCacheType.q8_0 : KvCacheType.f16,
+      cacheTypeV: config.kvCacheQuantized ? KvCacheType.q8_0 : KvCacheType.f16,
+    );
+  }
+
+  Future<void> _ensureLoadedLocked(
+    String modelPath,
+    ModelRuntimeConfig runtimeConfig,
+  ) async {
+    final resolvedPath = p.isAbsolute(modelPath)
+        ? modelPath
+        : p.normalize(p.join(rootDir, modelPath));
+    final sig = runtimeConfig.engineSignature;
+    if (_engine != null &&
+        _loadedModelPath == resolvedPath &&
+        _loadedSignature == sig) {
+      return;
+    }
+    await _disposeLocked();
+
+    final file = File(resolvedPath);
+    if (!file.existsSync()) {
+      _state = 'error';
+      _backendLabel = '加载失败';
+      _lastError = '模型文件不存在: $resolvedPath';
+      throw FileSystemException('Model file not found', resolvedPath);
+    }
+
+    _state = 'loading';
+    _backendLabel = '加载中';
+    _fallbackNote = null;
+    _lastError = null;
+    _loadProgress = 0;
+
+    try {
+      if (runtimeConfig.experimentalVulkanGpu) {
+        try {
+          _engine = await LlamaEngine.load(
+            LlamaModel(ModelSource.path(file.absolute.path)),
+            params: _buildParams(runtimeConfig, tryGpu: true),
+            onProgress: (progress) {
+              _loadProgress = progress.fraction;
+            },
+          );
+          _backendLabel = 'Vulkan GPU';
+        } catch (gpuError) {
+          await _engine?.dispose();
+          _engine = null;
+          final rawMsg = '$gpuError'.trim();
+          final shortMsg = rawMsg.length > 80
+              ? '${rawMsg.substring(0, 80)}…'
+              : rawMsg;
+          _fallbackNote = 'Vulkan GPU 不可用（$shortMsg），已自动回退 CPU';
+          _engine = await LlamaEngine.load(
+            LlamaModel(ModelSource.path(file.absolute.path)),
+            params: _buildParams(runtimeConfig, tryGpu: false),
+            onProgress: (progress) {
+              _loadProgress = progress.fraction;
+            },
+          );
+          _backendLabel = 'CPU (Vulkan 回退)';
+        }
+      } else {
+        _engine = await LlamaEngine.load(
+          LlamaModel(ModelSource.path(file.absolute.path)),
+          params: _buildParams(runtimeConfig, tryGpu: false),
+          onProgress: (progress) {
+            _loadProgress = progress.fraction;
+          },
+        );
+        _backendLabel = 'CPU';
+      }
+      _loadedModelPath = resolvedPath;
+      _loadedSignature = sig;
+      _state = 'loaded';
+      _loadProgress = 1.0;
+    } catch (error) {
+      _engine = null;
+      _loadedModelPath = null;
+      _loadedSignature = null;
+      _state = 'error';
+      _backendLabel = '加载失败';
+      _lastError = '$error';
+      rethrow;
+    }
+  }
+
+  Future<PlaygroundRunResult> runCase(
+    PlaygroundSessionConfig cfg,
+    PlaygroundCase testCase,
+  ) {
+    return _serialize(() async {
+      final effectiveCtx =
+          testCase.contextSizeOverride ?? cfg.runtimeConfig.contextSize;
+      final effectiveRuntime = cfg.runtimeConfig.copyWith(
+        contextSize: effectiveCtx,
+      );
+      await _ensureLoadedLocked(cfg.modelPath, effectiveRuntime);
+
+      final preview = buildPlaygroundPreview(cfg, testCase: testCase);
+      final engine = _engine!;
+      final effectiveMaxTokens = math.min(
+        cfg.sampling.maxTokens,
+        math.max(128, effectiveRuntime.contextSize - 256),
+      );
+
+      final sw = Stopwatch()..start();
+      final completion = await engine
+          .create(
+            <LlamaChatMessage>[
+              LlamaChatMessage.fromText(
+                role: LlamaChatRole.user,
+                text: preview.promptUser,
+              ),
+            ],
+            params: GenerationParams(
+              temp: cfg.sampling.temp,
+              topP: cfg.sampling.topP,
+              topK: cfg.sampling.topK,
+              penalty: cfg.sampling.penalty,
+              maxTokens: effectiveMaxTokens,
+              stopSequences: cfg.sampling.stopSequences,
+            ),
+          )
+          .collect();
+
+      var raw = completion.text;
+      var retried = false;
+      if (cfg.sampling.foreignScriptRetry &&
+          raw.trim().isNotEmpty &&
+          hasUnexpectedForeignScript(preview.sourceText, raw)) {
+        retried = true;
+        final retryPrompt = cfg.sampling.temp > 0
+            ? preview.promptUser
+            : '${preview.promptUser}\n\n注意：仅使用简体中文输出，严禁夹杂任何其他语种文字。';
+        final second = await engine
+            .create(
+              <LlamaChatMessage>[
+                LlamaChatMessage.fromText(
+                  role: LlamaChatRole.user,
+                  text: retryPrompt,
+                ),
+              ],
+              params: GenerationParams(
+                temp: 0.0,
+                topP: cfg.sampling.topP,
+                topK: cfg.sampling.topK,
+                penalty: cfg.sampling.penalty,
+                maxTokens: effectiveMaxTokens,
+                stopSequences: cfg.sampling.stopSequences,
+              ),
+            )
+            .collect();
+        if (second.text.trim().isNotEmpty &&
+            (!hasUnexpectedForeignScript(preview.sourceText, second.text) ||
+                countUnexpectedForeignChars(preview.sourceText, second.text) <
+                    countUnexpectedForeignChars(preview.sourceText, raw))) {
+          raw = second.text;
+        }
+      }
+      sw.stop();
+
+      final processed = TranslationPostprocessor().apply(
+        translated: raw,
+        matchedTerms: preview.matchedGlossaryTerms,
+        variantsByTerm: preview.variantsByTerm,
+        expectItalicTags:
+            testCase.expectItalic || preview.sourceText.contains('<i>'),
+        expectBoldTags:
+            testCase.expectBold || preview.sourceText.contains('<b>'),
+      );
+
+      final usage = completion.usage;
+      return PlaygroundRunResult(
+        caseId: testCase.id,
+        label: testCase.label,
+        group: testCase.group,
+        sourceText: preview.sourceText,
+        promptUser: preview.promptUser,
+        rawOutput: raw.trim(),
+        finalOutput: processed.text,
+        repairs: [
+          for (final r in processed.repairs) '${r.wrongText} → ${r.correctText}',
+        ],
+        warnings: [
+          ...processed.warnings,
+          if (hasUnexpectedForeignScript(preview.sourceText, processed.text))
+            '检测到异常非中文字符，已尝试低温重译',
+        ],
+        promptTokens: usage?.promptTokens,
+        cachedPromptTokens: usage?.cachedPromptTokens,
+        outputTokens: usage?.completionTokens,
+        elapsedMs: sw.elapsedMilliseconds,
+        foreignScriptRetried: retried,
+        backendLabel: _backendLabel,
+        fallbackNote: _fallbackNote,
+        effectiveContextSize: effectiveCtx,
+        matchedFixedTerms: preview.matchedFixedTerms,
+        matchedGuidanceTerms: preview.matchedGuidanceTerms,
+        report: preview.report,
+        meta: testCase.meta,
+      );
+    });
+  }
+
+  Future<void> unload() => _serialize(_disposeLocked);
+
+  Future<void> _disposeLocked() async {
+    final prev = _engine;
+    _engine = null;
+    _loadedModelPath = null;
+    _loadedSignature = null;
+    _loadProgress = null;
+    _state = 'unloaded';
+    _backendLabel = '未加载';
+    if (prev != null) {
+      await prev.dispose();
+    }
+  }
+
+  Future<void> dispose() => unload();
+}

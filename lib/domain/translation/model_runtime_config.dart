@@ -1,8 +1,6 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
-
 /// 本地模型推理性能与温控档位。
 enum TranslationPerformancePreset {
   powerSaver('power_saver', '低温省电'),
@@ -62,7 +60,6 @@ enum ModelUnloadPolicy {
 }
 
 /// `Hy-MT3-1.8B` 推理引擎、温控节流与生命周期运行时配置。
-@immutable
 class ModelRuntimeConfig {
   const ModelRuntimeConfig({
     this.preset = TranslationPerformancePreset.balanced,

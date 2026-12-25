@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
+import 'package:collection/collection.dart';
 
 import 'sentence_splitter.dart';
 import 'translation_style.dart';
@@ -45,7 +45,6 @@ enum SlidingContextMode {
 ///   `slidingContextMode` / `slidingContextSentences` / `translationStyleId` /
 ///   `customPromptTemplate` 影响提示词构造与缓存指纹；
 /// - `sentenceInterleaveDisplay`、`retranslateSingleSentence` 与 `temperature` 不进入翻译缓存键。
-@immutable
 class TranslationOptionsConfig {
   const TranslationOptionsConfig({
     this.sentenceSplitEnabled = true,
@@ -306,7 +305,8 @@ class TranslationOptionsConfig {
         other.translationStyleId == translationStyleId &&
         (other.temperature - temperature).abs() < 1e-6 &&
         other.customPromptTemplate == customPromptTemplate &&
-        mapEquals(other.modelPromptTemplates, modelPromptTemplates);
+        const MapEquality<String, String>()
+            .equals(other.modelPromptTemplates, modelPromptTemplates);
   }
 
   @override
