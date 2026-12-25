@@ -34,13 +34,30 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
   bool _importing = false;
   int _tab = 0;
   DateTime? _lastBackPressAt;
-  final Set<String> _selectedTagIds = <String>{};
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  String _searchQuery = '';
 
   @override
   void initState() {
     super.initState();
     if (widget.seedSample) {
       Future<void>.microtask(_seedSample);
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _searchFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    _searchFocusNode.unfocus();
+    if (_searchQuery.isNotEmpty) {
+      setState(() => _searchQuery = '');
     }
   }
 
@@ -311,325 +328,11 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     await ref.read(bookRepositoryProvider).setShelfSort(next);
   }
 
-  Future<void> _editBookTags(ShelfBook book) async {
-    final repository = ref.read(bookRepositoryProvider);
-    final initialTags = await repository.tags();
-    if (!mounted) return;
-    final tagsList = List<BookTagRow>.from(initialTags);
-    final selected = <String>{for (final tag in book.tags) tag.id};
-    final newTagController = TextEditingController();
-
-    final saved = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          Future<void> addInlineTag() async {
-            final raw = newTagController.text.trim();
-            if (raw.isEmpty) return;
-            try {
-              final created = await repository.createTag(raw);
-              if (!dialogContext.mounted) return;
-              newTagController.clear();
-              setDialogState(() {
-                tagsList.add(created);
-                selected.add(created.id);
-              });
-            } catch (error) {
-              if (dialogContext.mounted) {
-                showAppToast(dialogContext, _formatUserError(error));
-              }
-            }
-          }
-
-          return AlertDialog(
-            title: Text(
-              '编辑标签',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            content: SizedBox(
-              width: 340,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      '《${book.title}》',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: newTagController,
-                            decoration: const InputDecoration(
-                              hintText: '输入新标签名',
-                              isDense: true,
-                            ),
-                            onSubmitted: (_) => unawaited(addInlineTag()),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        FilledButton.tonal(
-                          onPressed: () => unawaited(addInlineTag()),
-                          child: const Text('新建'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    if (tagsList.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Text(
-                          '还没有标签，可在上方输入新建。',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      )
-                    else
-                      for (final tag in tagsList)
-                        CheckboxListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          value: selected.contains(tag.id),
-                          title: Text(tag.name),
-                          onChanged: (checked) {
-                            setDialogState(() {
-                              if (checked == true) {
-                                selected.add(tag.id);
-                              } else {
-                                selected.remove(tag.id);
-                              }
-                            });
-                          },
-                        ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: const Text('保存'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    Future<void>.delayed(
-      const Duration(milliseconds: 400),
-      newTagController.dispose,
-    );
-    if (saved != true) return;
-    await repository.setBookTags(book.id, selected);
-    if (!mounted) return;
-    showAppToast(context, '已更新《${book.title}》的标签');
-  }
-
-  String _formatUserError(Object error) =>
-      error is ArgumentError ? '${error.message}' : '$error';
-
-  Future<void> _manageTags(List<ShelfBook> allBooks) async {
-    final repository = ref.read(bookRepositoryProvider);
-    final initialTags = await repository.tags();
-    if (!mounted) return;
-    final tagsList = List<BookTagRow>.from(initialTags);
-    final newTagController = TextEditingController();
-
-    int countBooksWithTag(String tagId) {
-      var count = 0;
-      for (final book in allBooks) {
-        if (book.tags.any((t) => t.id == tagId)) count++;
-      }
-      return count;
-    }
-
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          Future<void> addTag() async {
-            final raw = newTagController.text.trim();
-            if (raw.isEmpty) return;
-            try {
-              final created = await repository.createTag(raw);
-              if (!dialogContext.mounted) return;
-              newTagController.clear();
-              setDialogState(() => tagsList.add(created));
-            } catch (error) {
-              if (dialogContext.mounted) {
-                showAppToast(dialogContext, _formatUserError(error));
-              }
-            }
-          }
-
-          Future<void> renameTag(BookTagRow tag) async {
-            final renamed = await _askText(
-              '重命名标签',
-              tag.name,
-              initialValue: tag.name,
-            );
-            if (renamed == null ||
-                renamed.trim().isEmpty ||
-                renamed.trim() == tag.name) {
-              return;
-            }
-            try {
-              await repository.renameTag(tag.id, renamed);
-              final refreshed = await repository.tags();
-              if (!dialogContext.mounted) return;
-              setDialogState(() {
-                tagsList
-                  ..clear()
-                  ..addAll(refreshed);
-              });
-            } catch (error) {
-              if (dialogContext.mounted) {
-                showAppToast(dialogContext, _formatUserError(error));
-              }
-            }
-          }
-
-          Future<void> confirmDeleteTag(BookTagRow tag) async {
-            final confirmed = await showDialog<bool>(
-              context: dialogContext,
-              builder: (confirmContext) => AlertDialog(
-                title: const Text('删除标签'),
-                content: Text(
-                  '确定删除标签“${tag.name}”？\n'
-                  '已绑定该标签的书籍将移除此标签，书籍本身不会被删除。',
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(confirmContext).pop(false),
-                    child: const Text('取消'),
-                  ),
-                  FilledButton(
-                    onPressed: () => Navigator.of(confirmContext).pop(true),
-                    child: const Text('删除'),
-                  ),
-                ],
-              ),
-            );
-            if (confirmed != true) return;
-            await repository.deleteTag(tag.id);
-            if (mounted) {
-              setState(() => _selectedTagIds.remove(tag.id));
-            }
-            if (!dialogContext.mounted) return;
-            setDialogState(() {
-              tagsList.removeWhere((item) => item.id == tag.id);
-            });
-          }
-
-          return AlertDialog(
-            title: const Text('管理标签'),
-            content: SizedBox(
-              width: 340,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: newTagController,
-                            decoration: const InputDecoration(
-                              hintText: '输入新标签名，如：奇幻',
-                              isDense: true,
-                            ),
-                            onSubmitted: (_) => unawaited(addTag()),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        FilledButton.tonal(
-                          onPressed: () => unawaited(addTag()),
-                          child: const Text('添加'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    if (tagsList.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Text(
-                          '还没有标签，可在上方新建后为书籍分类筛选。',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      )
-                    else
-                      for (final tag in tagsList)
-                        ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(
-                            Icons.local_offer_outlined,
-                            size: 18,
-                          ),
-                          title: Text(
-                            tag.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          subtitle: Text('${countBooksWithTag(tag.id)} 本'),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: '重命名标签',
-                                icon: const Icon(Icons.edit_outlined, size: 18),
-                                onPressed: () => unawaited(renameTag(tag)),
-                              ),
-                              IconButton(
-                                tooltip: '删除标签',
-                                icon: const Icon(
-                                  Icons.delete_outline,
-                                  size: 18,
-                                ),
-                                onPressed: () =>
-                                    unawaited(confirmDeleteTag(tag)),
-                              ),
-                            ],
-                          ),
-                        ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('完成'),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    Future<void>.delayed(
-      const Duration(milliseconds: 400),
-      newTagController.dispose,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final shelf = ref.watch(shelfProvider);
     final collections =
         ref.watch(collectionsProvider).asData?.value ?? const <CollectionRow>[];
-    final allTags =
-        ref.watch(bookTagsProvider).asData?.value ?? const <BookTagRow>[];
     final sortConfig =
         ref.watch(shelfSortProvider).asData?.value ?? ShelfSortConfig.defaults;
     final colors = AnchorColors.of(context);
@@ -642,6 +345,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           setState(() => _tab = 0);
           _lastBackPressAt = now;
           showAppToast(context, '再按一次退出');
+          return;
+        }
+        if (_searchQuery.trim().isNotEmpty) {
+          _clearSearch();
           return;
         }
         final last = _lastBackPressAt;
@@ -728,12 +435,8 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           ),
         ),
         data: (books) {
-          final validTagIds = {for (final tag in allTags) tag.id};
-          final activeTagIds = _selectedTagIds
-              .where(validTagIds.contains)
-              .toSet();
-          final isFiltering = activeTagIds.isNotEmpty;
-          final filteredBooks = filterShelfBooksByTags(books, activeTagIds);
+          final isSearching = _searchQuery.trim().isNotEmpty;
+          final filteredBooks = filterShelfBooksByTitle(books, _searchQuery);
           final sortedBooks = sortShelfBooks(filteredBooks, sortConfig);
 
           final grouped = <String, List<ShelfBook>>{
@@ -750,7 +453,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               group.add(book);
             }
           }
-          final visibleCollections = isFiltering
+          final visibleCollections = isSearching
               ? collections
                   .where(
                     (c) => (grouped[c.id] ?? const <ShelfBook>[]).isNotEmpty,
@@ -761,6 +464,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
           return RefreshIndicator(
             onRefresh: _seedSample,
             child: ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
               children: [
                 Row(
@@ -768,7 +472,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     Text('书架', style: Theme.of(context).textTheme.titleLarge),
                     const SizedBox(width: 8),
                     Text(
-                      isFiltering
+                      isSearching
                           ? '(${filteredBooks.length}/${books.length})'
                           : '(${books.length})',
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -800,16 +504,14 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       onSelected: (action) {
                         if (action == 'new_collection') {
                           unawaited(_createCollection());
-                        } else if (action == 'manage_tags') {
-                          unawaited(_manageTags(books));
                         } else if (action == 'reset_view') {
-                          setState(() => _selectedTagIds.clear());
+                          _clearSearch();
                           unawaited(
                             ref
                                 .read(bookRepositoryProvider)
                                 .setShelfSort(ShelfSortConfig.defaults),
                           );
-                          showAppToast(context, '已重置书架排序与筛选');
+                          showAppToast(context, '已重置书架排序与搜索');
                         }
                       },
                       itemBuilder: (_) => const [
@@ -820,15 +522,6 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                             contentPadding: EdgeInsets.zero,
                             leading: Icon(Icons.create_new_folder_outlined, size: 20),
                             title: Text('新建合集'),
-                          ),
-                        ),
-                        PopupMenuItem<String>(
-                          value: 'manage_tags',
-                          child: ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(Icons.local_offer_outlined, size: 20),
-                            title: Text('管理标签'),
                           ),
                         ),
                         PopupMenuItem<String>(
@@ -844,7 +537,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                     ),
                   ],
                 ),
-                if (books.isNotEmpty || allTags.isNotEmpty) ...[
+                if (books.isNotEmpty || _searchQuery.isNotEmpty) ...[
                   const SizedBox(height: 6),
                   Row(
                     children: [
@@ -902,49 +595,85 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           ),
                         ),
                       ),
-                      if (allTags.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 6),
-                                  child: FilterChip(
-                                    visualDensity: VisualDensity.compact,
-                                    label: const Text('全部'),
-                                    selected: activeTagIds.isEmpty,
-                                    onSelected: (_) {
-                                      if (_selectedTagIds.isNotEmpty) {
-                                        setState(() => _selectedTagIds.clear());
-                                      }
-                                    },
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: SizedBox(
+                          height: 36,
+                          child: TextField(
+                            controller: _searchController,
+                            focusNode: _searchFocusNode,
+                            textInputAction: TextInputAction.search,
+                            onChanged: (value) =>
+                                setState(() => _searchQuery = value),
+                            style: Theme.of(context).textTheme.bodySmall,
+                            decoration: InputDecoration(
+                              isDense: true,
+                              hintText: '搜索书名…',
+                              hintStyle: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
                                   ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              prefixIcon: const Icon(
+                                Icons.search_rounded,
+                                size: 17,
+                              ),
+                              prefixIconConstraints: const BoxConstraints(
+                                minWidth: 32,
+                                minHeight: 32,
+                              ),
+                              suffixIcon: _searchQuery.isNotEmpty
+                                  ? IconButton(
+                                      tooltip: '清空搜索',
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 30,
+                                        minHeight: 30,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.close_rounded,
+                                        size: 16,
+                                      ),
+                                      onPressed: _clearSearch,
+                                    )
+                                  : null,
+                              suffixIconConstraints: const BoxConstraints(
+                                minWidth: 30,
+                                minHeight: 30,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(999),
+                                borderSide: BorderSide(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .outlineVariant,
                                 ),
-                                for (final tag in allTags)
-                                  Padding(
-                                    padding: const EdgeInsets.only(right: 6),
-                                    child: FilterChip(
-                                      visualDensity: VisualDensity.compact,
-                                      label: Text(tag.name),
-                                      selected: activeTagIds.contains(tag.id),
-                                      onSelected: (selected) {
-                                        setState(() {
-                                          if (selected) {
-                                            _selectedTagIds.add(tag.id);
-                                          } else {
-                                            _selectedTagIds.remove(tag.id);
-                                          }
-                                        });
-                                      },
-                                    ),
-                                  ),
-                              ],
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(999),
+                                borderSide: BorderSide(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .outlineVariant,
+                                ),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(999),
+                                borderSide: BorderSide(
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ],
+                      ),
                     ],
                   ),
                 ],
@@ -952,9 +681,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 if (books.isEmpty)
                   _EmptyShelf(onOpenSample: _openSample)
                 else if (filteredBooks.isEmpty)
-                  _EmptyFilteredShelf(
-                    onClear: () => setState(() => _selectedTagIds.clear()),
-                  )
+                  _EmptyFilteredShelf(onClear: _clearSearch)
                 else ...[
                   for (final collection in visibleCollections)
                     _CollectionSection(
@@ -964,7 +691,6 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                       onRenameBook: _renameBook,
                       onChangeCoverBook: _changeBookCover,
                       onMoveBook: _moveBook,
-                      onEditTagsBook: _editBookTags,
                       onDeleteBook: _deleteBook,
                       onRename: () => _renameCollection(collection),
                       onDelete: () => _deleteCollection(collection),
@@ -983,7 +709,6 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                           onRename: () => _renameBook(book),
                           onChangeCover: () => _changeBookCover(book),
                           onMove: () => _moveBook(book),
-                          onEditTags: () => _editBookTags(book),
                           onDelete: () => _deleteBook(book),
                         ),
                       ),
@@ -1082,7 +807,6 @@ class _BookTile extends StatelessWidget {
     this.onRename,
     this.onChangeCover,
     this.onMove,
-    this.onEditTags,
     this.onDelete,
   });
 
@@ -1091,7 +815,6 @@ class _BookTile extends StatelessWidget {
   final VoidCallback? onRename;
   final VoidCallback? onChangeCover;
   final VoidCallback? onMove;
-  final VoidCallback? onEditTags;
   final VoidCallback? onDelete;
 
   @override
@@ -1185,37 +908,6 @@ class _BookTile extends StatelessWidget {
                           : '尚未开始',
                       style: theme.textTheme.labelSmall,
                     ),
-                    if (book.tags.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          for (final tag in book.tags)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: theme
-                                    .colorScheme
-                                    .surfaceContainerHighest
-                                    .withValues(alpha: 0.7),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: theme.colorScheme.outlineVariant
-                                      .withValues(alpha: 0.7),
-                                ),
-                              ),
-                              child: Text(
-                                tag.name,
-                                style: theme.textTheme.labelSmall,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -1225,14 +917,12 @@ class _BookTile extends StatelessWidget {
                   if (value == 'rename') onRename?.call();
                   if (value == 'cover') onChangeCover?.call();
                   if (value == 'move') onMove?.call();
-                  if (value == 'tags') onEditTags?.call();
                   if (value == 'delete') onDelete?.call();
                 },
                 itemBuilder: (_) => const [
                   PopupMenuItem(value: 'rename', child: Text('重命名书籍')),
                   PopupMenuItem(value: 'cover', child: Text('设置封面')),
                   PopupMenuItem(value: 'move', child: Text('移动到合集')),
-                  PopupMenuItem(value: 'tags', child: Text('编辑标签')),
                   PopupMenuItem(value: 'delete', child: Text('从书架删除')),
                 ],
               ),
@@ -1252,7 +942,6 @@ class _CollectionSection extends StatelessWidget {
     required this.onRenameBook,
     required this.onChangeCoverBook,
     required this.onMoveBook,
-    required this.onEditTagsBook,
     required this.onDeleteBook,
     required this.onRename,
     required this.onDelete,
@@ -1264,7 +953,6 @@ class _CollectionSection extends StatelessWidget {
   final void Function(ShelfBook) onRenameBook;
   final void Function(ShelfBook) onChangeCoverBook;
   final void Function(ShelfBook) onMoveBook;
-  final void Function(ShelfBook) onEditTagsBook;
   final void Function(ShelfBook) onDeleteBook;
   final VoidCallback onRename;
   final VoidCallback onDelete;
@@ -1292,7 +980,6 @@ class _CollectionSection extends StatelessWidget {
                 onRename: () => onRenameBook(book),
                 onChangeCover: () => onChangeCoverBook(book),
                 onMove: () => onMoveBook(book),
-                onEditTags: () => onEditTagsBook(book),
                 onDelete: () => onDeleteBook(book),
               ),
             ),
@@ -1426,20 +1113,20 @@ class _EmptyFilteredShelf extends StatelessWidget {
       ),
       child: Column(
         children: [
-          const Icon(Icons.filter_alt_off_outlined, size: 30),
+          const Icon(Icons.search_off_rounded, size: 30),
           const SizedBox(height: 10),
-          const Text('没有符合所选标签的书籍'),
+          const Text('未找到匹配书名的书籍'),
           const SizedBox(height: 6),
           Text(
-            '多选标签时会筛选同时包含全部已选标签的书籍。',
+            '支持不区分大小写与空格多词匹配书名。',
             style: Theme.of(context).textTheme.bodySmall,
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
             onPressed: onClear,
-            icon: const Icon(Icons.clear_all, size: 18),
-            label: const Text('清除标签筛选'),
+            icon: const Icon(Icons.close_rounded, size: 18),
+            label: const Text('清空搜索'),
           ),
         ],
       ),

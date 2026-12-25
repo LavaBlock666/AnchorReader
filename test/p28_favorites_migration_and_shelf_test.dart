@@ -17,16 +17,16 @@ ShelfBook _sampleShelfBook({
   required String id,
   required String title,
   required DateTime addedAt,
+  String author = 'Author',
   DateTime? lastOpenedAt,
   double progress = 0,
   String? collectionId,
   String? collectionName,
-  List<BookTag> tags = const <BookTag>[],
 }) {
   return ShelfBook(
     id: id,
     title: title,
-    author: 'Author',
+    author: author,
     filePath: '/tmp/$id.epub',
     sha256: id.padRight(64, '0'),
     sizeBytes: 1024,
@@ -35,7 +35,6 @@ ShelfBook _sampleShelfBook({
     progress: progress,
     collectionId: collectionId,
     collectionName: collectionName,
-    tags: tags,
   );
 }
 
@@ -151,7 +150,7 @@ void main() {
       final favRepo = WordFavoritesRepository(db);
       final migrated = await favRepo.list();
 
-      expect(db.schemaVersion, 12);
+      expect(db.schemaVersion, 13);
       expect(migrated, hasLength(2));
       final byWord = {for (final row in migrated) row.word: row};
       expect(byWord.keys, containsAll(['Black', 'black']));
@@ -177,60 +176,146 @@ void main() {
       final afterConcurrent = await favRepo.list();
       expect(afterConcurrent.where((r) => r.word == 'Hero'), hasLength(1));
 
-      // BookTags & BookTagLinks tables are created and cascade-delete works.
-      final now = DateTime(2026, 12, 18);
-      await db.insertBook(
-        BooksCompanion.insert(
-          id: 'book-1',
-          title: 'Thunder',
-          filePath: '/tmp/thunder.epub',
-          fileSha256: 'sha-thunder',
-          fileSize: 500,
-          addedAt: now,
-        ),
-      );
-      final bookRepo = BookRepository(db);
-      final tag = await bookRepo.createTag('奇幻');
-      await bookRepo.setBookTags('book-1', [tag.id]);
-      expect((await bookRepo.findBook('book-1'))!.tags.map((t) => t.name), ['奇幻']);
+      // Tag tables are no longer created on schema v13.
+      final tagTables = await db.customSelect(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name IN ('book_tags', 'book_tag_links')",
+      ).get();
+      expect(tagTables, isEmpty);
+    });
 
-      await bookRepo.deleteTag(tag.id);
-      expect((await bookRepo.findBook('book-1'))!.tags, isEmpty);
+    test('migrates v12 DB to v13 by dropping book_tag_links and book_tags while keeping data intact', () async {
+      final rawDb = sqlite3.sqlite3.openInMemory();
+      rawDb.execute('PRAGMA user_version = 12;');
+      rawDb.execute('''
+        CREATE TABLE collections (
+          id TEXT NOT NULL PRIMARY KEY,
+          name TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+      ''');
+      rawDb.execute('''
+        CREATE TABLE books (
+          id TEXT NOT NULL PRIMARY KEY,
+          title TEXT NOT NULL,
+          author TEXT NOT NULL DEFAULT '',
+          file_path TEXT NOT NULL,
+          file_sha256 TEXT NOT NULL UNIQUE,
+          file_size INTEGER NOT NULL,
+          cover_path TEXT,
+          collection_id TEXT REFERENCES collections(id) ON DELETE SET NULL,
+          added_at INTEGER NOT NULL,
+          last_opened_at INTEGER
+        );
+      ''');
+      rawDb.execute('''
+        CREATE TABLE reading_progress (
+          book_id TEXT NOT NULL PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+          cfi TEXT NOT NULL,
+          cfi_end TEXT,
+          progress REAL NOT NULL DEFAULT 0,
+          chapter_title TEXT,
+          updated_at INTEGER NOT NULL
+        );
+      ''');
+      rawDb.execute('''
+        CREATE TABLE word_favorites (
+          id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+          word TEXT NOT NULL UNIQUE,
+          phonetic TEXT NOT NULL DEFAULT '',
+          translation TEXT NOT NULL,
+          book_id TEXT,
+          created_at INTEGER NOT NULL
+        );
+      ''');
+      rawDb.execute('''
+        CREATE TABLE book_tags (
+          id TEXT NOT NULL PRIMARY KEY,
+          name TEXT NOT NULL UNIQUE,
+          created_at INTEGER NOT NULL
+        );
+      ''');
+      rawDb.execute('''
+        CREATE TABLE book_tag_links (
+          book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+          tag_id TEXT NOT NULL REFERENCES book_tags(id) ON DELETE CASCADE,
+          created_at INTEGER NOT NULL,
+          PRIMARY KEY (book_id, tag_id)
+        );
+      ''');
+      rawDb.execute(
+        "INSERT INTO collections (id, name, created_at, updated_at) "
+        "VALUES ('c1', 'Warriors', 1000, 1000);",
+      );
+      rawDb.execute(
+        "INSERT INTO books (id, title, author, file_path, file_sha256, file_size, collection_id, added_at) "
+        "VALUES ('b1', 'StormClan''s Folly', 'Erin Hunter', '/tmp/b1.epub', 'sha-b1', 100, 'c1', 1000);",
+      );
+      rawDb.execute(
+        "INSERT INTO word_favorites (word, phonetic, translation, book_id, created_at) "
+        "VALUES ('clan', '/klæn/', '部族', 'b1', 1000);",
+      );
+      rawDb.execute(
+        "INSERT INTO book_tags (id, name, created_at) VALUES ('t1', '奇幻', 1000);",
+      );
+      rawDb.execute(
+        "INSERT INTO book_tag_links (book_id, tag_id, created_at) VALUES ('b1', 't1', 1000);",
+      );
+
+      final db = AppDatabase.forTesting(NativeDatabase.opened(rawDb));
+      addTearDown(db.close);
+
+      final bookRepo = BookRepository(db);
+      final shelf = await bookRepo.watchShelf().first;
+      expect(shelf, hasLength(1));
+      expect(shelf.single.title, "StormClan's Folly");
+      expect(shelf.single.collectionName, 'Warriors');
+
+      final favs = await WordFavoritesRepository(db).list();
+      expect(favs, hasLength(1));
+      expect(favs.single.word, 'clan');
+
+      final remainingTagTables = await db.customSelect(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name IN ('book_tags', 'book_tag_links')",
+      ).get();
+      expect(remainingTagTables, isEmpty);
     });
   });
 
-  group('P2.8 Shelf sorting & tag filtering pure logic', () {
+  group('P2.8 Shelf sorting & title search pure logic', () {
     final t1 = DateTime(2026, 12, 1);
     final t2 = DateTime(2026, 12, 5);
     final t3 = DateTime(2026, 12, 10);
 
-    final tagFantasy = const BookTag(id: 't-fantasy', name: '奇幻');
-    final tagFavorite = const BookTag(id: 't-fav', name: '精读');
-
     final books = [
       _sampleShelfBook(
         id: 'b-charlie',
-        title: 'Charlie',
+        title: "StormClan's Folly",
+        author: 'Erin Hunter',
+        collectionName: 'Special Edition',
         addedAt: t3,
         lastOpenedAt: null,
         progress: 0.0,
-        tags: [tagFantasy],
       ),
       _sampleShelfBook(
         id: 'b-alpha',
         title: 'alpha',
+        author: 'Tolkien',
+        collectionName: 'Fantasy',
         addedAt: t1,
         lastOpenedAt: t2,
         progress: 0.85,
-        tags: [tagFantasy, tagFavorite],
       ),
       _sampleShelfBook(
         id: 'b-bravo',
         title: 'Bravo',
+        author: 'Herbert',
+        collectionName: 'SciFi',
         addedAt: t2,
         lastOpenedAt: t3,
         progress: 0.40,
-        tags: [tagFavorite],
       ),
     ];
 
@@ -308,27 +393,27 @@ void main() {
       );
     });
 
-    test('filterShelfBooksByTags supports single and multi-tag AND intersection', () {
-      expect(filterShelfBooksByTags(books, const {}).length, 3);
+    test('filterShelfBooksByTitle matches title only with case-insensitive multi-token AND', () {
+      expect(filterShelfBooksByTitle(books, '').length, 3);
+      expect(filterShelfBooksByTitle(books, '   \t  ').length, 3);
       expect(
-        filterShelfBooksByTags(books, {'t-fantasy'}).map((b) => b.id).toList(),
-        ['b-charlie', 'b-alpha'],
+        filterShelfBooksByTitle(books, 'storm folly').map((b) => b.id).toList(),
+        ['b-charlie'],
       );
       expect(
-        filterShelfBooksByTags(books, {'t-fantasy', 't-fav'})
-            .map((b) => b.id)
-            .toList(),
+        filterShelfBooksByTitle(books, 'ALPHA').map((b) => b.id).toList(),
         ['b-alpha'],
       );
-      expect(
-        filterShelfBooksByTags(books, {'t-missing'}),
-        isEmpty,
-      );
+      // Must NOT match author, collection name, or file path.
+      expect(filterShelfBooksByTitle(books, 'Tolkien'), isEmpty);
+      expect(filterShelfBooksByTitle(books, 'Special Edition'), isEmpty);
+      expect(filterShelfBooksByTitle(books, 'b-charlie'), isEmpty);
+      expect(filterShelfBooksByTitle(books, 'storm bravo'), isEmpty);
     });
   });
 
   group('P2.8 BookRepository & LibraryPage integration', () {
-    test('BookRepository manages tags, enforces uniqueness, cascades on deleteBook, and persists sort', () async {
+    test('BookRepository persists shelf sort without tag tables', () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final repo = BookRepository(db);
@@ -344,25 +429,6 @@ void main() {
           addedAt: now,
         ),
       );
-      final t1 = await repo.createTag('猫武士');
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-      final t2 = await repo.createTag('已读');
-      await expectLater(repo.createTag(' 猫武士 '), throwsArgumentError);
-
-      await repo.setBookTags('b1', [t1.id, t2.id]);
-      final shelf = await repo.watchShelf().first;
-      expect(
-        shelf.single.tags.map((t) => t.name).toSet(),
-        {'猫武士', '已读'},
-      );
-
-      await repo.renameTag(t1.id, 'Warriors');
-      final renamedShelf = await repo.watchShelf().first;
-      expect(
-        renamedShelf.single.tags.map((t) => t.name).toSet(),
-        {'Warriors', '已读'},
-      );
-
       const customSort = ShelfSortConfig(
         field: ShelfSortField.title,
         descending: false,
@@ -371,14 +437,11 @@ void main() {
       expect(await repo.getShelfSort(), customSort);
       expect(await repo.watchShelfSort().first, customSort);
 
-      // Deleting the book cascades book_tag_links without deleting the tags themselves.
       await repo.deleteBook('b1');
-      final remainingLinks = await db.select(db.bookTagLinks).get();
-      expect(remainingLinks, isEmpty);
-      expect(await repo.tags(), hasLength(2));
+      expect(await repo.watchShelf().first, isEmpty);
     });
 
-    testWidgets('LibraryPage supports persisted sorting, multi-tag filtering, and tag management', (tester) async {
+    testWidgets('LibraryPage supports persisted sorting and title search', (tester) async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       final repo = BookRepository(db);
 
@@ -407,11 +470,6 @@ void main() {
             lastOpenedAt: Value(t1),
           ),
         );
-
-        final tagFantasy = await repo.createTag('奇幻');
-        final tagStudy = await repo.createTag('精读');
-        await repo.setBookTags('b-a', [tagFantasy.id, tagStudy.id]);
-        await repo.setBookTags('b-z', [tagFantasy.id]);
       });
 
       await tester.pumpWidget(
@@ -451,15 +509,15 @@ void main() {
         const ShelfSortConfig(field: ShelfSortField.title, descending: false),
       );
 
-      // Tap '精读' FilterChip -> only Alpha Tale remains and count shows 1/2 本.
-      await tester.tap(find.widgetWithText(FilterChip, '精读'));
+      // Enter search query -> filters strictly by title and updates count to (1/2).
+      await tester.enterText(find.byType(TextField), 'alpha tale');
       await tester.pumpAndSettle();
       expect(find.text('Alpha Tale'), findsOneWidget);
       expect(find.text('Zeta Chronicles'), findsNothing);
       expect(find.text('(1/2)'), findsOneWidget);
 
-      // Tap '全部' FilterChip -> restores both books.
-      await tester.tap(find.widgetWithText(FilterChip, '全部'));
+      // Clear search button restores both books.
+      await tester.tap(find.byTooltip('清空搜索'));
       await tester.pumpAndSettle();
       expect(find.text('Zeta Chronicles'), findsOneWidget);
       expect(find.text('(2)'), findsOneWidget);

@@ -139,10 +139,6 @@ final collectionsProvider = StreamProvider<List<CollectionRow>>((ref) {
   return ref.watch(bookRepositoryProvider).watchCollections();
 });
 
-final bookTagsProvider = StreamProvider<List<BookTagRow>>((ref) {
-  return ref.watch(bookRepositoryProvider).watchTags();
-});
-
 final shelfSortProvider = StreamProvider<ShelfSortConfig>((ref) {
   return ref.watch(bookRepositoryProvider).watchShelfSort();
 });

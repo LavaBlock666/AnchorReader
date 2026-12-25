@@ -1,19 +1,16 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:anchor_reader/app/providers.dart';
 import 'package:anchor_reader/app/theme.dart';
 import 'package:anchor_reader/core/db/app_database.dart';
 import 'package:anchor_reader/data/repositories/book_repository.dart';
 import 'package:anchor_reader/data/repositories/word_favorites_repository.dart';
 import 'package:anchor_reader/data/services/app_data_export_service.dart';
 import 'package:anchor_reader/data/services/custom_font_service.dart';
-import 'package:anchor_reader/features/library/library_page.dart';
 import 'package:anchor_reader/features/settings/font_picker_widgets.dart';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:drift/native.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -283,51 +280,6 @@ void main() {
         expect(await tester.runAsync(service.listCustomFonts), isEmpty);
         expect(updatedCount, 1);
 
-        await tester.pump(const Duration(seconds: 4));
-      } finally {
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pumpAndSettle();
-        await tester.runAsync(db.close);
-      }
-    });
-
-    testWidgets('LibraryPage tag dialog formats duplicate tag ArgumentError cleanly', (tester) async {
-      final db = AppDatabase.forTesting(NativeDatabase.memory());
-      final repo = BookRepository(db);
-      try {
-        await tester.runAsync(() async {
-          await repo.createTag('奇幻');
-        });
-
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              databaseProvider.overrideWithValue(db),
-              bookRepositoryProvider.overrideWithValue(repo),
-            ],
-            child: MaterialApp(
-              theme: buildAnchorTheme(),
-              home: const LibraryPage(seedSample: false),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.byTooltip('书架管理'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('管理标签'));
-        await tester.pumpAndSettle();
-        await tester.enterText(
-          find.widgetWithText(TextField, '输入新标签名，如：奇幻'),
-          '奇幻',
-        );
-        await tester.tap(find.text('添加'));
-        await tester.pumpAndSettle();
-
-        expect(find.text('标签“奇幻”已存在。'), findsOneWidget);
-        expect(find.textContaining('Invalid argument'), findsNothing);
-
-        // Drain toast timer and unmount before closing Drift stream database.
         await tester.pump(const Duration(seconds: 4));
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());

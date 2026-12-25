@@ -247,25 +247,3 @@ class Bookmarks extends Table {
   @override
   Set<Column> get primaryKey => {id};
 }
-
-@DataClassName('BookTagRow')
-class BookTags extends Table {
-  TextColumn get id => text()();
-  TextColumn get name => text().unique()();
-  DateTimeColumn get createdAt => dateTime()();
-
-  @override
-  Set<Column> get primaryKey => {id};
-}
-
-@DataClassName('BookTagLinkRow')
-class BookTagLinks extends Table {
-  TextColumn get bookId =>
-      text().references(Books, #id, onDelete: KeyAction.cascade)();
-  TextColumn get tagId =>
-      text().references(BookTags, #id, onDelete: KeyAction.cascade)();
-  DateTimeColumn get createdAt => dateTime()();
-
-  @override
-  Set<Column> get primaryKey => {bookId, tagId};
-}

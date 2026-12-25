@@ -1,26 +1,3 @@
-import 'package:flutter/foundation.dart';
-
-/// Lightweight immutable tag attached to a [ShelfBook].
-@immutable
-class BookTag {
-  const BookTag({
-    required this.id,
-    required this.name,
-  });
-
-  final String id;
-  final String name;
-
-  @override
-  bool operator ==(Object other) {
-    if (identical(this, other)) return true;
-    return other is BookTag && other.id == id && other.name == name;
-  }
-
-  @override
-  int get hashCode => Object.hash(id, name);
-}
-
 /// A persisted book plus its latest reading progress.
 class ShelfBook {
   const ShelfBook({
@@ -39,7 +16,6 @@ class ShelfBook {
     this.cfiEnd,
     this.progress = 0,
     this.chapterTitle,
-    this.tags = const <BookTag>[],
   });
 
   final String id;
@@ -57,7 +33,6 @@ class ShelfBook {
   final String? cfiEnd;
   final double progress;
   final String? chapterTitle;
-  final List<BookTag> tags;
 
   String get shortHash =>
       sha256.length >= 12 ? sha256.substring(0, 12) : sha256;

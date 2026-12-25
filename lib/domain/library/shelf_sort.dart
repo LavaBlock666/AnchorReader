@@ -152,23 +152,23 @@ List<ShelfBook> sortShelfBooks(
   return list;
 }
 
-/// Filters [books] by [selectedTagIds].
+/// Filters [books] strictly by `book.title`.
 ///
-/// When [selectedTagIds] is empty, all books are returned.
-/// When [matchAll] is true (default), a book must carry every selected tag
-/// (AND / intersection); otherwise any selected tag matches (OR / union).
-List<ShelfBook> filterShelfBooksByTags(
+/// Matches case-insensitively with whitespace-separated multi-token AND
+/// semantics (e.g. `storm folly` matches `StormClan's Folly`).
+List<ShelfBook> filterShelfBooksByTitle(
   Iterable<ShelfBook> books,
-  Set<String> selectedTagIds, {
-  bool matchAll = true,
-}) {
-  if (selectedTagIds.isEmpty) return books.toList(growable: false);
+  String query,
+) {
+  final trimmed = query.trim().toLowerCase();
+  if (trimmed.isEmpty) return books.toList(growable: false);
+  final tokens = trimmed
+      .split(RegExp(r'\s+'))
+      .where((t) => t.isNotEmpty)
+      .toList(growable: false);
+  if (tokens.isEmpty) return books.toList(growable: false);
   return books.where((book) {
-    if (book.tags.isEmpty) return false;
-    final bookTagIds = {for (final tag in book.tags) tag.id};
-    if (matchAll) {
-      return selectedTagIds.every(bookTagIds.contains);
-    }
-    return selectedTagIds.any(bookTagIds.contains);
+    final titleLower = book.title.toLowerCase();
+    return tokens.every(titleLower.contains);
   }).toList(growable: false);
 }

@@ -39,9 +39,6 @@ void main() {
               const <CollectionRow>[],
             ),
           ),
-          bookTagsProvider.overrideWith(
-            (ref) => Stream<List<BookTagRow>>.value(const <BookTagRow>[]),
-          ),
           shelfSortProvider.overrideWith(
             (ref) => Stream<ShelfSortConfig>.value(ShelfSortConfig.defaults),
           ),
@@ -78,9 +75,6 @@ void main() {
           collectionsProvider.overrideWith(
             (ref) => Stream<List<CollectionRow>>.value([collection]),
           ),
-          bookTagsProvider.overrideWith(
-            (ref) => Stream<List<BookTagRow>>.value(const <BookTagRow>[]),
-          ),
           shelfSortProvider.overrideWith(
             (ref) => Stream<ShelfSortConfig>.value(ShelfSortConfig.defaults),
           ),
@@ -108,9 +102,6 @@ void main() {
             (ref) => Stream<List<CollectionRow>>.value(
               const <CollectionRow>[],
             ),
-          ),
-          bookTagsProvider.overrideWith(
-            (ref) => Stream<List<BookTagRow>>.value(const <BookTagRow>[]),
           ),
           shelfSortProvider.overrideWith(
             (ref) => Stream<ShelfSortConfig>.value(ShelfSortConfig.defaults),

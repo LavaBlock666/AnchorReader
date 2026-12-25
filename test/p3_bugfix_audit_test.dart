@@ -221,12 +221,7 @@ void main() {
           addedAt: DateTime(2026, 12, 1),
         ),
       );
-      await repo.createTag('奇幻文学长标签');
-      await repo.createTag('悬疑推理');
-      await repo.createTag('经典名著');
-      await repo.createTag('科幻小说');
-
-      // 1. LibraryPage
+      // 1. LibraryPage (including active title search + clear icon on 360px)
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -240,6 +235,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'narrow');
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('清空搜索'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       // 2. SettingsPage (all 4 tabs + ghost switch absent on Tab 1)

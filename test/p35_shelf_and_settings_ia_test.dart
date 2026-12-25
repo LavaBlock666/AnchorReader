@@ -8,23 +8,26 @@ import 'package:anchor_reader/domain/library/shelf_sort.dart';
 import 'package:anchor_reader/domain/reader/reader_preferences.dart';
 import 'package:anchor_reader/features/library/library_page.dart';
 import 'package:anchor_reader/features/settings/settings_page.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
-  testWidgets('P3.5 #9 LibraryPage uses 2-row compact header and 重置视图 keeps all data intact', (tester) async {
+  testWidgets('P3.5 #9 LibraryPage uses 2-row header with title search and 重置视图 keeps all data intact', (tester) async {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     final repo = BookRepository(db);
     try {
+      final col = await repo.createCollection('Special Series');
       await db.insertBook(
         BooksCompanion.insert(
           id: 'b1',
-          title: 'Alpha Book',
+          title: "StormClan's Folly",
           filePath: '/tmp/a.epub',
           fileSha256: 'sha-a',
           fileSize: 100,
+          collectionId: Value(col.id),
           addedAt: DateTime(2026, 12, 1),
         ),
       );
@@ -38,8 +41,6 @@ void main() {
           addedAt: DateTime(2026, 12, 2),
         ),
       );
-      final tag = await repo.createTag('奇幻');
-      await repo.setBookTags('b1', {tag.id});
       await repo.setShelfSort(
         const ShelfSortConfig(field: ShelfSortField.title, descending: false),
       );
@@ -64,28 +65,56 @@ void main() {
       expect(find.text('导入 EPUB'), findsOneWidget);
       expect(find.byTooltip('书架管理'), findsOneWidget);
 
-      // Filter by tag -> shows (1/2) and hides Beta Book.
-      await tester.tap(find.widgetWithText(FilterChip, '奇幻'));
+      // Search by multi-token title -> shows (1/2) and hides Beta Book.
+      await tester.enterText(find.byType(TextField), 'storm folly');
       await tester.pumpAndSettle();
       expect(find.text('(1/2)'), findsOneWidget);
+      expect(find.text("StormClan's Folly"), findsOneWidget);
+      expect(find.text('Special Series'), findsOneWidget);
       expect(find.text('Beta Book'), findsNothing);
 
-      // Open 书架管理 menu -> verify 3 items & tap 重置视图.
+      // Searching a title outside the collection hides the empty collection header.
+      await tester.enterText(find.byType(TextField), 'beta');
+      await tester.pumpAndSettle();
+      expect(find.text('(1/2)'), findsOneWidget);
+      expect(find.text('Special Series'), findsNothing);
+      expect(find.text('Beta Book'), findsOneWidget);
+
+      // No matches -> empty search state with 清空搜索 button.
+      await tester.enterText(find.byType(TextField), 'nonexistent');
+      await tester.pumpAndSettle();
+      expect(find.text('(0/2)'), findsOneWidget);
+      expect(find.text('未找到匹配书名的书籍'), findsOneWidget);
+      await tester.tap(find.text('清空搜索'));
+      await tester.pumpAndSettle();
+      expect(find.text('(2)'), findsOneWidget);
+
+      // Open 书架管理 menu -> only 新建合集 & 重置视图 (no 管理标签).
+      await tester.enterText(find.byType(TextField), 'storm');
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('书架管理'));
       await tester.pumpAndSettle();
       expect(find.text('新建合集'), findsOneWidget);
-      expect(find.text('管理标签'), findsOneWidget);
+      expect(find.text('管理标签'), findsNothing);
       expect(find.text('重置视图'), findsOneWidget);
 
       await tester.tap(find.text('重置视图'));
       await tester.pumpAndSettle();
 
-      // Data preserved, sort reset to defaults, filter cleared.
+      // Data preserved, sort reset to defaults, search cleared.
       expect(find.text('(2)'), findsOneWidget);
-      expect(find.text('Alpha Book'), findsOneWidget);
+      expect(find.text("StormClan's Folly"), findsOneWidget);
       expect(find.text('Beta Book'), findsOneWidget);
       expect(await repo.getShelfSort(), ShelfSortConfig.defaults);
-      expect((await repo.tags()).length, 1);
+
+      // System back clears active search before showing exit hint.
+      await tester.enterText(find.byType(TextField), 'beta');
+      await tester.pumpAndSettle();
+      expect(find.text('(1/2)'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('(2)'), findsOneWidget);
+      expect(find.text('再按一次退出'), findsNothing);
 
       await tester.pump(const Duration(seconds: 4));
     } finally {

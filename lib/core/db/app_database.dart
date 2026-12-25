@@ -21,8 +21,6 @@ part 'app_database.g.dart';
     UnifiedNotes,
     ReaderHighlights,
     Bookmarks,
-    BookTags,
-    BookTagLinks,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -31,7 +29,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 13;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -89,8 +87,10 @@ class AppDatabase extends _$AppDatabase {
           'CREATE UNIQUE INDEX IF NOT EXISTS idx_word_favorites_word '
           'ON word_favorites (word)',
         );
-        await m.createTable(bookTags);
-        await m.createTable(bookTagLinks);
+      }
+      if (from < 13) {
+        await customStatement('DROP TABLE IF EXISTS book_tag_links');
+        await customStatement('DROP TABLE IF EXISTS book_tags');
       }
     },
     beforeOpen: (details) async {

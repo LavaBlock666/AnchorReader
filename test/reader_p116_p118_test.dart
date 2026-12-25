@@ -498,9 +498,6 @@ void main() {
                 const <CollectionRow>[],
               ),
             ),
-            bookTagsProvider.overrideWith(
-              (ref) => Stream<List<BookTagRow>>.value(const <BookTagRow>[]),
-            ),
             shelfSortProvider.overrideWith(
               (ref) => Stream<ShelfSortConfig>.value(ShelfSortConfig.defaults),
             ),
