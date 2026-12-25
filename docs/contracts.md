@@ -1,0 +1,120 @@
+# AnchorReader 核心数据契约与协议规范
+
+本文档是全项目**数据格式、字段含义与跨模块协议的单一事实来源**。修改相关代码前必须对照核查；若有变更，须同步更新本文件与所有消费者（含 `tool/playground/`）。
+
+---
+
+## 一、Drift SQLite 数据库（`schemaVersion = 13`）
+
+源码：[lib/core/db/tables.dart](../lib/core/db/tables.dart)、[lib/core/db/app_database.dart](../lib/core/db/app_database.dart)。  
+当前共 **14 张表**：
+
+| 表名 | 主键 | 关键字段与约束 |
+|---|---|---|
+| `Collections` | `id` | 合集名、创建/更新时间 |
+| `Books` | `id` | `fileSha256` 唯一索引、`title`、`author`、`filePath`、`coverPath`、`collectionId`（`SET NULL`） |
+| `ReadingProgress` | `bookId` | `cfi`、`cfiEnd`、`progress`、`chapterTitle`（级联删除） |
+| `AppSettings` | `key` | 键值配置表（如 `reader.default_highlight_color`、`reader.translation_debug_button`、运行参数 JSON 等） |
+| `GlossaryTerms` | `id` | `bookId`/`collectionId`（级联）、`source`、`target`、`type`、`mode`（`fixed`/`guidance`）、`groupName`、`note`、`priority`、`active`、`caseSensitive`、`attributes`（JSON 对象）、`sourceAliases`（JSON 数组） |
+| `TermVariants` | `id` | `termId`（级联）、`wrongText`、`hitCount`、`lastHitAt` |
+| `Translations` | `id` | `bookId`（级联）、`sourceHash`、`sourceText`、`targetText`、`sentenceTargets`（JSON）、`glossaryFingerprint`、`promptVersion`、`modelId`、`status`、`userEdited` |
+| `CustomTermTypes` | `key` | 按书隔离 `bookId`（可空，级联）、`label` |
+| `TermAttributeDefs` | `id` | 按书/合集隔离的自定义属性定义与 `defaultValue` |
+| `TermOptionValues` | `id` | 历史属性取值频次记录 |
+| `WordFavorites` | `id` (自增) | `word` 唯一索引（区分大小写）、`phonetic`、`translation`、`bookId` |
+| `UnifiedNotes` | `id` | 统一笔记（术语/查词/高亮关联）、`kind`、`targetKey`、`targetText`、`bookId`、`content` |
+| `ReaderHighlights` | `id` | `bookId`（级联）、`chapter`、`startBlock`、`startOffset`、`endBlock`、`endOffset`、`selectedText`、`note`、`color`、`chapterTitle`、`noteId` |
+| `Bookmarks` | `id` | `bookId`（级联）、`chapter`、`block`、`offset`、`chapterTitle`、`excerpt`、`progress` |
+
+> **v13 变更记录**：已移除书籍标签功能，按外键顺序删除 `book_tag_links` 与 `book_tags`。
+
+---
+
+## 二、术语库 `.xlsx` / `.csv` 三合一导入导出契约
+
+源码：[lib/domain/glossary/glossary_codec.dart](../lib/domain/glossary/glossary_codec.dart)、[lib/domain/glossary/glossary_xlsx_codec.dart](../lib/domain/glossary/glossary_xlsx_codec.dart)。  
+**App 与本地推理工作台（`tool/playground/playground_core.dart`）共用同一个 `parseGlossaryXlsx` 解析器。**
+
+### 2.1 Sheet 1：`术语表`
+- **前导配置行（可选）**：以 `#SETTING` 开头，支持 `defaults`、`types`、`options`（CSV 中还支持 `worldbook`、`preference`）。
+- **11 个固定列**（导出为中文表头，导入兼容中英文别名）：
+
+| 序号 | 中文表头 | 英文/别名 | 值格式与默认 |
+|---:|---|---|---|
+| 1 | `原文` | `source` / `word` / `源词` / `英文源词` | 必填，非空 |
+| 2 | `译名` | `target` / `translation` / `目标译名` | 必填；`guidance` 模式下为建议文本 |
+| 3 | `类型` | `type` / `typeKey` / `typeLabel` | 内置：`角色名`/`地名`/`组织`/`专名`，或自定义类型 |
+| 4 | `英文别名` | `sourceAliases` / `aliases` / `译名变体` / `别名` | `\|` 分隔列表（导入亦接受全角 `｜`、逗号、分号） |
+| 5 | `区分大小写` | `caseSensitive` / `强制匹配大小写` / `大小写` | `是`/`否` 或 `true`/`false` |
+| 6 | `错误变体` | `variants` / `变体` | `\|` 分隔列表，供后处理自动修复错译 |
+| 7 | `备注` | `note` / `笔记` | 可选字符串 |
+| 8 | `是否启用` | `active` / `enabled` / `启用` | `是`/`否` 或 `true`/`false` |
+| 9 | `适用范围` | `scope` / `范围` | `本书`/`book` 或 `本合集`/`collection` |
+| 10 | `分组` | `group` / `groupName` / `group_name` | 仅展示分组，**不注入**翻译 Prompt |
+| 11 | `条目模式` | `mode` / `模式` / `词条模式` | `固定译名`/`fixed` 或 `译法建议`/`guidance` |
+
+- **末尾动态属性列**：从第 12 列起按 `属性1名称` / `属性1值`、`属性2名称` / `属性2值`… 成对存放，写入 `GlossaryTerm.attributes`。
+
+### 2.2 Sheet 2：`世界书与翻译偏好`
+表头：`类别` | `范围` | `是否启用` | `内容`
+- `类别` 为 `世界书`（`worldbook`）：`范围` 支持 `本合集`/`本书`，并记录 `enabledForBook`（停用时工作台不强制覆盖当前世界书）。
+- `类别` 为 `翻译偏好`（`preference`）：`范围` 支持 `全局`/`本合集`/`本书`，仅启用的条目注入 Prompt。
+
+---
+
+## 三、翻译 Prompt、单 token 格式标记与缓存契约
+
+源码：[prompt_builder.dart](../lib/domain/translation/prompt_builder.dart)、[inline_format_tags.dart](../lib/domain/translation/inline_format_tags.dart)、[translation_postprocessor.dart](../lib/domain/translation/translation_postprocessor.dart)、[translation_options_config.dart](../lib/domain/translation/translation_options_config.dart)。
+
+### 3.1 默认 Prompt 拼装顺序（`promptVersion = 'p0.2-v5'`）
+无默认 system prompt，全部作为单条 user message 发送：
+1. `【背景信息】`（世界书 ≤ `1000` 字符，固定放最顶部以复用 KV Prefix Cache）
+2. `前文参考：`（滑动上下文已统一为**仅原文** `sourceOnly` / 关闭 `off`，默认 2 句，上限 3 句 / `400` 字符；`source_and_target` 旧配置自动迁移为 `sourceOnly`）
+3. `参考下面的翻译：`（`fixed` 固定术语）
+4. `译法建议（仅供参考，请结合语境灵活判断，不必生硬套用）：`（`guidance` 建议条目）
+5. `【待翻译文本】`
+6. `【翻译任务】`（风格、偏好、格式分隔符说明与输出约束）
+
+### 3.2 默认采样参数（`Hy-MT3-1.8B-Q8_0.gguf`）
+- `temp = 0.0`（可调 `0.0–1.0`）、`topP = 0.6`、`topK = 20`、`penalty = 1.05`、`stopSequences = ['<｜hy_place▁holder▁no▁2｜>']`。
+
+### 3.3 句内格式标记协议（`inlineTagWireVersion = 'corner_v1'`）
+- **模型传输层（wire format）**：斜体 **`「…」`**、粗体 **`『…』`**（各 1 token/符号，实测保留率 4/4，可无歧义嵌套为 `『「…」』`）。
+- **规范存储与渲染层（canonical format）**：校验通过后统一归一化为 `<i>…</i>` / `<b>…</b>`，保持 SQLite 缓存与富文本渲染 100% 兼容。
+- **碰撞保护**：原文若已含 `「`/`」` 则跳过斜体注入，若已含 `『`/`』` 则跳过粗体注入。
+- **反相斜体折叠（`invertItalic = true`）**：当整句绝大多数为斜体、仅少数词语还原为正体时，改用单对 `「…」` 包裹少数正体词送模，后处理反相还原为 `<i>…</i>正体词<i>…</i>`；若模型丢失/损坏标记，保守回退为整句 `<i>…</i>`。
+- **单句防回刷**：`buildTranslationRichLayout` 在单句存在显式 `<i>` 区间时，禁止启发式子句规则将 `italic` 重新覆盖到正体词上。
+
+### 3.4 翻译缓存指纹
+`TranslationCacheKey` 综合 `bookId`、`sourceHash`、`glossaryFingerprint`、`promptVersion`、`modelId`、`styleId`。  
+`blockFingerprintRaw` 包含 `split`、`merge`、`tags`、`worldbook`、`preferences`、`template`、`ctxEnabled`、`ctxMode`、`ctxN`、`ctxSeed`、`invertItalicMask`（若有）、各句 `prompt.fingerprint`（含 `inlineTagWire: 'corner_v1'` 当句含标记时）。纯展示选项（`sentenceInterleaveDisplay`、`retranslateSingleSentence`、`temperature`）不进入缓存键。
+
+---
+
+## 四、EPUB 修订层与笔记重映射
+
+源码：[book_edit_overlay.dart](../lib/domain/reader/epub/book_edit_overlay.dart)、[toc_helper.dart](../lib/domain/reader/epub/toc_helper.dart)、[translation_remap.dart](../lib/domain/reader/translation/translation_remap.dart)、[annotation_remap.dart](../lib/domain/reader/navigation/annotation_remap.dart)。
+
+- 手动合并/拆分/编辑段落保存在 `BookEditOverlay` 修订层（不破坏原始 EPUB），保存时同步重映射译文缓存、`ReaderHighlights` 与 `Bookmarks` 的 `(chapter, block, offset)`。
+- 章节展示与排序统一基于 `doc.toc` 动态解析逻辑章节标题；高亮/书签跳转支持基于 `selectedText` / `excerpt` 的文本锚点兜底定位。
+
+---
+
+## 五、自定义词典 `.db` 与全量 ZIP 备份
+
+源码：[dictionary_service.dart](../lib/data/services/dictionary/dictionary_service.dart)、[app_data_export_service.dart](../lib/data/services/system/app_data_export_service.dart)。
+
+- 自定义词典独立存放在 `ApplicationSupport/user_dict/`，与内置解压目录 `dict/` 隔离。
+- 导入时在后台 Isolate 执行 `PRAGMA quick_check` 与 `entries` 必要列校验，失败不覆盖现有词典；支持一键恢复内置词典。
+- 全量 ZIP 导出排除 `models/`、`dict/`、`user_dict/` 等可重建/大体积目录。
+
+---
+
+## 六、本地推理工作台 JSON 互通规范
+
+源码：[tool/playground/playground_core.dart](../tool/playground/playground_core.dart)、[tool/inference_playground.dart](../tool/inference_playground.dart)。
+
+- **导入 App 调试 JSON**：直接粘贴 App「翻译调试 → 复制 JSON」输出（`TranslationDebugRecord`），自动还原 `sourceText`、`taggedSourceText`、`promptUser`、`contextEntries`、`styleId` 与采样参数。
+- **导出 App 兼容配置 JSON**：`schema: 'anchor_reader_playground_export_v1'`，含 `modelRuntimeConfig`、`translationOptionsConfig`、`sampling`、`customPromptTemplate`、`worldbook`、`preferences`、`glossary`。
+- **保存评估对比结果 JSON**：`type: 'playground_eval_results_v1'`，保存于 `.gitignore` 排除的 `tool/playground_local/`，包含 `config`、`results`（含 `expectedOutput` 与 `reviewNote`）及可选 `baseline`。
+- **输入标注简写转换（`InputMarkupConfig`）**：默认开启 `*...*` → `「...」`、`**...**` → `『...』`、`***...***` → `『「...」』`，支持用户自定义任意起止符或预设（Markdown/HTML/方括号/`~`/`#`）。

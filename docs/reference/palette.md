@@ -1,6 +1,6 @@
 # AnchorReader 调色板
 
-当前统一入口：[lib/app/palette.dart](../lib/app/palette.dart)。
+当前统一入口：[lib/app/palette.dart](../../lib/app/palette.dart)。
 
 ## 全局色
 
