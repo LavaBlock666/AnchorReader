@@ -79,12 +79,18 @@ void main() {
       final bilingual = TranslationOptionsConfig.defaults.copyWith(
         slidingContextMode: SlidingContextMode.sourceAndTarget,
       );
-      final decoded = TranslationOptionsConfig.parse(bilingual.encode());
-      expect(decoded.slidingContextMode, SlidingContextMode.sourceAndTarget);
-      expect(decoded.slidingContextEnabled, isTrue);
+      expect(bilingual.slidingContextMode, SlidingContextMode.sourceOnly);
+      expect(bilingual.slidingContextEnabled, isTrue);
+
+      final legacyBilingual = TranslationOptionsConfig.parse(
+        '{"slidingContextMode":"source_and_target","slidingContextSentences":3}',
+      );
+      expect(legacyBilingual.slidingContextMode, SlidingContextMode.sourceOnly);
+      expect(legacyBilingual.slidingContextEnabled, isTrue);
+      expect(legacyBilingual.slidingContextSentences, 3);
     });
 
-    test('sourceOnly strips target from prompt while sourceAndTarget keeps it', () async {
+    test('sliding context always injects source only even when target is provided', () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final tmp = Directory.systemTemp.createTempSync('anchor_p33_ctx_');
@@ -130,9 +136,7 @@ void main() {
       expect(engine.prompts.single, isNot(contains('错误的上文译文。')));
 
       service.updateOptionsConfig(
-        service.optionsConfig.copyWith(
-          slidingContextMode: SlidingContextMode.sourceAndTarget,
-        ),
+        service.optionsConfig.copyWith(slidingContextEnabled: false),
       );
       await service.translateBlocks(
         bookId: 'book-ctx',
@@ -146,61 +150,93 @@ void main() {
         manual: true,
       );
       expect(engine.prompts.length, 2);
-      expect(engine.prompts.last, contains('Earlier the river froze. —— 此前河水结冰了。'));
+      expect(engine.prompts.last, isNot(contains('Earlier the river froze.')));
+      expect(engine.prompts.last, isNot(contains('此前河水结冰了。')));
     });
   });
 
-  group('P3.3 #28 Chinese italic contrast enhancements', () {
-    test('TranslationTypographyConfig persists italicAccentColor & italicEmphasisBoost', () {
+  group('P3.3 #28 Serif upright weight contrast for Chinese italics', () {
+    test('TranslationTypographyConfig persists serifUprightFontWeight (default 500, 400..700)', () {
       const defaults = TranslationTypographyConfig.defaults;
-      expect(defaults.italicAccentColor, isFalse);
-      expect(defaults.italicEmphasisBoost, isFalse);
+      expect(defaults.serifUprightFontWeight, 500);
 
       final modified = defaults.copyWith(
         italicMode: TranslationItalicMode.fontSwitch,
-        italicAccentColor: true,
-        italicEmphasisBoost: true,
+        serifUprightFontWeight: 600,
       );
       final parsed = TranslationTypographyConfig.parse(modified.encode());
       expect(parsed, modified);
-      expect(parsed.italicAccentColor, isTrue);
-      expect(parsed.italicEmphasisBoost, isTrue);
+      expect(parsed.serifUprightFontWeight, 600);
+
+      final clamped = TranslationTypographyConfig.parse(
+        '{"serifUprightFontWeight":950}',
+      );
+      expect(clamped.serifUprightFontWeight, 700);
     });
 
-    test('applyTranslationItalicStyle only applies accent & +0.04em boost under fontSwitch', () {
+    test('applyTranslationUprightStyle boosts serif upright only under fontSwitch while italic stays w400', () {
       const base = TextStyle(fontSize: 20, fontWeight: FontWeight.w400);
-      const accent = Color(0xFFB3261E);
 
-      final normalStyled = AppFontCatalog.applyTranslationItalicStyle(
+      expect(
+        AppFontCatalog.isSerifTranslationFont(AppFontCatalog.systemSerifId, const []),
+        isTrue,
+      );
+      expect(
+        AppFontCatalog.isSerifTranslationFont(AppFontCatalog.literataId, const []),
+        isTrue,
+      );
+      expect(
+        AppFontCatalog.isSerifTranslationFont(AppFontCatalog.systemSansId, const []),
+        isFalse,
+      );
+      expect(
+        AppFontCatalog.isSerifTranslationFont(AppFontCatalog.interId, const []),
+        isFalse,
+      );
+
+      // Normal mode leaves serif upright weight untouched.
+      final normalUpright = AppFontCatalog.applyTranslationUprightStyle(
         base,
         italicMode: TranslationItalicMode.normal,
         effectiveTranslationFontId: AppFontCatalog.systemSerifId,
         customFonts: const [],
-        italicAccentColor: true,
-        italicEmphasisBoost: true,
-        accentColor: accent,
+        serifUprightFontWeight: 600,
       );
-      expect(normalStyled.fontStyle, FontStyle.italic);
-      expect(normalStyled.color, isNull);
-      expect(normalStyled.fontSize, 20);
+      expect(normalUpright.fontWeight, FontWeight.w400);
 
-      final switched = AppFontCatalog.applyTranslationItalicStyle(
+      // fontSwitch + serif bumps upright text to configured weight (e.g. 600).
+      final serifUpright = AppFontCatalog.applyTranslationUprightStyle(
         base,
         italicMode: TranslationItalicMode.fontSwitch,
         effectiveTranslationFontId: AppFontCatalog.systemSerifId,
         customFonts: const [],
-        italicAccentColor: true,
-        italicEmphasisBoost: true,
-        accentColor: accent,
+        serifUprightFontWeight: 600,
       );
-      expect(switched.fontStyle, FontStyle.normal);
-      expect(switched.fontFamily, AppFontCatalog.lxgwWenKaiFamily);
-      expect(switched.color, accent);
-      expect(switched.fontSize, closeTo(20.8, 1e-6));
-      expect(switched.fontWeight, FontWeight.w500);
+      expect(serifUpright.fontWeight, FontWeight.w600);
+
+      // fontSwitch + sans skips upright boost.
+      final sansUpright = AppFontCatalog.applyTranslationUprightStyle(
+        base,
+        italicMode: TranslationItalicMode.fontSwitch,
+        effectiveTranslationFontId: AppFontCatalog.systemSansId,
+        customFonts: const [],
+        serifUprightFontWeight: 600,
+      );
+      expect(sansUpright.fontWeight, FontWeight.w400);
+
+      // fontSwitch italic stays w400 Kai for clear contrast against bold upright serif.
+      final switchedItalic = AppFontCatalog.applyTranslationItalicStyle(
+        serifUpright,
+        italicMode: TranslationItalicMode.fontSwitch,
+        effectiveTranslationFontId: AppFontCatalog.systemSerifId,
+        customFonts: const [],
+      );
+      expect(switchedItalic.fontStyle, FontStyle.normal);
+      expect(switchedItalic.fontFamily, AppFontCatalog.lxgwWenKaiFamily);
+      expect(switchedItalic.fontWeight, FontWeight.w400);
     });
 
-    testWidgets('settings section renders 3-tier sliding context and fontSwitch sub-toggles + swatch', (tester) async {
+    testWidgets('settings section renders single sliding context switch and serif upright weight slider', (tester) async {
       var opts = TranslationOptionsConfig.defaults;
       var typo = TranslationTypographyConfig.defaults;
 
@@ -216,6 +252,7 @@ void main() {
                   onHideTranslationsChanged: (_) {},
                   doubleTapAction: 'translate',
                   onDoubleTapActionChanged: (_) {},
+                  bodyFontId: AppFontCatalog.systemSerifId,
                   translationOptions: opts,
                   onTranslationOptionsChanged: (n) => setState(() => opts = n),
                   translationTypography: typo,
@@ -227,27 +264,24 @@ void main() {
         ),
       );
 
-      expect(find.text('仅原文'), findsOneWidget);
-      expect(find.text('原文 + 译文'), findsOneWidget);
-      expect(find.text('关闭'), findsAtLeastNWidgets(2));
+      expect(find.text('滑动上下文'), findsOneWidget);
+      expect(find.text('原文 + 译文'), findsNothing);
       expect(find.textContaining('对照样张：'), findsOneWidget);
       expect(find.text('斜体叠加主题强调色'), findsNothing);
+      expect(find.textContaining('衬线译文正体字重：'), findsNothing);
 
       await tester.ensureVisible(find.text('字体区别'));
       await tester.tap(find.text('字体区别'));
       await tester.pumpAndSettle();
-      expect(find.text('斜体叠加主题强调色'), findsOneWidget);
-      expect(find.text('斜体微调字重/字号（+0.04em）'), findsOneWidget);
+      expect(find.text('衬线译文正体字重：500'), findsOneWidget);
+      expect(find.text('斜体叠加主题强调色'), findsNothing);
+      expect(find.text('斜体微调字重/字号（+0.04em）'), findsNothing);
 
-      await tester.ensureVisible(find.text('斜体叠加主题强调色'));
-      await tester.tap(find.text('斜体叠加主题强调色'));
+      await tester.ensureVisible(find.text('滑动上下文'));
+      await tester.tap(find.text('滑动上下文'));
       await tester.pumpAndSettle();
-      expect(typo.italicAccentColor, isTrue);
-
-      await tester.ensureVisible(find.text('原文 + 译文'));
-      await tester.tap(find.text('原文 + 译文'));
-      await tester.pumpAndSettle();
-      expect(opts.slidingContextMode, SlidingContextMode.sourceAndTarget);
+      expect(opts.slidingContextEnabled, isFalse);
+      expect(opts.slidingContextMode, SlidingContextMode.off);
     });
   });
 }

@@ -14,6 +14,7 @@ class TranslationSheet extends StatefulWidget {
     required this.blocks,
     this.cfiStart,
     this.cfiEnd,
+    this.onOpenPromptTemplate,
   });
 
   final ShelfBook book;
@@ -21,6 +22,7 @@ class TranslationSheet extends StatefulWidget {
   final List<String> blocks;
   final String? cfiStart;
   final String? cfiEnd;
+  final VoidCallback? onOpenPromptTemplate;
 
   @override
   State<TranslationSheet> createState() => _TranslationSheetState();
@@ -174,6 +176,7 @@ class _TranslationSheetState extends State<TranslationSheet> {
                       result: _results[index],
                       debugLog: widget.service.debugLog,
                       blockKey: widget.cfiStart,
+                      onOpenPromptTemplate: widget.onOpenPromptTemplate,
                     );
                   },
                 ),
@@ -211,12 +214,14 @@ class _TranslationCard extends StatelessWidget {
     required this.result,
     required this.debugLog,
     this.blockKey,
+    this.onOpenPromptTemplate,
   });
 
   final int index;
   final TranslationBlockResult result;
   final TranslationDebugLog debugLog;
   final String? blockKey;
+  final VoidCallback? onOpenPromptTemplate;
 
   @override
   Widget build(BuildContext context) {
@@ -250,6 +255,7 @@ class _TranslationCard extends StatelessWidget {
                         builder: (_) => TranslationDebugLogPage(
                           debugLog: debugLog,
                           initialBlockKey: blockKey,
+                          onOpenPromptTemplate: onOpenPromptTemplate,
                         ),
                       ),
                     ),

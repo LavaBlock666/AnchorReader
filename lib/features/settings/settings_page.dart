@@ -29,6 +29,7 @@ import 'custom_theme_editor_page.dart';
 import 'font_picker_widgets.dart';
 import 'lookup_token_rules_editor_page.dart';
 import 'model_benchmark_page.dart';
+import 'prompt_template_editor_page.dart';
 import 'reader_settings_widgets.dart';
 import 'translation_debug_log_page.dart';
 import 'typography_controls.dart';
@@ -43,12 +44,13 @@ class SettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
-  static const List<String> _settingsTabs = <String>['阅读', '排版', '翻译', '通用'];
+  static const List<String> _settingsTabs = <String>['阅读', '排版', '翻译', '高级'];
 
-  late Future<ModelStatus> _status;
-  late Future<LookupTokenRulesStatus> _tokenRulesStatus;
-  late Future<ThermalSnapshot> _thermalStatus;
-  late Future<int> _dictEntryCount;
+  Future<ModelStatus>? _status;
+  Future<LookupTokenRulesStatus>? _tokenRulesStatus;
+  Future<ThermalSnapshot>? _thermalStatus;
+  Future<int>? _dictEntryCount;
+  final Set<int> _builtTabs = <int>{0};
   String _activeModelKey = ModelManager.modelFileName;
   bool _importing = false;
   bool _updatingRules = false;
@@ -60,12 +62,62 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   @override
   void initState() {
     super.initState();
-    _status = ref.read(modelManagerProvider).status();
-    unawaited(_syncActiveModelKey(_status));
-    _tokenRulesStatus = ref.read(lookupTokenRulesStoreProvider).load();
-    _thermalStatus = ref.read(translationServiceProvider).readThermalStatus();
-    final dictService = ref.read(dictionaryServiceProvider);
-    _dictEntryCount = dictService.ensureReady().then((_) => dictService.entryCount);
+    // Tab 0 (阅读) needs zero disk/SQLite I/O; heavy futures load lazily when
+    // entering 翻译 (tab 2) or 高级 (tab 3) to eliminate first-open stutter.
+  }
+
+  void _ensureTranslationTabLoaded() {
+    if (_status == null) {
+      _status = ref.read(modelManagerProvider).status();
+      unawaited(_syncActiveModelKey(_status!));
+    }
+    _thermalStatus ??=
+        ref.read(translationServiceProvider).readThermalStatus();
+  }
+
+  void _ensureAdvancedTabLoaded() {
+    _tokenRulesStatus ??= ref.read(lookupTokenRulesStoreProvider).load();
+    if (_dictEntryCount == null) {
+      final dictService = ref.read(dictionaryServiceProvider);
+      _dictEntryCount =
+          dictService.ensureReady().then((_) => dictService.entryCount);
+    }
+  }
+
+  void _selectSection(int section) {
+    setState(() {
+      _section = section;
+      _builtTabs.add(section);
+      if (section == 2) {
+        _ensureTranslationTabLoaded();
+      } else if (section == 3) {
+        _ensureAdvancedTabLoaded();
+      }
+    });
+  }
+
+  Future<void> _openPromptTemplateEditorFromSettings(
+    ReaderPreferences prefs,
+  ) async {
+    final repo = ref.read(bookRepositoryProvider);
+    final modelKey = _activeModelKey;
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => PromptTemplateEditorPage(
+          initialTemplate:
+              prefs.translationOptions.promptTemplateForModel(modelKey),
+          modelName: modelKey,
+          onSave: (template) async {
+            await repo.setTranslationOptions(
+              prefs.translationOptions.withPromptTemplateForModel(
+                modelKey,
+                template,
+              ),
+            );
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _syncActiveModelKey(Future<ModelStatus> future) async {
@@ -84,7 +136,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   void _refresh() {
     setState(() {
       _status = ref.read(modelManagerProvider).status();
-      unawaited(_syncActiveModelKey(_status));
+      unawaited(_syncActiveModelKey(_status!));
       _tokenRulesStatus =
           ref.read(lookupTokenRulesStoreProvider).load(forceReload: true);
       _thermalStatus =
@@ -282,16 +334,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ReaderSettingsSegmentedBar(
             labels: _settingsTabs,
             selected: _section,
-            onChanged: (section) => setState(() => _section = section),
+            onChanged: _selectSection,
           ),
           Expanded(
             child: IndexedStack(
               index: _section,
               children: [
                 _readingPanel(context, prefs),
-                _typographyPanel(context, prefs),
-                _translationPanel(context, prefs),
-                _generalPanel(context, prefs),
+                _builtTabs.contains(1)
+                    ? _typographyPanel(context, prefs)
+                    : const SizedBox.shrink(),
+                _builtTabs.contains(2)
+                    ? _translationPanel(context, prefs)
+                    : const SizedBox.shrink(),
+                _builtTabs.contains(3)
+                    ? _advancedPanel(context, prefs)
+                    : const SizedBox.shrink(),
               ],
             ),
           ),
@@ -410,6 +468,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   Widget _translationPanel(BuildContext context, ReaderPreferences prefs) {
     final repo = ref.read(bookRepositoryProvider);
+    _ensureTranslationTabLoaded();
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
       children: [
@@ -597,6 +656,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                         debugLog: ref
                                             .read(translationServiceProvider)
                                             .debugLog,
+                                        onOpenPromptTemplate: () => unawaited(
+                                          _openPromptTemplateEditorFromSettings(
+                                            prefs,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -628,7 +692,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             _KeyValueRow(
               '滑动上下文',
               prefs.translationOptions.slidingContextEnabled
-                  ? '${prefs.translationOptions.slidingContextMode.label} · ≤ 400 字符（${prefs.translationOptions.slidingContextSentences} 句）'
+                  ? '仅原文 · ≤ 400 字符（${prefs.translationOptions.slidingContextSentences} 句）'
                   : '已关闭',
             ),
             _KeyValueRow(
@@ -644,11 +708,59 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  Widget _generalPanel(BuildContext context, ReaderPreferences prefs) {
+  Widget _advancedPanel(BuildContext context, ReaderPreferences prefs) {
     final repo = ref.read(bookRepositoryProvider);
+    _ensureAdvancedTabLoaded();
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
       children: [
+        Card(
+          child: Column(
+            children: [
+              SwitchListTile(
+                title: const Text('高级模式'),
+                subtitle: const Text('开启后显示段落编辑、智能断段修复、翻译调试记录与数据导出'),
+                value: prefs.advancedMode,
+                onChanged: repo.setAdvancedMode,
+              ),
+              if (prefs.advancedMode) ...[
+                const Divider(height: 1),
+                SwitchListTile(
+                  title: const Text('翻译调试'),
+                  subtitle: const Text('开启后在已翻译段落右上角显示调试记录快捷按钮'),
+                  value: prefs.translationDebugButton,
+                  onChanged: repo.setTranslationDebugButton,
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (prefs.advancedMode) ...[
+          const SizedBox(height: 16),
+          _Section(
+            title: '开发与数据导出',
+            children: [
+              const Text(
+                '打包全部本地数据（数据库、书架 EPUB 副本、封面、修订层、分词与基准文件，自动排除本地大模型与词典文件）为单个 ZIP，仅供开发调试使用。',
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: _exportingData ? null : _exportAllAppData,
+                icon: _exportingData
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.archive_outlined),
+                label: Text(
+                  _exportingData ? '正在打包…' : '导出全部应用数据（ZIP）',
+                ),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 16),
         _Section(
           title: '词典与查词规则',
           children: [
@@ -840,40 +952,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
           ),
         ),
-        const SizedBox(height: 8),
-        Card(
-          child: SwitchListTile(
-            title: const Text('高级模式'),
-            subtitle: const Text('开启后显示段落编辑、智能断段修复、翻译调试记录与数据导出'),
-            value: prefs.advancedMode,
-            onChanged: repo.setAdvancedMode,
-          ),
-        ),
-        if (prefs.advancedMode) ...[
-          const SizedBox(height: 16),
-          _Section(
-            title: '开发与数据导出',
-            children: [
-              const Text(
-                '打包全部本地数据（数据库、书架 EPUB 副本、封面、修订层、分词与基准文件，自动排除本地大模型与词典文件）为单个 ZIP，仅供开发调试使用。',
-              ),
-              const SizedBox(height: 10),
-              FilledButton.icon(
-                onPressed: _exportingData ? null : _exportAllAppData,
-                icon: _exportingData
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.archive_outlined),
-                label: Text(
-                  _exportingData ? '正在打包…' : '导出全部应用数据（ZIP）',
-                ),
-              ),
-            ],
-          ),
-        ],
         const SizedBox(height: 16),
         _Section(
           title: '离线与隐私',

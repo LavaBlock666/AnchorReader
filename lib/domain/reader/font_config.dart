@@ -372,45 +372,91 @@ class AppFontCatalog {
     return lxgwWenKaiFamily;
   }
 
+  /// 判断当前生效的译文字体是否属于衬线类（用于 `字体区别` 模式下调高正体字重以区分楷体斜体）。
+  static bool isSerifTranslationFont(
+    String effectiveTranslationFontId,
+    List<CustomFontEntry> customFonts,
+  ) {
+    if (effectiveTranslationFontId == systemSerifId ||
+        effectiveTranslationFontId == literataId ||
+        effectiveTranslationFontId == ebGaramondId ||
+        effectiveTranslationFontId == zhuqueFangsongId) {
+      return true;
+    }
+    final customId = customIdFromFontId(effectiveTranslationFontId);
+    if (customId != null) {
+      for (final c in customFonts) {
+        if (c.id == customId) {
+          final hay = '${c.displayName} ${c.fileName}'.toLowerCase();
+          return hay.contains('serif') ||
+              hay.contains('宋') ||
+              hay.contains('明') ||
+              hay.contains('song') ||
+              hay.contains('ming') ||
+              hay.contains('garamond') ||
+              hay.contains('literata');
+        }
+      }
+    }
+    return false;
+  }
+
+  static FontWeight _fontWeightFromInt(int raw) {
+    final snapped = ((raw / 100).round() * 100).clamp(100, 900);
+    return switch (snapped) {
+      100 => FontWeight.w100,
+      200 => FontWeight.w200,
+      300 => FontWeight.w300,
+      400 => FontWeight.w400,
+      500 => FontWeight.w500,
+      600 => FontWeight.w600,
+      700 => FontWeight.w700,
+      800 => FontWeight.w800,
+      _ => FontWeight.w900,
+    };
+  }
+
+  /// 在 `字体区别` 模式下且当前生效译文字体为衬线类时，调高非斜体译文正体字重以区分 400 楷体斜体；
+  /// 非衬线字体自动跳过。若 [style] 已显式带有更高字重（如粗体），不会降级。
+  static TextStyle applyTranslationUprightStyle(
+    TextStyle style, {
+    required TranslationItalicMode italicMode,
+    required String effectiveTranslationFontId,
+    required List<CustomFontEntry> customFonts,
+    required int serifUprightFontWeight,
+  }) {
+    if (italicMode != TranslationItalicMode.fontSwitch ||
+        !isSerifTranslationFont(effectiveTranslationFontId, customFonts)) {
+      return style;
+    }
+    final target = _fontWeightFromInt(serifUprightFontWeight.clamp(400, 700));
+    final current = style.fontWeight;
+    if (current != null && current.value > target.value) {
+      return style;
+    }
+    return style.copyWith(fontWeight: target);
+  }
+
   /// 为中文译文中的斜体片段应用用户选定的 [TranslationItalicMode]。
-  /// 仅当处于 `fontSwitch` 模式时，才允许叠加主题强调色或字号/字重微调（P3.3 #28）。
+  /// `fontSwitch` 模式下非粗体斜体固定使用 `w400`，避免继承加粗衬线正体字重导致区分度下降。
   static TextStyle applyTranslationItalicStyle(
     TextStyle style, {
     required TranslationItalicMode italicMode,
     required String effectiveTranslationFontId,
     required List<CustomFontEntry> customFonts,
-    bool italicAccentColor = false,
-    bool italicEmphasisBoost = false,
-    Color? accentColor,
+    bool preserveBoldWeight = false,
   }) {
     if (italicMode == TranslationItalicMode.normal) {
       return style.copyWith(fontStyle: FontStyle.italic);
     }
-    var out = style.copyWith(
+    return style.copyWith(
       fontStyle: FontStyle.normal,
       fontFamily: resolveChineseItalicFontFamily(
         effectiveTranslationFontId,
         customFonts,
       ),
+      fontWeight: preserveBoldWeight ? style.fontWeight : FontWeight.w400,
     );
-    if (italicAccentColor && accentColor != null) {
-      out = out.copyWith(color: accentColor);
-    }
-    if (italicEmphasisBoost) {
-      final baseSize = style.fontSize ?? 16.0;
-      final baseWeight = style.fontWeight;
-      final bumpedWeight = baseWeight == null ||
-              baseWeight.value < FontWeight.w500.value
-          ? FontWeight.w500
-          : (baseWeight.value == FontWeight.w500.value
-              ? FontWeight.w600
-              : baseWeight);
-      out = out.copyWith(
-        fontSize: baseSize * 1.04,
-        fontWeight: bumpedWeight,
-      );
-    }
-    return out;
   }
 }
 

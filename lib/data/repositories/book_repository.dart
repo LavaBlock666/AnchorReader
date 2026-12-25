@@ -84,6 +84,8 @@ class BookRepository {
   static const _quickLookupKey = ReaderPreferences.quickLookupKey;
   static const _suppressShortLinksKey = ReaderPreferences.suppressShortLinksKey;
   static const _advancedModeKey = ReaderPreferences.advancedModeKey;
+  static const _translationDebugButtonKey =
+      ReaderPreferences.translationDebugButtonKey;
   static const _defaultHighlightColorKey =
       ReaderPreferences.defaultHighlightColorKey;
   static const _modelRuntimeConfigKey = ReaderPreferences.modelRuntimeConfigKey;
@@ -917,6 +919,12 @@ class BookRepository {
 
   Future<void> setAdvancedMode(bool value) =>
       _db.setSetting(_advancedModeKey, value ? '1' : '0');
+
+  Future<bool> getTranslationDebugButton() async =>
+      (await _db.setting(_translationDebugButtonKey)) == '1';
+
+  Future<void> setTranslationDebugButton(bool value) =>
+      _db.setSetting(_translationDebugButtonKey, value ? '1' : '0');
 
   Future<bool> getBookParagraphRepair(String bookId) async =>
       (await _db.setting(_paragraphRepairKey(bookId))) == '1';

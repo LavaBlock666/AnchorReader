@@ -152,11 +152,12 @@ void main() {
       expect(find.text('阅读'), findsOneWidget);
       expect(find.text('排版'), findsOneWidget);
       expect(find.text('翻译'), findsOneWidget);
-      expect(find.text('通用'), findsOneWidget);
+      expect(find.text('高级'), findsOneWidget);
 
-      // Tab 0 (阅读): theme, UI font, default highlight color.
+      // Tab 0 (阅读): theme, UI font, default highlight color; lazy-skips unvisited tabs.
       expect(find.text('界面字体'), findsOneWidget);
       expect(find.text('默认高亮颜色'), findsOneWidget);
+      expect(find.text('正文字体'), findsNothing);
 
       // Tab 1 (排版): body font, hyphenation, translation typography/italic.
       await tester.tap(find.text('排版'));
@@ -179,11 +180,11 @@ void main() {
       await tester.tap(find.text('翻译'));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
-        find.text('滑动上下文参考'),
+        find.text('滑动上下文'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('滑动上下文参考'), findsOneWidget);
+      expect(find.text('滑动上下文'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('模型与温控'),
         300,
@@ -203,9 +204,15 @@ void main() {
       );
       expect(find.text('注入预算（硬限制）'), findsOneWidget);
 
-      // Tab 3 (通用): dictionary import, token rules, lookup menu, advanced mode, privacy, licenses.
-      await tester.tap(find.text('通用'));
+      // Tab 3 (高级): advanced mode switch on top, dictionary import, token rules, lookup menu, privacy, licenses.
+      await tester.tap(find.text('高级'));
       await tester.pumpAndSettle();
+      expect(find.text('高级模式'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('词典与查词规则'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('词典与查词规则'), findsOneWidget);
       expect(find.text('导入词典 (.db)'), findsOneWidget);
       await tester.scrollUntilVisible(
@@ -214,11 +221,6 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('查词窗口设置'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('高级模式'),
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
       expect(find.text('高级模式'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('离线与隐私'),

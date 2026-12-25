@@ -12,10 +12,12 @@ class TranslationDebugLogPage extends StatefulWidget {
     super.key,
     required this.debugLog,
     this.initialBlockKey,
+    this.onOpenPromptTemplate,
   });
 
   final TranslationDebugLog debugLog;
   final String? initialBlockKey;
+  final VoidCallback? onOpenPromptTemplate;
 
   @override
   State<TranslationDebugLogPage> createState() =>
@@ -45,6 +47,12 @@ class _TranslationDebugLogPageState extends State<TranslationDebugLogPage> {
       appBar: AppBar(
         title: const Text('翻译调试记录'),
         actions: [
+          if (widget.onOpenPromptTemplate != null)
+            IconButton(
+              tooltip: '自定义 Prompt 模板',
+              icon: const Icon(Icons.tune_rounded),
+              onPressed: widget.onOpenPromptTemplate,
+            ),
           IconButton(
             tooltip: '复制全部 JSON',
             icon: const Icon(Icons.copy_all_rounded),

@@ -323,7 +323,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('通用'));
+      await tester.tap(find.text('高级'));
       await tester.pumpAndSettle();
 
       expect(find.text('查词窗口设置'), findsOneWidget);
@@ -1079,7 +1079,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('通用'));
+      await tester.tap(find.text('高级'));
       await tester.pumpAndSettle();
 
       expect(find.text('导出全部应用数据（ZIP）'), findsNothing);
@@ -1230,7 +1230,11 @@ void main() {
       // Queued paragraph 1 saw paragraph 0's freshly finished translation!
       expect(
         engine.calls[1].user,
-        contains('Paragraph zero arrives at dusk. —— 译文第1段。'),
+        contains('Paragraph zero arrives at dusk.'),
+      );
+      expect(
+        engine.calls[1].user,
+        isNot(contains('译文第1段。')),
       );
 
       // Tuning temperature must NOT invalidate existing cache, while manual query matches exact same cache.

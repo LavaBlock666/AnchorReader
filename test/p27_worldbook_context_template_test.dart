@@ -393,11 +393,13 @@ void main() {
         engine.prompts[0],
         startsWith('【背景信息】\n合集世界观。\n\n单书视角设定。'),
       );
-      expect(engine.prompts[0], contains('Zero sentence. —— 第零句。'));
+      expect(engine.prompts[0], contains('Zero sentence.'));
+      expect(engine.prompts[0], isNot(contains('第零句。')));
 
-      // Sentence 2 must see Sentence 1's newly inferred translation + Zero sentence.
-      expect(engine.prompts[1], contains('Zero sentence. —— 第零句。'));
-      expect(engine.prompts[1], contains('First sentence. —— 译句1。'));
+      // Sentence 2 sees preceding source-only sentences without prior target text.
+      expect(engine.prompts[1], contains('Zero sentence.'));
+      expect(engine.prompts[1], contains('First sentence.'));
+      expect(engine.prompts[1], isNot(contains('译句1。')));
 
       // Disabling worldbook omits it cleanly from prompts.
       await worldbook.setEnabledForBook('book-svc', false);
@@ -574,7 +576,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(worldbookTapped, isTrue);
 
-      await tester.tap(find.text('关闭'));
+      await tester.tap(find.text('滑动上下文'));
       await tester.pumpAndSettle();
       expect(latestOptions.slidingContextEnabled, isFalse);
 
@@ -644,7 +646,7 @@ void main() {
       expect(yMode, lessThan(yContext));
       expect(yContext, lessThan(yThermal));
 
-      await tester.tap(find.text('通用'));
+      await tester.tap(find.text('高级'));
       await tester.pumpAndSettle();
       expect(find.text('词典与查词规则'), findsOneWidget);
 

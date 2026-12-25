@@ -75,8 +75,7 @@ class TranslationTypographyConfig {
     this.paddingPreset = TranslationPaddingPreset.standard,
     this.inheritSourceFormat = true,
     this.italicMode = TranslationItalicMode.normal,
-    this.italicAccentColor = false,
-    this.italicEmphasisBoost = false,
+    this.serifUprightFontWeight = defaultSerifUprightFontWeight,
     this.glossaryHighlightStyle = GlossaryHighlightStyle.tint,
   }) : fontId = fontId ??
             (fontFamily == TranslationFontFamily.system
@@ -88,6 +87,13 @@ class TranslationTypographyConfig {
                         : AppFontCatalog.followBodyId);
 
   static const defaults = TranslationTypographyConfig();
+  static const int minSerifUprightFontWeight = 400;
+  static const int maxSerifUprightFontWeight = 700;
+  static const int defaultSerifUprightFontWeight = 500;
+
+  static int normalizeSerifUprightWeight(int raw) =>
+      ((raw / 100).round() * 100)
+          .clamp(minSerifUprightFontWeight, maxSerifUprightFontWeight);
 
   final String fontId;
   final double fontSizeScale;
@@ -96,8 +102,7 @@ class TranslationTypographyConfig {
   final TranslationPaddingPreset paddingPreset;
   final bool inheritSourceFormat;
   final TranslationItalicMode italicMode;
-  final bool italicAccentColor;
-  final bool italicEmphasisBoost;
+  final int serifUprightFontWeight;
   final GlossaryHighlightStyle glossaryHighlightStyle;
 
   TranslationFontFamily get fontFamily => switch (fontId) {
@@ -183,8 +188,7 @@ class TranslationTypographyConfig {
     TranslationPaddingPreset? paddingPreset,
     bool? inheritSourceFormat,
     TranslationItalicMode? italicMode,
-    bool? italicAccentColor,
-    bool? italicEmphasisBoost,
+    int? serifUprightFontWeight,
     GlossaryHighlightStyle? glossaryHighlightStyle,
   }) {
     final nextFontId = fontId ??
@@ -207,8 +211,9 @@ class TranslationTypographyConfig {
       paddingPreset: paddingPreset ?? this.paddingPreset,
       inheritSourceFormat: inheritSourceFormat ?? this.inheritSourceFormat,
       italicMode: italicMode ?? this.italicMode,
-      italicAccentColor: italicAccentColor ?? this.italicAccentColor,
-      italicEmphasisBoost: italicEmphasisBoost ?? this.italicEmphasisBoost,
+      serifUprightFontWeight: normalizeSerifUprightWeight(
+        serifUprightFontWeight ?? this.serifUprightFontWeight,
+      ),
       glossaryHighlightStyle:
           glossaryHighlightStyle ?? this.glossaryHighlightStyle,
     );
@@ -223,8 +228,7 @@ class TranslationTypographyConfig {
         'paddingPreset': paddingPreset.name,
         'inheritSourceFormat': inheritSourceFormat,
         'italicMode': italicMode.name,
-        'italicAccentColor': italicAccentColor,
-        'italicEmphasisBoost': italicEmphasisBoost,
+        'serifUprightFontWeight': serifUprightFontWeight,
         'glossaryHighlightStyle': glossaryHighlightStyle.name,
       };
 
@@ -261,10 +265,10 @@ class TranslationTypographyConfig {
         inheritSourceFormat:
             json['inheritSourceFormat'] as bool? ?? defaults.inheritSourceFormat,
         italicMode: TranslationItalicMode.fromId(json['italicMode'] as String?),
-        italicAccentColor:
-            json['italicAccentColor'] as bool? ?? defaults.italicAccentColor,
-        italicEmphasisBoost:
-            json['italicEmphasisBoost'] as bool? ?? defaults.italicEmphasisBoost,
+        serifUprightFontWeight: normalizeSerifUprightWeight(
+          (json['serifUprightFontWeight'] as num?)?.toInt() ??
+              defaults.serifUprightFontWeight,
+        ),
         glossaryHighlightStyle: enumValue(
               'glossaryHighlightStyle',
               GlossaryHighlightStyle.values,
@@ -287,8 +291,7 @@ class TranslationTypographyConfig {
         other.paddingPreset == paddingPreset &&
         other.inheritSourceFormat == inheritSourceFormat &&
         other.italicMode == italicMode &&
-        other.italicAccentColor == italicAccentColor &&
-        other.italicEmphasisBoost == italicEmphasisBoost &&
+        other.serifUprightFontWeight == serifUprightFontWeight &&
         other.glossaryHighlightStyle == glossaryHighlightStyle;
   }
 
@@ -301,8 +304,7 @@ class TranslationTypographyConfig {
         paddingPreset,
         inheritSourceFormat,
         italicMode,
-        italicAccentColor,
-        italicEmphasisBoost,
+        serifUprightFontWeight,
         glossaryHighlightStyle,
       );
 }

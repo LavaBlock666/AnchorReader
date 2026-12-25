@@ -127,9 +127,15 @@ class TranslationDebugLog {
   int get length => _buffer.length;
   bool get isEmpty => _buffer.isEmpty;
 
-  /// Returns records newest-first.
-  List<TranslationDebugRecord> get records =>
-      _buffer.toList(growable: false).reversed.toList(growable: false);
+  /// Returns records sorted newest-first by timestamp (tie-broken by id desc).
+  List<TranslationDebugRecord> get records {
+    final list = _buffer.toList(growable: false);
+    list.sort((a, b) {
+      final tsCmp = b.timestamp.compareTo(a.timestamp);
+      return tsCmp != 0 ? tsCmp : b.id.compareTo(a.id);
+    });
+    return list;
+  }
 
   int allocateId() => _nextId++;
 
@@ -142,7 +148,7 @@ class TranslationDebugLog {
     _revision.value++;
   }
 
-  /// Returns records matching [blockKey], newest-first.
+  /// Returns records matching [blockKey], newest-first by timestamp (tie-broken by id desc).
   List<TranslationDebugRecord> recordsForBlock(String blockKey) {
     if (blockKey.isEmpty) return const <TranslationDebugRecord>[];
     final out = <TranslationDebugRecord>[];
@@ -151,7 +157,11 @@ class TranslationDebugLog {
         out.add(record);
       }
     }
-    return out.reversed.toList(growable: false);
+    out.sort((a, b) {
+      final tsCmp = b.timestamp.compareTo(a.timestamp);
+      return tsCmp != 0 ? tsCmp : b.id.compareTo(a.id);
+    });
+    return out;
   }
 
   bool hasRecordsForBlock(String blockKey) {

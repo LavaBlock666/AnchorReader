@@ -14,6 +14,7 @@ import '../../app/theme.dart';
 import '../../core/widgets/app_section_tab_bar.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../core/widgets/fixed_viewport.dart';
+import '../../core/widgets/smooth_scroll_behavior.dart';
 import '../../data/models/shelf_book.dart';
 import '../../data/repositories/book_edit_overlay_store.dart';
 import '../../data/repositories/book_repository.dart';
@@ -30,6 +31,7 @@ import '../../data/repositories/word_favorites_repository.dart';
 import '../favorites/word_note_page.dart';
 import '../settings/custom_theme_editor_page.dart';
 import '../settings/font_picker_widgets.dart';
+import '../settings/prompt_template_editor_page.dart';
 import '../settings/reader_settings_widgets.dart';
 import '../settings/translation_debug_log_page.dart';
 import '../settings/typography_controls.dart';
@@ -152,6 +154,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _quickLookup = true;
   bool _suppressShortLinks = true;
   bool _advancedMode = false;
+  bool _translationDebugButton = false;
+  bool _settingsSheetOpen = false;
   ModelRuntimeConfig _modelRuntimeConfig = ModelRuntimeConfig.defaults;
   bool _paragraphRepairEnabled = false;
   int _paragraphRepairMergedCount = 0;
@@ -376,6 +380,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   _translationTypography.italicMode;
       final linksChanged = prefs.suppressShortLinks != _suppressShortLinks;
       final advChanged = prefs.advancedMode != _advancedMode;
+      final debugBtnChanged =
+          prefs.translationDebugButton != _translationDebugButton;
       final defaultHighlightChanged =
           prefs.defaultHighlightColor != _defaultHighlightColor;
       final runtimeChanged = prefs.modelRuntimeConfig != _modelRuntimeConfig;
@@ -393,6 +399,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           !statusChanged &&
           !linksChanged &&
           !advChanged &&
+          !debugBtnChanged &&
           !defaultHighlightChanged &&
           !runtimeChanged &&
           !optionsChanged &&
@@ -427,6 +434,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _scrollInfoMode = prefs.scrollInfoMode;
         _suppressShortLinks = prefs.suppressShortLinks;
         _advancedMode = prefs.advancedMode;
+        _translationDebugButton = prefs.translationDebugButton;
         _defaultHighlightColor = prefs.defaultHighlightColor;
         _modelRuntimeConfig = prefs.modelRuntimeConfig;
         _translationOptions = prefs.translationOptions;
@@ -558,6 +566,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _keysChannel.setMethodCallHandler(null);
     unawaited(_restoreBrightness());
     _saveThrottle?.cancel();
+    widget.translationService.setAutoTranslationPaused(false);
     widget.translationService.cancelPending(abortActive: true);
     widget.translationService.onReaderExited();
     unawaited(_savePosition());
@@ -911,6 +920,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     ReadingLocator locator, {
     int? tocIndex,
     String? tocTitleOverride,
+    double scrollOriginFraction = 0.0,
   }) {
     _settingsAnchorLocator = null;
     final doc = _doc;
@@ -993,6 +1003,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         ? 0
         : _globalBlockIndex(target, block).clamp(0, _totalBlocks - 1);
     _pendingScrollVerifyAlignment = 0.0;
+    _pendingScrollOriginFraction = scrollOriginFraction.clamp(0.0, 0.85);
     _scrollToLocator(locator.copyWith(chapter: target, block: block));
     _pruneDistantTranslationTasks();
     if (_translationMode) _scheduleQueueRefill();
@@ -2918,7 +2929,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (ctxMode == SlidingContextMode.off) {
       return const <ContextSentenceEntry>[];
     }
-    final includeTarget = ctxMode == SlidingContextMode.sourceAndTarget;
     final doc = _doc;
     if (doc == null ||
         chapterIndex < 0 ||
@@ -2942,12 +2952,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (sourceText.isEmpty) continue;
       scannedBlocks++;
 
-      final prevKey = 'canvas:$chapterIndex:$idx';
-      final cachedTarget =
-          _translations[prevKey] ?? _deferredTranslations[prevKey];
-      final cachedSents =
-          _sentenceTranslations[prevKey] ??
-          _deferredSentenceTranslations[prevKey];
       final fixedSpans = fixedTermSpansForText(sourceText, _bookGlossaryTerms);
       final slices = SentenceSplitter.split(
         sourceText,
@@ -2959,28 +2963,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         for (var s = slices.length - 1;
             s >= 0 && collectedReversed.length < maxSentences;
             s--) {
-          final target = (cachedSents != null && s < cachedSents.length)
-              ? cachedSents[s]
-              : null;
           collectedReversed.add(
-            ContextSentenceEntry(
-              source: slices[s].text,
-              target: (includeTarget && target != null && target.trim().isNotEmpty)
-                  ? target
-                  : null,
-            ),
+            ContextSentenceEntry(source: slices[s].text),
           );
         }
       } else {
         collectedReversed.add(
-          ContextSentenceEntry(
-            source: sourceText,
-            target: (includeTarget &&
-                    cachedTarget != null &&
-                    cachedTarget.trim().isNotEmpty)
-                ? cachedTarget
-                : null,
-          ),
+          ContextSentenceEntry(source: sourceText),
         );
       }
     }
@@ -3937,6 +3926,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         if (mounted) {
           setState(() => _tocOpen = open);
         }
+        _syncAutoTranslationPause();
         if (!open) {
           _modalOpen = false;
           _syncVolumeKeys();
@@ -3965,6 +3955,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             }
           });
         }
+        _syncAutoTranslationPause();
         if (!open) {
           _modalOpen = false;
           _syncVolumeKeys();
@@ -4602,6 +4593,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _suppressShortLinks = prefs.suppressShortLinks;
         _translationTypography = prefs.translationTypography;
         _advancedMode = prefs.advancedMode;
+        _translationDebugButton = prefs.translationDebugButton;
         _defaultHighlightColor = prefs.defaultHighlightColor;
         _modelRuntimeConfig = loadedRuntime;
         _translationOptions = loadedOptions;
@@ -5148,6 +5140,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     } else {
       _settingsAnchorLocator ??= _captureSettingsAnchor();
     }
+    _settingsSheetOpen = true;
+    _syncAutoTranslationPause();
     try {
       await _withToolbarPinned(() => showModalBottomSheet<void>(
         context: context,
@@ -5588,6 +5582,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         ),
       ));
     } finally {
+      _settingsSheetOpen = false;
+      _syncAutoTranslationPause();
       if (_verticalScroll) {
         _settingsAnchorLocator = null;
       }
@@ -6016,12 +6012,44 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _syncBodyHighlight();
   }
 
+  void _syncAutoTranslationPause() {
+    final paused = _tocOpen || _searchDrawerOpen || _settingsSheetOpen;
+    widget.translationService.setAutoTranslationPaused(paused);
+    if (!paused && _translationMode && mounted) {
+      _scheduleQueueRefill();
+    }
+  }
+
+  Future<void> _openPromptTemplateEditorFromReader() async {
+    final modelKey = await widget.translationService.activeModelKey();
+    if (!mounted) return;
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => PromptTemplateEditorPage(
+          initialTemplate:
+              _translationOptions.promptTemplateForModel(modelKey),
+          modelName: modelKey,
+          onSave: (template) async {
+            final next = _translationOptions.withPromptTemplateForModel(
+              modelKey,
+              template,
+            );
+            setState(() => _translationOptions = next);
+            widget.translationService.updateOptionsConfig(next);
+            await widget.repository.setTranslationOptions(next);
+          },
+        ),
+      ),
+    );
+  }
+
   void _applySearchMatchAt(int index) {
     if (index < 0 || index >= _searchMatches.length) return;
     final hit = _searchMatches[index];
     _jumpToLocator(
       ReadingLocator(chapter: hit.chapter, block: hit.block, offset: hit.start),
       tocTitleOverride: hit.chapterTitle,
+      scrollOriginFraction: 0.22,
     );
     final globalOrder =
         _globalBlockIndex(hit.chapter, hit.block) * 256 + hit.cellIndex;
@@ -6588,6 +6616,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         builder: (context, constraints) {
           _lastScrollViewportWidth = constraints.maxWidth;
           _lastScrollViewportHeight = constraints.maxHeight;
+          double verifyAlignment = _pendingScrollVerifyAlignment;
           if (_pendingLocator != null) {
             final locator = _pendingLocator!;
             _chapterIndex = locator.chapter.clamp(0, doc.chapters.length - 1);
@@ -6604,6 +6633,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               constraints.maxHeight,
               originFraction: _pendingScrollOriginFraction,
             );
+            if (_pendingScrollVerifyToken == _jumpToken) {
+              _pendingScrollVerifyAlignment = _jumpAlignment;
+              verifyAlignment = _jumpAlignment;
+            }
             _pendingLocator = null;
             _pendingScrollOriginFraction = 0.0;
           }
@@ -6611,7 +6644,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           final alignment = _jumpAlignment;
           final verifyToken = _pendingScrollVerifyToken;
           final verifyIdx = _pendingScrollVerifyIndex;
-          final verifyAlignment = _pendingScrollVerifyAlignment;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
             _finishEntry();
@@ -6769,7 +6801,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   left: _typography.marginLeft,
                   right: _typography.marginRight,
                 ),
-                physics: _ReaderScrollPhysics(
+                physics: SmoothScrollPhysics(
                   jitterFilter: _scrollJitterFilter,
                   devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
                 ),
@@ -8396,7 +8428,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       fontVariations: _typography.effectiveTextFontVariations,
     );
     if (!_translationTypography.inheritSourceFormat || sourceBlock == null) {
-      return base;
+      return AppFontCatalog.applyTranslationUprightStyle(
+        base,
+        italicMode: _translationTypography.italicMode,
+        effectiveTranslationFontId: _effectiveTranslationFontId,
+        customFonts: _customFonts,
+        serifUprightFontWeight: _translationTypography.serifUprightFontWeight,
+      );
     }
     final inherited = detectWholeBlockStyle(sourceBlock);
     var styled = base.copyWith(
@@ -8411,9 +8449,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         italicMode: _translationTypography.italicMode,
         effectiveTranslationFontId: _effectiveTranslationFontId,
         customFonts: _customFonts,
-        italicAccentColor: _translationTypography.italicAccentColor,
-        italicEmphasisBoost: _translationTypography.italicEmphasisBoost,
-        accentColor: AnchorColors.of(context).brand,
+        preserveBoldWeight: inherited.bold,
+      );
+    } else {
+      styled = AppFontCatalog.applyTranslationUprightStyle(
+        styled,
+        italicMode: _translationTypography.italicMode,
+        effectiveTranslationFontId: _effectiveTranslationFontId,
+        customFonts: _customFonts,
+        serifUprightFontWeight: _translationTypography.serifUprightFontWeight,
       );
     }
     return styled;
@@ -8876,6 +8920,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       sourceSliceEnd: sourceSliceEnd,
     );
     final showDebugButton = _advancedMode &&
+        _translationDebugButton &&
         widget.translationService.debugLog.hasRecordsForBlock(translationKey);
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -8891,8 +8936,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           boldFontWeight: _typography.effectiveBoldFontWeight,
           boldFontVariations: _typography.effectiveBoldFontVariations,
           italicMode: _translationTypography.italicMode,
-          italicAccentColor: _translationTypography.italicAccentColor,
-          italicEmphasisBoost: _translationTypography.italicEmphasisBoost,
           effectiveTranslationFontId: _effectiveTranslationFontId,
           customFonts: _customFonts,
           onTap: () {
@@ -8961,6 +9004,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                           builder: (_) => TranslationDebugLogPage(
                             debugLog: widget.translationService.debugLog,
                             initialBlockKey: translationKey,
+                            onOpenPromptTemplate: () =>
+                                unawaited(_openPromptTemplateEditorFromReader()),
                           ),
                         ),
                       ),
@@ -9163,8 +9208,6 @@ class _TranslationText extends StatefulWidget {
     this.boldFontWeight = FontWeight.bold,
     this.boldFontVariations,
     this.italicMode = TranslationItalicMode.normal,
-    this.italicAccentColor = false,
-    this.italicEmphasisBoost = false,
     this.effectiveTranslationFontId = AppFontCatalog.systemId,
     this.customFonts = const <CustomFontEntry>[],
     this.onTermTap,
@@ -9180,8 +9223,6 @@ class _TranslationText extends StatefulWidget {
   final FontWeight boldFontWeight;
   final List<FontVariation>? boldFontVariations;
   final TranslationItalicMode italicMode;
-  final bool italicAccentColor;
-  final bool italicEmphasisBoost;
   final String effectiveTranslationFontId;
   final List<CustomFontEntry> customFonts;
   final VoidCallback onTap;
@@ -9282,9 +9323,7 @@ class _TranslationTextState extends State<_TranslationText> {
               italicMode: widget.italicMode,
               effectiveTranslationFontId: widget.effectiveTranslationFontId,
               customFonts: widget.customFonts,
-              italicAccentColor: widget.italicAccentColor,
-              italicEmphasisBoost: widget.italicEmphasisBoost,
-              accentColor: widget.brandColor,
+              preserveBoldWeight: seg.flags.bold,
             );
           }
         }
@@ -9438,48 +9477,6 @@ class _RenderTranslationTermTintLayer extends RenderProxyBox {
       }
     }
     super.paint(context, offset);
-  }
-}
-
-
-class _ReaderScrollPhysics extends ClampingScrollPhysics {
-  const _ReaderScrollPhysics({
-    super.parent,
-    this.jitterFilter,
-    this.devicePixelRatio = 1.0,
-  });
-
-  final ScrollJitterFilter? jitterFilter;
-  final double devicePixelRatio;
-
-  @override
-  _ReaderScrollPhysics applyTo(ScrollPhysics? ancestor) {
-    return _ReaderScrollPhysics(
-      parent: buildParent(ancestor),
-      jitterFilter: jitterFilter,
-      devicePixelRatio: devicePixelRatio,
-    );
-  }
-
-  @override
-  double applyPhysicsToUserOffset(ScrollMetrics position, double offset) {
-    final filtered = jitterFilter?.filter(
-          offset,
-          devicePixelRatio: devicePixelRatio,
-        ) ??
-        offset;
-    if (filtered == 0.0) return 0.0;
-    return super.applyPhysicsToUserOffset(position, filtered);
-  }
-
-  @override
-  Simulation? createBallisticSimulation(
-    ScrollMetrics position,
-    double velocity,
-  ) {
-    const maxVelocity = 3600.0;
-    final clamped = velocity.clamp(-maxVelocity, maxVelocity);
-    return super.createBallisticSimulation(position, clamped);
   }
 }
 

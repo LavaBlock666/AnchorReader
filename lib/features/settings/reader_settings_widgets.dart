@@ -741,6 +741,7 @@ class _ReaderTranslationSettingsSectionState
   late double _draftTemperature;
   late double _draftFontSizeScale;
   late double _draftLineHeight;
+  late int _draftSerifUprightWeight;
 
   @override
   void initState() {
@@ -763,6 +764,8 @@ class _ReaderTranslationSettingsSectionState
     );
     _draftFontSizeScale = widget.translationTypography.fontSizeScale;
     _draftLineHeight = widget.translationTypography.lineHeight;
+    _draftSerifUprightWeight =
+        widget.translationTypography.serifUprightFontWeight;
   }
 
   @override
@@ -791,6 +794,8 @@ class _ReaderTranslationSettingsSectionState
     if (oldWidget.translationTypography != widget.translationTypography) {
       _draftFontSizeScale = widget.translationTypography.fontSizeScale;
       _draftLineHeight = widget.translationTypography.lineHeight;
+      _draftSerifUprightWeight =
+          widget.translationTypography.serifUprightFontWeight;
     }
   }
 
@@ -994,13 +999,21 @@ class _ReaderTranslationSettingsSectionState
                   ),
               colors: colors,
             );
+            final uprightPreviewStyle =
+                AppFontCatalog.applyTranslationUprightStyle(
+              previewTextStyle,
+              italicMode: previewConfig.italicMode,
+              effectiveTranslationFontId: effectiveTrFontId,
+              customFonts: widget.customFonts,
+              serifUprightFontWeight: _draftSerifUprightWeight,
+            );
             final indentSpan = buildFirstLineIndentSpan(
               widget.bodyIndentEm.clamp(0.0, 4.0).toDouble(),
               previewFontSize,
             );
             final termStyle = buildGlossaryHighlightTextStyle(
               highlightStyle: previewConfig.glossaryHighlightStyle,
-              baseStyle: previewTextStyle,
+              baseStyle: uprightPreviewStyle,
               brandColor: colors.brand,
               isDark: colors.isDark,
             );
@@ -1009,9 +1022,6 @@ class _ReaderTranslationSettingsSectionState
               italicMode: previewConfig.italicMode,
               effectiveTranslationFontId: effectiveTrFontId,
               customFonts: widget.customFonts,
-              italicAccentColor: previewConfig.italicAccentColor,
-              italicEmphasisBoost: previewConfig.italicEmphasisBoost,
-              accentColor: colors.brand,
             );
             return Container(
               width: double.infinity,
@@ -1023,7 +1033,7 @@ class _ReaderTranslationSettingsSectionState
               ),
               child: Text.rich(
                 TextSpan(
-                  style: previewTextStyle,
+                  style: uprightPreviewStyle,
                   children: [
                     ?indentSpan,
                     const TextSpan(text: '译文样式预览：叫我'),
@@ -1165,43 +1175,22 @@ class _ReaderTranslationSettingsSectionState
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
                   ),
-                  if (widget.translationTypography.italicMode ==
-                      TranslationItalicMode.fontSwitch) ...[
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('斜体叠加主题强调色'),
-                      subtitle: const Text('仅作用于中文译文斜体，不影响英文正文'),
-                      value: widget.translationTypography.italicAccentColor,
-                      onChanged: (value) =>
-                          widget.onTranslationTypographyChanged?.call(
-                        widget.translationTypography.copyWith(
-                          italicAccentColor: value,
-                        ),
-                      ),
-                    ),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('斜体微调字重/字号（+0.04em）'),
-                      subtitle: const Text('提高正体与楷体/仿宋斜体的视觉辨识度'),
-                      value: widget.translationTypography.italicEmphasisBoost,
-                      onChanged: (value) =>
-                          widget.onTranslationTypographyChanged?.call(
-                        widget.translationTypography.copyWith(
-                          italicEmphasisBoost: value,
-                        ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 6),
                   Builder(
                     builder: (context) {
                       final swatchTheme = Theme.of(context);
-                      final swatchColors = AnchorColors.of(context);
                       final effId = widget.translationTypography
                           .resolveEffectiveFontId(
                         bodyFontId: widget.bodyFontId,
                         uiFontId: widget.uiFontId,
                       );
+                      final isSerif = AppFontCatalog.isSerifTranslationFont(
+                        effId,
+                        widget.customFonts,
+                      );
+                      final showWeightSlider = widget.translationTypography
+                                  .italicMode ==
+                              TranslationItalicMode.fontSwitch &&
+                          isSerif;
                       final swatchBase = (swatchTheme.textTheme.bodyMedium ??
                               const TextStyle())
                           .copyWith(
@@ -1216,42 +1205,99 @@ class _ReaderTranslationSettingsSectionState
                               customFonts: widget.customFonts,
                             ),
                           );
+                      final swatchUpright =
+                          AppFontCatalog.applyTranslationUprightStyle(
+                        swatchBase,
+                        italicMode: widget.translationTypography.italicMode,
+                        effectiveTranslationFontId: effId,
+                        customFonts: widget.customFonts,
+                        serifUprightFontWeight: _draftSerifUprightWeight,
+                      );
                       final swatchItalic =
                           AppFontCatalog.applyTranslationItalicStyle(
                         swatchBase,
                         italicMode: widget.translationTypography.italicMode,
                         effectiveTranslationFontId: effId,
                         customFonts: widget.customFonts,
-                        italicAccentColor:
-                            widget.translationTypography.italicAccentColor,
-                        italicEmphasisBoost:
-                            widget.translationTypography.italicEmphasisBoost,
-                        accentColor: swatchColors.brand,
                       );
-                      return Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: swatchTheme.colorScheme.surfaceContainerHighest
-                              .withValues(alpha: 0.45),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text.rich(
-                          TextSpan(
-                            style: swatchBase,
-                            children: [
-                              const TextSpan(text: '对照样张：正体叙述，'),
-                              TextSpan(
-                                text: '斜体强调或内心独白',
-                                style: swatchItalic,
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (showWeightSlider) ...[
+                            const SizedBox(height: 6),
+                            Text('衬线译文正体字重：$_draftSerifUprightWeight'),
+                            Slider(
+                              value: _draftSerifUprightWeight.toDouble().clamp(
+                                    TranslationTypographyConfig
+                                        .minSerifUprightFontWeight
+                                        .toDouble(),
+                                    TranslationTypographyConfig
+                                        .maxSerifUprightFontWeight
+                                        .toDouble(),
+                                  ),
+                              min: TranslationTypographyConfig
+                                  .minSerifUprightFontWeight
+                                  .toDouble(),
+                              max: TranslationTypographyConfig
+                                  .maxSerifUprightFontWeight
+                                  .toDouble(),
+                              divisions: 3,
+                              onChanged: (value) => setState(
+                                () => _draftSerifUprightWeight =
+                                    TranslationTypographyConfig
+                                        .normalizeSerifUprightWeight(
+                                  value.round(),
+                                ),
                               ),
-                              const TextSpan(text: '。'),
-                            ],
+                              onChangeEnd: (value) {
+                                final snapped = TranslationTypographyConfig
+                                    .normalizeSerifUprightWeight(value.round());
+                                setState(
+                                  () => _draftSerifUprightWeight = snapped,
+                                );
+                                widget.onTranslationTypographyChanged?.call(
+                                  widget.translationTypography.copyWith(
+                                    serifUprightFontWeight: snapped,
+                                  ),
+                                );
+                              },
+                            ),
+                            Text(
+                              '调高衬线译文非斜体正体字重，以区分楷体斜体（非衬线字体自动跳过）',
+                              style: swatchTheme.textTheme.bodySmall?.copyWith(
+                                color:
+                                    swatchTheme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 6),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: swatchTheme
+                                  .colorScheme.surfaceContainerHighest
+                                  .withValues(alpha: 0.45),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text.rich(
+                              TextSpan(
+                                style: swatchUpright,
+                                children: [
+                                  const TextSpan(text: '对照样张：正体叙述，'),
+                                  TextSpan(
+                                    text: '斜体强调或内心独白',
+                                    style: swatchItalic,
+                                  ),
+                                  const TextSpan(text: '。'),
+                                ],
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       );
                     },
                   ),
@@ -1391,30 +1437,17 @@ class _ReaderTranslationSettingsSectionState
                 widget.translationOptions.copyWith(injectTermNotes: value),
               ),
             ),
-            const SizedBox(height: 6),
-            const Text('滑动上下文参考'),
-            const SizedBox(height: 6),
-            CompactOptionRow<SlidingContextMode>(
-              items: [
-                for (final mode in SlidingContextMode.values)
-                  CompactOptionItem<SlidingContextMode>(
-                    value: mode,
-                    label: mode.label,
-                  ),
-              ],
-              selectedValue: widget.translationOptions.slidingContextMode,
-              onSelected: (mode) => widget.onTranslationOptionsChanged!(
-                widget.translationOptions.copyWith(slidingContextMode: mode),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('滑动上下文'),
+              subtitle: const Text('注入前几句原文辅助指代与连贯，避免上文错译污染'),
+              value: widget.translationOptions.slidingContextEnabled,
+              onChanged: (value) => widget.onTranslationOptionsChanged!(
+                widget.translationOptions.copyWith(
+                  slidingContextEnabled: value,
+                ),
               ),
             ),
-            const SizedBox(height: 4),
-            Text(
-              widget.translationOptions.slidingContextMode.description,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-            ),
-            const SizedBox(height: 4),
             if (widget.translationOptions.slidingContextEnabled) ...[
               Text('注入前文句数：$_draftContextSentences 句'),
               Slider(

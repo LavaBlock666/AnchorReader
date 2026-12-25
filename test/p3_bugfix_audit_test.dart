@@ -266,7 +266,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
-      for (final tab in const ['排版', '翻译', '通用', '阅读']) {
+      for (final tab in const ['排版', '翻译', '高级', '阅读']) {
         await tester.tap(find.text(tab).first);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: 'overflow on tab $tab');

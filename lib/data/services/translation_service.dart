@@ -121,7 +121,10 @@ class TranslationService {
 
   int _activeReaderCount = 0;
   Timer? _idleUnloadTimer;
+  Timer? _scrollResumeTimer;
   bool _appBackgrounded = false;
+  bool _autoTranslationPaused = false;
+  bool _uiScrolling = false;
   DateTime? _lastInferenceEndedAt;
   ThermalSnapshot? _cachedThermal;
   DateTime? _cachedThermalAt;
@@ -130,6 +133,8 @@ class TranslationService {
   ModelRuntimeConfig get runtimeConfig => _runtimeConfig;
   TranslationOptionsConfig get optionsConfig => _optionsConfig;
   bool get isAppBackgrounded => _appBackgrounded;
+  bool get isAutoTranslationPaused => _autoTranslationPaused;
+  bool get isUiScrolling => _uiScrolling;
   LlamaTranslationEngine get engine => _engine;
   TranslationDebugLog get debugLog => _debugLog;
   ValueListenable<LlamaEngineStatus> get engineStatusListenable =>
@@ -210,6 +215,54 @@ class TranslationService {
             !manual,
       );
     }
+  }
+
+  /// Pauses automatic background prefetch translation (e.g. when the user
+  /// opens a drawer/settings sheet or leaves the reading canvas) while still
+  /// allowing manual user-triggered translation requests.
+  void setAutoTranslationPaused(bool paused) {
+    if (_autoTranslationPaused == paused) return;
+    _autoTranslationPaused = paused;
+    if (paused) {
+      _queue.cancelWhere(
+        ({required String? key, required bool manual, required bool isActive}) =>
+            !manual,
+      );
+    }
+  }
+
+  /// Hints that a vertical scrollable somewhere in the app is actively moving.
+  /// Automatic inference waits briefly (up to 600ms) so native C++ threads do
+  /// not starve Flutter's UI/raster threads during gestures and flings.
+  void setUiScrolling(bool scrolling) {
+    _scrollResumeTimer?.cancel();
+    _scrollResumeTimer = null;
+    if (scrolling) {
+      _uiScrolling = true;
+    } else {
+      _scrollResumeTimer = Timer(const Duration(milliseconds: 160), () {
+        _scrollResumeTimer = null;
+        _uiScrolling = false;
+      });
+    }
+  }
+
+  Future<void> _yieldIfUiScrolling(bool Function() isCancelled) async {
+    if (!_uiScrolling) return;
+    final custom = _customSleeper;
+    var waitedMs = 0;
+    const stepMs = 80;
+    const maxWaitMs = 600;
+    while (_uiScrolling && waitedMs < maxWaitMs) {
+      if (isCancelled()) throw const TranslationCancelled();
+      if (custom != null) {
+        await custom(const Duration(milliseconds: stepMs));
+      } else {
+        await Future<void>.delayed(const Duration(milliseconds: stepMs));
+      }
+      waitedMs += stepMs;
+    }
+    if (isCancelled()) throw const TranslationCancelled();
   }
 
   Future<File> loadModelNow({
@@ -494,8 +547,6 @@ class TranslationService {
     }
 
     final ctxMode = _optionsConfig.slidingContextMode;
-    final includeContextTarget =
-        ctxMode == SlidingContextMode.sourceAndTarget;
     final maxCtx = ctxMode != SlidingContextMode.off
         ? _optionsConfig.slidingContextSentences.clamp(
             TranslationOptionsConfig.minSlidingContextSentences,
@@ -503,9 +554,7 @@ class TranslationService {
           )
         : 0;
     ContextSentenceEntry projectContext(ContextSentenceEntry entry) =>
-        includeContextTarget
-            ? entry
-            : ContextSentenceEntry(source: entry.source);
+        ContextSentenceEntry(source: entry.source);
     final rawBlockSeed =
         precedingContextProvider?.call() ?? precedingContext;
     final projectedSeed = [
@@ -953,8 +1002,6 @@ class TranslationService {
     }
 
     final ctxMode = _optionsConfig.slidingContextMode;
-    final includeContextTarget =
-        ctxMode == SlidingContextMode.sourceAndTarget;
     final maxCtx = ctxMode != SlidingContextMode.off
         ? _optionsConfig.slidingContextSentences.clamp(
             TranslationOptionsConfig.minSlidingContextSentences,
@@ -962,9 +1009,7 @@ class TranslationService {
           )
         : 0;
     ContextSentenceEntry projectContext(ContextSentenceEntry entry) =>
-        includeContextTarget
-            ? entry
-            : ContextSentenceEntry(source: entry.source);
+        ContextSentenceEntry(source: entry.source);
     final resolvedPreceding =
         precedingContextProvider?.call() ?? precedingContext;
     final rollingContext = <ContextSentenceEntry>[
@@ -1240,8 +1285,11 @@ class TranslationService {
         }
       }
 
-      if (!manual && _appBackgrounded) {
+      if (!manual && (_appBackgrounded || _autoTranslationPaused)) {
         throw const TranslationCancelled();
+      }
+      if (!manual) {
+        await _yieldIfUiScrolling(isCancelled);
       }
       if (_runtimeConfig.loadPolicy == ModelLoadPolicy.manual && !isModelLoaded) {
         if (!manual) throw const TranslationCancelled();
@@ -1608,6 +1656,9 @@ class TranslationService {
   Future<void> dispose() async {
     _idleUnloadTimer?.cancel();
     _idleUnloadTimer = null;
+    _scrollResumeTimer?.cancel();
+    _scrollResumeTimer = null;
+    _uiScrolling = false;
     await _engine.dispose();
     if (_ownsDebugLog) {
       _debugLog.dispose();

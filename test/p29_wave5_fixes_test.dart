@@ -210,7 +210,8 @@ void main() {
       expect(single, isNotNull);
       expect(single!.sentenceTargets, ['第一句初译。', '第二句重译版。']);
       expect(single.targetText, '第一句初译。第二句重译版。');
-      expect(engine.prompts.last, contains('First sentence ends here. —— 第一句初译。'));
+      expect(engine.prompts.last, contains('First sentence ends here.'));
+      expect(engine.prompts.last, isNot(contains('第一句初译。')));
 
       // Re-reading without force hits the updated SQLite cache row.
       final promptCountBefore = engine.prompts.length;

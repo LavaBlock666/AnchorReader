@@ -6,13 +6,12 @@ import 'sentence_splitter.dart';
 import 'translation_style.dart';
 import 'worldbook_config.dart';
 
-/// 滑动上下文注入策略（P3.3 #2/#12）：
-/// - `sourceOnly`（新默认）：仅注入前文原文，防止上文错译连锁污染下文；
-/// - `sourceAndTarget`：注入前文原文与已有译文对照；
+/// 滑动上下文注入策略（P3.3 / 后续精简为仅原文开关）：
+/// - `sourceOnly`（开启时唯一模式）：仅注入前文原文，防止上文错译连锁污染下文；
 /// - `off`：关闭滑动上下文。
 enum SlidingContextMode {
   sourceOnly('source_only', '仅原文', '只注入前几句原文，避免上文错译连锁污染下文'),
-  sourceAndTarget('source_and_target', '原文 + 译文', '同时注入前文原文与已有译文对照辅助一致性'),
+  sourceAndTarget('source_and_target', '仅原文', '已统一为仅注入原文（兼容旧配置）'),
   off('off', '关闭', '不注入滑动前文上下文');
 
   const SlidingContextMode(this.id, this.label, this.description);
@@ -24,8 +23,15 @@ enum SlidingContextMode {
   static SlidingContextMode fromId(String? raw, {bool? legacyEnabled}) {
     if (raw != null && raw.trim().isNotEmpty) {
       final clean = raw.trim();
-      for (final mode in values) {
-        if (mode.id == clean || mode.name == clean) return mode;
+      if (clean == off.id || clean == off.name) {
+        return SlidingContextMode.off;
+      }
+      // Legacy `source_and_target` is unconditionally migrated to `sourceOnly`.
+      if (clean == sourceOnly.id ||
+          clean == sourceOnly.name ||
+          clean == sourceAndTarget.id ||
+          clean == sourceAndTarget.name) {
+        return SlidingContextMode.sourceOnly;
       }
     }
     if (legacyEnabled == false) return SlidingContextMode.off;
@@ -57,10 +63,11 @@ class TranslationOptionsConfig {
     this.temperature = defaultTemperature,
     this.customPromptTemplate = '',
     this.modelPromptTemplates = const <String, String>{},
-  }) : slidingContextMode = slidingContextMode ??
-            (slidingContextEnabled == false
+  }) : slidingContextMode =
+            (slidingContextMode == SlidingContextMode.off ||
+                    (slidingContextMode == null && slidingContextEnabled == false))
                 ? SlidingContextMode.off
-                : SlidingContextMode.sourceOnly);
+                : SlidingContextMode.sourceOnly;
 
   static const defaults = TranslationOptionsConfig();
   static const defaultModelKey = 'Hy-MT3-1.8B-Q8_0.gguf';
