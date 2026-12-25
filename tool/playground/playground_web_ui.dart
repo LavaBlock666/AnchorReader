@@ -225,6 +225,7 @@ String buildPlaygroundHtml() {
   </select>
   <button id="btnLoadPreset">载入预设</button>
   <span class="spacer"></span>
+  <button id="btnImportXlsx">导入 XLSX 术语库</button>
   <button id="btnImportDebug">导入 App 调试 JSON</button>
   <button id="btnExportApp">导出 App 配置 JSON</button>
   <button id="btnSaveLocal">存到本地目录</button>
@@ -380,6 +381,9 @@ String buildPlaygroundHtml() {
       <div class="card-body">
         <div class="row">
           <button type="button" id="btnAddGlossary">+ 新增术语</button>
+          <button type="button" id="btnImportXlsxCard">导入 XLSX</button>
+          <label class="check"><input id="xlsxMergeMode" type="checkbox" /> 合并到现有术语</label>
+          <label class="check"><input id="xlsxApplyExtras" type="checkbox" checked /> 同步表2世界书/偏好</label>
           <span class="muted">样例若自带 glossaryOverride，会优先用样例自己的术语</span>
         </div>
         <div style="overflow:auto">
@@ -412,8 +416,9 @@ String buildPlaygroundHtml() {
             <input id="caseLabel" type="text" />
           </label>
           <div class="row" style="padding-top:16px">
-            <label class="check"><input id="caseItalic" type="checkbox" /> 含 &lt;i&gt; 斜体</label>
-            <label class="check"><input id="caseBold" type="checkbox" /> 含 &lt;b&gt; 粗体</label>
+            <label class="check"><input id="caseItalic" type="checkbox" /> 含 「」 斜体</label>
+            <label class="check"><input id="caseBold" type="checkbox" /> 含 『』 粗体</label>
+            <label class="check"><input id="caseInvertItalic" type="checkbox" /> 反相斜体</label>
           </div>
         </div>
         <label class="field">待译原文 (source)
@@ -471,6 +476,7 @@ String buildPlaygroundHtml() {
   </div>
 </div>
 
+<input id="xlsxFileInput" type="file" accept=".xlsx" style="display:none" />
 <div id="toast"></div>
 
 <script>
@@ -615,6 +621,7 @@ function syncActiveCaseFromEditor() {
   c.source = el('caseSource').value;
   c.expectItalic = el('caseItalic').checked;
   c.expectBold = el('caseBold').checked;
+  c.invertItalic = el('caseInvertItalic').checked;
   c.contextEntries = el('caseContext').value
     .split('\\n')
     .map(s => s.trim())
@@ -668,7 +675,7 @@ function renderGlossary() {
   (state.glossary || []).forEach((g, idx) => {
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td><input type="text" data-k="source" value="\${esc(g.source)}" /></td>
+      <td><input type="text" data-k="source" value="\${esc(g.source)}" title="别名: \${esc((g.sourceAliases || []).join(', '))}" /></td>
       <td><input type="text" data-k="target" value="\${esc(g.target)}" /></td>
       <td><select data-k="mode">
         <option value="fixed" \${g.mode !== 'guidance' ? 'selected' : ''}>固定</option>
@@ -711,6 +718,7 @@ function renderCases() {
     if (c.glossaryOverride) tags.push('独立术语');
     if (c.preferencesOverride) tags.push('独立偏好');
     if (c.guidanceHeaderOverride) tags.push('自定义建议头');
+    if (c.invertItalic) tags.push('反相斜体');
     if (c.contextSizeOverride) tags.push('ctx=' + c.contextSizeOverride);
     div.innerHTML = `
       <div class="row" style="justify-content:space-between">
@@ -732,6 +740,7 @@ function renderCases() {
     el('caseSource').value = c.source || '';
     el('caseItalic').checked = !!c.expectItalic;
     el('caseBold').checked = !!c.expectBold;
+    el('caseInvertItalic').checked = !!c.invertItalic;
     el('caseContext').value = (c.contextEntries || []).map(e => e.source).join('\\n');
   }
 }
@@ -942,6 +951,41 @@ async function init() {
     const r = await api('/api/unload', {});
     updateStatusBadge(r.engine || {});
     toast('模型已卸载');
+  };
+
+  const triggerXlsxPicker = () => el('xlsxFileInput').click();
+  el('btnImportXlsx').onclick = triggerXlsxPicker;
+  el('btnImportXlsxCard').onclick = triggerXlsxPicker;
+  el('xlsxFileInput').onchange = async (ev) => {
+    const file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      const base64 = btoa(bin);
+      const merge = el('xlsxMergeMode').checked;
+      const applyExtras = el('xlsxApplyExtras').checked;
+      const r = await api('/api/import_xlsx', {
+        base64,
+        mode: merge ? 'merge' : 'replace',
+        currentGlossary: state.glossary || []
+      });
+      state.glossary = r.glossary || [];
+      if (applyExtras && r.hasExtras) {
+        if (r.worldbook) state.worldbook = r.worldbook;
+        if ((r.preferences || []).length) state.preferences = r.preferences;
+      }
+      applyStateToUi();
+      collectFromUi();
+      const warnSuffix = (r.warnings || []).length ? '，警告: ' + r.warnings.length : '';
+      toast('已导入 XLSX 术语 ' + r.importedCount + ' 条（当前共 ' + state.glossary.length + ' 条）' + warnSuffix);
+    } catch (e) {
+      toast('XLSX 导入失败：' + e.message);
+    } finally {
+      ev.target.value = '';
+    }
   };
 
   el('btnImportDebug').onclick = () => openModal(

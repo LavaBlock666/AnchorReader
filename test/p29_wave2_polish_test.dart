@@ -342,7 +342,7 @@ void main() {
       expect(withPrefsAndStyle.user, contains('1、注意翻译的风格要严格符合【自然口语】'));
       expect(withPrefsAndStyle.user, contains('2、人物对话自然口语化'));
       expect(withPrefsAndStyle.user, contains('3、英文习语尽量意译'));
-      expect(withPrefsAndStyle.user, contains('4、原文中的<i></i>标签为格式分隔符'));
+      expect(withPrefsAndStyle.user, contains('4、原文中的「」为格式分隔符'));
       expect(withPrefsAndStyle.user, contains('5、将【待翻译文本】翻译为中文'));
       expect(withPrefsAndStyle.user, contains('【待翻译文本】\n“Move <i>fast</i>,” he muttered.'));
       // Verify 【待翻译文本】 appears before post-source 【翻译任务】.

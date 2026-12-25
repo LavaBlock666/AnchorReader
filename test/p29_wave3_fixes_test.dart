@@ -124,7 +124,15 @@ void main() {
           EpubInline(text: 'did I get here?', italic: true),
         ],
       );
-      expect(tagged.taggedText, 'Warmth. <i>How did I get here?</i>');
+      expect(tagged.invertItalic, isTrue);
+      expect(tagged.taggedText, '「Warmth.」 How did I get here?');
+      final decodedWarmth = validateAndNormalizeInlineTags(
+        translated: '「暖意。」我怎么会来到这里？',
+        expectItalic: true,
+        expectBold: false,
+        invertItalic: true,
+      );
+      expect(decodedWarmth.text, '暖意。<i>我怎么会来到这里？</i>');
 
       // 3. TranslationPostprocessor strips stray spaces around <i>/<b> and Chinese punct.
       final post = TranslationPostprocessor();

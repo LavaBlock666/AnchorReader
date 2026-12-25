@@ -57,6 +57,7 @@ class TranslationPostprocessor {
     required Map<String, List<String>> variantsByTerm,
     bool expectItalicTags = false,
     bool expectBoldTags = false,
+    bool invertItalic = false,
     QuoteContinuationPosition quotePosition = QuoteContinuationPosition.none,
   }) {
     var text = _clean(translated);
@@ -116,6 +117,7 @@ class TranslationPostprocessor {
       translated: text,
       expectItalic: expectItalicTags,
       expectBold: expectBoldTags,
+      invertItalic: invertItalic,
     );
     text = _cleanChineseInlineSpacing(tagCheck.text);
 

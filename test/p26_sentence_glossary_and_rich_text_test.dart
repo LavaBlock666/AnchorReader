@@ -248,7 +248,7 @@ void main() {
       );
       expect(
         pTagged.user,
-        contains('原文中的<i></i>标签为格式分隔符，你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。'),
+        contains('原文中的「」为格式分隔符，你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。'),
       );
     });
   });
@@ -266,6 +266,7 @@ void main() {
         inlines: wholeSentence.inlines,
       );
       expect(wholeRes.hasItalicTags, isFalse);
+      expect(wholeRes.invertItalic, isFalse);
       expect(wholeRes.taggedText, 'I must stay calm.');
 
       // Drop-cap bold + partial italic + bold word
@@ -292,10 +293,122 @@ void main() {
       );
       expect(partialRes.hasItalicTags, isTrue);
       expect(partialRes.hasBoldTags, isTrue);
+      expect(partialRes.invertItalic, isFalse);
       expect(
         partialRes.taggedText,
-        'She <i>really</i> must warn <b>StarClan</b> now.',
+        'She 「really」 must warn 『StarClan』 now.',
       );
+    });
+
+    test('injectInlineFormatTags uses single-token corner brackets, collision guard, and inverted-italic folding', () {
+      // 1. Mostly italic sentence with one upright emphasis word -> invert to 1 pair
+      final inverted = injectInlineFormatTags(
+        text: 'I never wanted to hurt you!',
+        inlines: const [
+          EpubInline(text: 'I ', italic: true),
+          EpubInline(text: 'never'),
+          EpubInline(text: ' wanted to hurt you!', italic: true),
+        ],
+      );
+      expect(inverted.hasItalicTags, isTrue);
+      expect(inverted.invertItalic, isTrue);
+      expect(inverted.taggedText, 'I 「never」 wanted to hurt you!');
+
+      // Decode wire response & reconstruct inverted canonical <i>...</i>
+      final decodedInverted = validateAndNormalizeInlineTags(
+        translated: '我「从未」想过伤害你！',
+        expectItalic: true,
+        expectBold: false,
+        invertItalic: true,
+      );
+      expect(decodedInverted.valid, isTrue);
+      expect(decodedInverted.text, '<i>我</i>从未<i>想过伤害你！</i>');
+
+      // Rich layout must keep 从未 upright even when source block is mostly italic
+      final invLayout = buildTranslationRichLayout(
+        rawTranslationText: decodedInverted.text,
+        sourceBlock: const EpubBlock(
+          type: EpubBlockType.paragraph,
+          text: 'I never wanted to hurt you!',
+          inlines: [
+            EpubInline(text: 'I ', italic: true),
+            EpubInline(text: 'never'),
+            EpubInline(text: ' wanted to hurt you!', italic: true),
+          ],
+        ),
+        sourceSliceStart: 0,
+        sourceSliceEnd: 'I never wanted to hurt you!'.length,
+      );
+      expect(invLayout.plainText, '我从未想过伤害你！');
+      final neverSeg = invLayout.segments.firstWhere(
+        (s) => invLayout.plainText.substring(s.start, s.end) == '从未',
+      );
+      expect(neverSeg.flags.italic, isFalse);
+      final leadSeg = invLayout.segments.firstWhere(
+        (s) => invLayout.plainText.substring(s.start, s.end) == '我',
+      );
+      expect(leadSeg.flags.italic, isTrue);
+
+      // 2. Edge-start upright word in mostly italic sentence
+      final edgeStart = injectInlineFormatTags(
+        text: 'Never had she seen such a storm before!',
+        inlines: const [
+          EpubInline(text: 'Never'),
+          EpubInline(text: ' had she seen such a storm before!', italic: true),
+        ],
+      );
+      expect(edgeStart.invertItalic, isTrue);
+      expect(edgeStart.taggedText, '「Never」 had she seen such a storm before!');
+      final decodedEdge = validateAndNormalizeInlineTags(
+        translated: '「绝不」会这样！',
+        expectItalic: true,
+        expectBold: false,
+        invertItalic: true,
+      );
+      expect(decodedEdge.text, '绝不<i>会这样！</i>');
+
+      // 3. Balanced/mixed sentence does NOT invert
+      final mixed = injectInlineFormatTags(
+        text: 'She paused. How did I get here?',
+        inlines: const [
+          EpubInline(text: 'She paused. '),
+          EpubInline(text: 'How did I get here?', italic: true),
+        ],
+      );
+      expect(mixed.invertItalic, isFalse);
+      expect(mixed.taggedText, 'She paused. 「How did I get here?」');
+
+      // 4. Inverted fallback when model drops markers -> whole sentence italic
+      final dropped = validateAndNormalizeInlineTags(
+        translated: '我从未想过伤害你！',
+        expectItalic: true,
+        expectBold: false,
+        invertItalic: true,
+      );
+      expect(dropped.valid, isFalse);
+      expect(dropped.hadTags, isTrue);
+      expect(dropped.text, '<i>我从未想过伤害你！</i>');
+
+      // 5. Collision guard when source already contains corner brackets
+      final collided = injectInlineFormatTags(
+        text: 'She read 「really」 aloud.',
+        inlines: const [
+          EpubInline(text: 'She read '),
+          EpubInline(text: '「really」', italic: true),
+          EpubInline(text: ' aloud.'),
+        ],
+      );
+      expect(collided.hasItalicTags, isFalse);
+      expect(collided.taggedText, 'She read 「really」 aloud.');
+
+      // 6. Nested bold + italic wire markers round-trip to canonical <b><i>
+      final nested = validateAndNormalizeInlineTags(
+        translated: '『「重要」』提醒',
+        expectItalic: true,
+        expectBold: true,
+      );
+      expect(nested.valid, isTrue);
+      expect(nested.text, '<b><i>重要</i></b>提醒');
     });
 
     test('postprocessor & validator strip malformed/hallucinated tags and echoed wrapper lines', () {

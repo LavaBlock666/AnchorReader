@@ -2,16 +2,20 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:anchor_reader/domain/glossary/glossary_term.dart';
+import 'package:anchor_reader/domain/glossary/glossary_xlsx_codec.dart';
 import 'package:anchor_reader/domain/glossary/term_matcher.dart';
 import 'package:anchor_reader/domain/glossary/term_type.dart';
+import 'package:anchor_reader/domain/translation/inline_format_tags.dart';
 import 'package:anchor_reader/domain/translation/model_runtime_config.dart';
 import 'package:anchor_reader/domain/translation/prompt_budget.dart';
 import 'package:anchor_reader/domain/translation/prompt_builder.dart';
 import 'package:anchor_reader/domain/translation/translation_options_config.dart';
 import 'package:anchor_reader/domain/translation/translation_postprocessor.dart';
 import 'package:anchor_reader/domain/translation/translation_style.dart';
+import 'package:anchor_reader/domain/translation/worldbook_config.dart';
 import 'package:llamadart/llamadart.dart';
 import 'package:path/path.dart' as p;
 
@@ -104,6 +108,7 @@ class PlaygroundGlossaryEntry {
     this.priority = 10,
     this.active = true,
     this.caseSensitive = false,
+    this.sourceAliases = const <String>[],
     this.variants = const <String>[],
   });
 
@@ -118,6 +123,7 @@ class PlaygroundGlossaryEntry {
   final int priority;
   final bool active;
   final bool caseSensitive;
+  final List<String> sourceAliases;
   final List<String> variants;
 
   GlossaryTerm toGlossaryTerm({String bookId = 'playground'}) {
@@ -138,6 +144,7 @@ class PlaygroundGlossaryEntry {
       attributes: attributes,
       createdAt: now,
       updatedAt: now,
+      sourceAliases: sourceAliases,
       variants: variants,
     );
   }
@@ -154,6 +161,7 @@ class PlaygroundGlossaryEntry {
     'priority': priority,
     'active': active,
     'caseSensitive': caseSensitive,
+    'sourceAliases': sourceAliases,
     'variants': variants,
   };
 
@@ -174,6 +182,13 @@ class PlaygroundGlossaryEntry {
         if (k.isNotEmpty && v.isNotEmpty) attrs[k] = v;
       }
     }
+    final rawAliases = raw['sourceAliases'];
+    final sourceAliases = rawAliases is List
+        ? rawAliases
+              .map((e) => '$e'.trim())
+              .where((e) => e.isNotEmpty)
+              .toList(growable: false)
+        : const <String>[];
     final rawVariants = raw['variants'];
     final variants = rawVariants is List
         ? rawVariants
@@ -201,6 +216,7 @@ class PlaygroundGlossaryEntry {
       priority: (raw['priority'] as num?)?.toInt() ?? 10,
       active: raw['active'] != false,
       caseSensitive: raw['caseSensitive'] == true,
+      sourceAliases: sourceAliases,
       variants: variants,
     );
   }
@@ -216,6 +232,7 @@ class PlaygroundCase {
     this.rawPromptOverride,
     this.expectItalic = false,
     this.expectBold = false,
+    this.invertItalic = false,
     this.preferencesOverride,
     this.glossaryOverride,
     this.customPromptTemplateOverride,
@@ -236,6 +253,7 @@ class PlaygroundCase {
   final String? rawPromptOverride;
   final bool expectItalic;
   final bool expectBold;
+  final bool invertItalic;
   final List<String>? preferencesOverride;
   final List<PlaygroundGlossaryEntry>? glossaryOverride;
   final String? customPromptTemplateOverride;
@@ -263,6 +281,7 @@ class PlaygroundCase {
     if (rawPromptOverride != null) 'rawPromptOverride': rawPromptOverride,
     'expectItalic': expectItalic,
     'expectBold': expectBold,
+    'invertItalic': invertItalic,
     if (preferencesOverride != null) 'preferencesOverride': preferencesOverride,
     if (glossaryOverride != null)
       'glossaryOverride': [for (final g in glossaryOverride!) g.toJson()],
@@ -316,6 +335,7 @@ class PlaygroundCase {
       rawPromptOverride: raw['rawPromptOverride'] as String?,
       expectItalic: raw['expectItalic'] == true,
       expectBold: raw['expectBold'] == true,
+      invertItalic: raw['invertItalic'] == true,
       preferencesOverride: prefsOverride,
       glossaryOverride: glossaryOverride,
       customPromptTemplateOverride:
@@ -550,8 +570,16 @@ PlaygroundSessionConfig importFromAppDebugJson(String rawJson) {
     }
   }
 
-  final hasItalic = taggedSource.contains('<i>') || taggedSource.contains('<I>');
-  final hasBold = taggedSource.contains('<b>') || taggedSource.contains('<B>');
+  final hasItalic =
+      taggedSource.contains(inlineItalicWireOpen) ||
+      taggedSource.contains(inlineItalicWireClose) ||
+      taggedSource.contains('<i>') ||
+      taggedSource.contains('<I>');
+  final hasBold =
+      taggedSource.contains(inlineBoldWireOpen) ||
+      taggedSource.contains(inlineBoldWireClose) ||
+      taggedSource.contains('<b>') ||
+      taggedSource.contains('<B>');
 
   final blockKey = (decoded['blockKey'] as String?) ?? 'debug_import';
   final id = decoded['id'] ?? '';
@@ -591,6 +619,108 @@ PlaygroundSessionConfig importFromAppDebugJson(String rawJson) {
       ),
     ],
   );
+}
+
+/// Parsed result from an AnchorReader-format `.xlsx` glossary workbook.
+class PlaygroundXlsxImportResult {
+  const PlaygroundXlsxImportResult({
+    required this.entries,
+    required this.worldbook,
+    required this.preferences,
+    required this.hasExtras,
+    required this.skippedLines,
+    required this.warnings,
+  });
+
+  final List<PlaygroundGlossaryEntry> entries;
+  final String worldbook;
+  final List<String> preferences;
+  final bool hasExtras;
+  final int skippedLines;
+  final List<String> warnings;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'entries': [for (final e in entries) e.toJson()],
+    'worldbook': worldbook,
+    'preferences': preferences,
+    'hasExtras': hasExtras,
+    'importedCount': entries.length,
+    'skippedLines': skippedLines,
+    'warnings': warnings,
+  };
+}
+
+/// Imports glossary entries plus optional Sheet 2 worldbook/preferences from
+/// an AnchorReader `.xlsx` workbook using the app's exact `parseGlossaryXlsx`.
+PlaygroundXlsxImportResult importGlossaryFromXlsxBytes(Uint8List bytes) {
+  final parsed = parseGlossaryXlsx(bytes, defaultScope: GlossaryScope.book);
+  final entries = <PlaygroundGlossaryEntry>[];
+  for (var i = 0; i < parsed.entries.length; i++) {
+    final d = parsed.entries[i].draft;
+    entries.add(
+      PlaygroundGlossaryEntry(
+        id: 'xlsx_${i}_${d.source.hashCode.abs()}',
+        source: d.source,
+        target: d.target,
+        mode: d.mode,
+        typeKey: d.typeKey,
+        typeLabel: d.typeLabel,
+        attributes: d.attributes,
+        note: d.note,
+        priority: d.priority,
+        active: d.active,
+        caseSensitive: d.caseSensitive,
+        sourceAliases: d.sourceAliases,
+        variants: d.variants,
+      ),
+    );
+  }
+  final extras = parsed.extras;
+  final wb = extras?.worldbook;
+  final worldbook = wb == null
+      ? ''
+      : composeWorldbookText(
+          collectionText: wb.collectionText,
+          bookText: wb.bookText,
+        ).text;
+  final preferences = extras == null
+      ? const <String>[]
+      : [
+          for (final pItem in extras.preferences)
+            if (pItem.enabled && pItem.text.trim().isNotEmpty) pItem.text.trim(),
+        ];
+  return PlaygroundXlsxImportResult(
+    entries: entries,
+    worldbook: worldbook,
+    preferences: preferences,
+    hasExtras: extras?.hasAnyContent == true,
+    skippedLines: parsed.skippedLines,
+    warnings: parsed.warnings,
+  );
+}
+
+/// Merges [incoming] glossary entries into [existing], replacing matches with
+/// the same `(source.toLowerCase(), mode.id)`.
+List<PlaygroundGlossaryEntry> mergePlaygroundGlossary(
+  List<PlaygroundGlossaryEntry> existing,
+  List<PlaygroundGlossaryEntry> incoming,
+) {
+  final out = <PlaygroundGlossaryEntry>[...existing];
+  final idxByKey = <String, int>{
+    for (var i = 0; i < out.length; i++)
+      '${out[i].source.trim().toLowerCase()}|${out[i].mode.id}': i,
+  };
+  for (final item in incoming) {
+    final key = '${item.source.trim().toLowerCase()}|${item.mode.id}';
+    final existingIdx = idxByKey[key];
+    if (existingIdx != null) {
+      out[existingIdx] = item;
+    } else {
+      idxByKey[key] = out.length;
+      out.add(item);
+    }
+  }
+  return out;
 }
 
 /// Exports a JSON bundle directly compatible with AnchorReader config schemas.
@@ -808,10 +938,14 @@ PlaygroundPreviewResult buildPlaygroundPreview(
 
   final hasItalic =
       testCase?.expectItalic == true ||
+      sourceText.contains(inlineItalicWireOpen) ||
+      sourceText.contains(inlineItalicWireClose) ||
       sourceText.contains('<i>') ||
       sourceText.contains('<I>');
   final hasBold =
       testCase?.expectBold == true ||
+      sourceText.contains(inlineBoldWireOpen) ||
+      sourceText.contains(inlineBoldWireClose) ||
       sourceText.contains('<b>') ||
       sourceText.contains('<B>');
 
@@ -1122,9 +1256,14 @@ class PlaygroundEngineHost {
         matchedTerms: preview.matchedGlossaryTerms,
         variantsByTerm: preview.variantsByTerm,
         expectItalicTags:
-            testCase.expectItalic || preview.sourceText.contains('<i>'),
+            testCase.expectItalic ||
+            preview.sourceText.contains(inlineItalicWireOpen) ||
+            preview.sourceText.contains('<i>'),
         expectBoldTags:
-            testCase.expectBold || preview.sourceText.contains('<b>'),
+            testCase.expectBold ||
+            preview.sourceText.contains(inlineBoldWireOpen) ||
+            preview.sourceText.contains('<b>'),
+        invertItalic: testCase.invertItalic,
       );
 
       final usage = completion.usage;

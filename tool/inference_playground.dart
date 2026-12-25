@@ -17,6 +17,7 @@ String? _argValue(List<String> args, String flag) {
 Future<void> main(List<String> args) async {
   final runPresetId = _argValue(args, '--run-preset');
   final configPath = _argValue(args, '--config');
+  final xlsxPath = _argValue(args, '--xlsx');
   final modelOverride = _argValue(args, '--model');
   final outPath = _argValue(args, '--out');
   final ctxOverride = int.tryParse(_argValue(args, '--ctx') ?? '');
@@ -42,6 +43,32 @@ Future<void> main(List<String> args) async {
         }
         final decoded = jsonDecode(await file.readAsString());
         cfg = PlaygroundSessionConfig.fromJson(decoded);
+      }
+      if (xlsxPath != null && xlsxPath.trim().isNotEmpty) {
+        final xlsxFile = File(xlsxPath.trim());
+        if (!xlsxFile.existsSync()) {
+          stderr.writeln('XLSX 术语库不存在: ${xlsxFile.absolute.path}');
+          exitCode = 2;
+          return;
+        }
+        final imported = importGlossaryFromXlsxBytes(
+          await xlsxFile.readAsBytes(),
+        );
+        cfg = cfg.copyWith(
+          glossary: mergePlaygroundGlossary(cfg.glossary, imported.entries),
+          worldbook: cfg.worldbook.trim().isEmpty &&
+                  imported.worldbook.isNotEmpty
+              ? imported.worldbook
+              : cfg.worldbook,
+          preferences: cfg.preferences.isEmpty &&
+                  imported.preferences.isNotEmpty
+              ? imported.preferences
+              : cfg.preferences,
+        );
+        stdout.writeln(
+          '已载入 XLSX 术语库：${imported.entries.length} 条'
+          '${imported.hasExtras ? '（含世界书/偏好）' : ''}',
+        );
       }
       if (modelOverride != null && modelOverride.trim().isNotEmpty) {
         cfg = cfg.copyWith(modelPath: modelOverride.trim());
@@ -248,6 +275,41 @@ Future<void> _handleRequest(
       final rawJson = (body['rawJson'] as String?) ?? '';
       final cfg = importFromAppDebugJson(rawJson);
       await _sendJson(req.response, 200, {'config': cfg.toJson()});
+      return;
+    }
+
+    if (req.method == 'POST' && path == '/api/import_xlsx') {
+      final body = await _readJsonBody(req);
+      final b64 = (body['base64'] as String?) ?? '';
+      if (b64.trim().isEmpty) {
+        await _sendJson(req.response, 400, {'error': '缺少 XLSX 文件内容'});
+        return;
+      }
+      final mode = (body['mode'] as String?) ?? 'replace';
+      final bytes = base64Decode(b64.trim());
+      final imported = importGlossaryFromXlsxBytes(bytes);
+      final existingRaw = body['currentGlossary'];
+      final existing = existingRaw is List
+          ? [
+              for (var i = 0; i < existingRaw.length; i++)
+                PlaygroundGlossaryEntry.fromJson(
+                  existingRaw[i],
+                  fallbackIdx: i,
+                ),
+            ]
+          : const <PlaygroundGlossaryEntry>[];
+      final merged = mode == 'merge'
+          ? mergePlaygroundGlossary(existing, imported.entries)
+          : imported.entries;
+      await _sendJson(req.response, 200, {
+        'glossary': [for (final g in merged) g.toJson()],
+        'worldbook': imported.worldbook,
+        'preferences': imported.preferences,
+        'hasExtras': imported.hasExtras,
+        'importedCount': imported.entries.length,
+        'skippedLines': imported.skippedLines,
+        'warnings': imported.warnings,
+      });
       return;
     }
 

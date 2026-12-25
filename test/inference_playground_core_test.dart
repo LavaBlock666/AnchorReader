@@ -1,12 +1,16 @@
 import 'dart:convert';
 
+import 'package:anchor_reader/domain/glossary/glossary_codec.dart';
 import 'package:anchor_reader/domain/glossary/glossary_term.dart';
+import 'package:anchor_reader/domain/glossary/glossary_xlsx_codec.dart';
 import 'package:anchor_reader/domain/glossary/term_matcher.dart';
 import 'package:anchor_reader/domain/translation/model_runtime_config.dart';
 import 'package:anchor_reader/domain/translation/prompt_builder.dart';
 import 'package:anchor_reader/domain/translation/translation_debug_log.dart';
 import 'package:anchor_reader/domain/translation/translation_options_config.dart';
+import 'package:anchor_reader/domain/translation/translation_preference.dart';
 import 'package:anchor_reader/domain/translation/translation_style.dart';
+import 'package:anchor_reader/domain/translation/worldbook_config.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../tool/playground/playground_core.dart';
@@ -159,6 +163,107 @@ void main() {
 
       expect(preview.promptUser, direct.user);
       expect(preview.matchedFixedTerms, const ['Rowan → 花楸']);
+    });
+
+    test('imports AnchorReader .xlsx workbook including aliases, attributes, guidance, and Sheet 2 extras', () {
+      final now = DateTime.utc(2026, 12, 25);
+      final terms = [
+        GlossaryTerm(
+          id: 't1',
+          bookId: 'b1',
+          collectionId: null,
+          source: 'Rowan',
+          target: '花楸',
+          typeKey: 'character',
+          typeLabel: '角色名',
+          mode: GlossaryTermMode.fixed,
+          note: '草药师',
+          priority: 10,
+          active: true,
+          caseSensitive: false,
+          attributes: const {'gender': '母猫'},
+          sourceAliases: const ['Rowanpaw'],
+          variants: const ['洛温'],
+          createdAt: now,
+          updatedAt: now,
+        ),
+        GlossaryTerm(
+          id: 't2',
+          bookId: 'b1',
+          collectionId: null,
+          source: 'Clan',
+          target: '作群体译“全族”，作组织译“部族”',
+          typeKey: 'organization',
+          typeLabel: '组织',
+          mode: GlossaryTermMode.guidance,
+          note: '',
+          priority: 5,
+          active: true,
+          caseSensitive: true,
+          attributes: const {},
+          createdAt: now,
+          updatedAt: now,
+        ),
+      ];
+      final bytes = encodeGlossaryXlsx(
+        terms,
+        settings: const GlossaryBookSettingsSnapshot(),
+        extras: const GlossaryExtrasSnapshot(
+          worldbook: WorldbookData(
+            collectionText: '合集设定',
+            bookText: '本书设定',
+          ),
+          preferences: [
+            GlossaryPreferenceRecord(
+              scope: TranslationPreferenceScope.book,
+              enabled: true,
+              text: '保持对话口语化',
+            ),
+            GlossaryPreferenceRecord(
+              scope: TranslationPreferenceScope.book,
+              enabled: false,
+              text: '停用偏好不应导入',
+            ),
+          ],
+        ),
+      );
+
+      final imported = importGlossaryFromXlsxBytes(bytes);
+      expect(imported.entries, hasLength(2));
+      expect(imported.entries[0].source, 'Rowan');
+      expect(imported.entries[0].target, '花楸');
+      expect(imported.entries[0].sourceAliases, const ['Rowanpaw']);
+      expect(imported.entries[0].attributes['gender'], '母猫');
+      expect(imported.entries[1].mode, GlossaryTermMode.guidance);
+      expect(imported.hasExtras, isTrue);
+      expect(imported.worldbook, contains('合集设定'));
+      expect(imported.worldbook, contains('本书设定'));
+      expect(imported.preferences, const ['保持对话口语化']);
+
+      final merged = mergePlaygroundGlossary(
+        const [
+          PlaygroundGlossaryEntry(
+            id: 'old',
+            source: 'Rowan',
+            target: '旧译名',
+          ),
+        ],
+        imported.entries,
+      );
+      expect(merged, hasLength(2));
+      expect(merged.first.target, '花楸');
+    });
+
+    test('playground preview detects corner-bracket wire markers for prompt tagClause', () {
+      const cfg = PlaygroundSessionConfig();
+      const tc = PlaygroundCase(
+        id: 'wire1',
+        label: 'corner wire',
+        source: 'I 「never」 wanted to hurt 『you』!',
+        invertItalic: true,
+      );
+      final preview = buildPlaygroundPreview(cfg, testCase: tc);
+      expect(preview.promptUser, contains('原文中的「」和『』为格式分隔符'));
     });
 
     test('all synthetic P3.6-C presets build valid non-empty prompts without errors', () {

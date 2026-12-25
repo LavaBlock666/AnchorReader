@@ -1057,14 +1057,34 @@ EpubBlock? _sliceBlockForSentence(
     sourceSliceStart,
     sourceSliceEnd,
   );
+  final hasExplicitItalic = parsed.spans.any((s) => s.flags.italic);
+  final isSingleSentenceScope =
+      sourceSliceStart != null ||
+      (slicedBlock != null && _splitEnglishSentences(slicedBlock.text).length <= 1);
+  final heuristicSpans = (inheritSourceFormat && slicedBlock != null)
+      ? resolveTranslationFormatSpans(
+          sourceBlock: slicedBlock,
+          translationText: plainText,
+          activeTerms: activeTerms,
+        )
+      : const <TranslationFormatSpan>[];
+  final filteredHeuristicSpans = (hasExplicitItalic && isSingleSentenceScope)
+      ? <TranslationFormatSpan>[
+          for (final s in heuristicSpans)
+            if (s.flags.bold || s.flags.underline)
+              TranslationFormatSpan(
+                start: s.start,
+                end: s.end,
+                flags: TranslationStyleFlags(
+                  bold: s.flags.bold,
+                  underline: s.flags.underline,
+                ),
+              ),
+        ]
+      : heuristicSpans;
   final formatSpans = <TranslationFormatSpan>[
     ...parsed.spans,
-    if (inheritSourceFormat && slicedBlock != null)
-      ...resolveTranslationFormatSpans(
-        sourceBlock: slicedBlock,
-        translationText: plainText,
-        activeTerms: activeTerms,
-      ),
+    ...filteredHeuristicSpans,
   ];
   final matches = highlightTerms
       ? findTranslationTermMatches(

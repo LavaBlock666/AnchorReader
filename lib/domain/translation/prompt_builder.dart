@@ -5,6 +5,7 @@ import 'package:characters/characters.dart';
 
 import '../glossary/term_matcher.dart';
 import '../glossary/term_type.dart';
+import 'inline_format_tags.dart';
 import 'prompt_budget.dart';
 import 'prompt_template.dart';
 import 'translation_style.dart';
@@ -169,11 +170,11 @@ class PromptBuilder {
 
     final tagClause = switch ((hasItalicTags, hasBoldTags)) {
       (true, true) =>
-        '原文中的<i></i>和<b></b>标签为格式分隔符，你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
+        '原文中的$inlineItalicWireOpen$inlineItalicWireClose和$inlineBoldWireOpen$inlineBoldWireClose为格式分隔符，你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
       (true, false) =>
-        '原文中的<i></i>标签为格式分隔符，你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
+        '原文中的$inlineItalicWireOpen$inlineItalicWireClose为格式分隔符，你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
       (false, true) =>
-        '原文中的<b></b>标签为格式分隔符，你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
+        '原文中的$inlineBoldWireOpen$inlineBoldWireClose为格式分隔符，你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
       (false, false) => '',
     };
 
@@ -378,6 +379,7 @@ class PromptBuilder {
         'guidanceLines': rendered.guidanceLines,
       'hasItalicTags': hasItalicTags,
       'hasBoldTags': hasBoldTags,
+      if (hasItalicTags || hasBoldTags) 'inlineTagWire': inlineTagWireVersion,
       if (currentWorldbook.isNotEmpty) 'worldbook': currentWorldbook,
       if (currentContextLines.isNotEmpty) 'context': currentContextLines,
       if (currentPreferences.isNotEmpty) 'preferences': currentPreferences,

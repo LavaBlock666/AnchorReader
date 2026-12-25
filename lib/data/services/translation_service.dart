@@ -573,6 +573,7 @@ class TranslationService {
       String taggedText,
       bool hasItalicTags,
       bool hasBoldTags,
+      bool invertItalic,
       QuoteContinuationPosition quotePosition,
       List<TermMatch> rawMatches,
       PromptBuildResult prompt,
@@ -600,6 +601,7 @@ class TranslationService {
               taggedText: slice.text,
               hasItalicTags: false,
               hasBoldTags: false,
+              invertItalic: false,
             );
       final sentPrompt = _promptBuilder.build(
         sourceText: tagged.taggedText,
@@ -627,6 +629,7 @@ class TranslationService {
         taggedText: tagged.taggedText,
         hasItalicTags: tagged.hasItalicTags,
         hasBoldTags: tagged.hasBoldTags,
+        invertItalic: tagged.invertItalic,
         quotePosition: quotePos,
         rawMatches: sentMatches,
         prompt: sentPrompt,
@@ -652,6 +655,8 @@ class TranslationService {
         'ctxSeed': [
           for (final c in blockSeedLimited) '${c.source}=>${c.target ?? ''}',
         ],
+      if (sentencePlans.any((p) => p.invertItalic))
+        'invertItalicMask': [for (final p in sentencePlans) p.invertItalic],
       'sentences': [
         for (final sp in sentencePlans) sp.prompt.fingerprint,
       ],
@@ -890,6 +895,7 @@ class TranslationService {
       variantsByTerm: variants,
       expectItalicTags: plan.hasItalicTags,
       expectBoldTags: plan.hasBoldTags,
+      invertItalic: plan.invertItalic,
       quotePosition: plan.quotePosition,
     );
     final warnings = <String>[
@@ -1092,6 +1098,7 @@ class TranslationService {
         String taggedText,
         bool hasItalicTags,
         bool hasBoldTags,
+        bool invertItalic,
         QuoteContinuationPosition quotePosition,
         List<TermMatch> rawMatches,
         PromptBuildResult prompt,
@@ -1132,6 +1139,7 @@ class TranslationService {
                 taggedText: slice.text,
                 hasItalicTags: false,
                 hasBoldTags: false,
+                invertItalic: false,
               );
         final sentPrompt = _promptBuilder.build(
           sourceText: tagged.taggedText,
@@ -1173,6 +1181,7 @@ class TranslationService {
           taggedText: tagged.taggedText,
           hasItalicTags: tagged.hasItalicTags,
           hasBoldTags: tagged.hasBoldTags,
+          invertItalic: tagged.invertItalic,
           quotePosition: quotePos,
           rawMatches: sentMatches,
           prompt: sentPrompt,
@@ -1221,6 +1230,8 @@ class TranslationService {
           'ctxSeed': [
             for (final c in blockSeedContext) '${c.source}=>${c.target ?? ''}',
           ],
+        if (sentencePlans.any((p) => p.invertItalic))
+          'invertItalicMask': [for (final p in sentencePlans) p.invertItalic],
         'sentences': [
           for (final sp in sentencePlans) sp.prompt.fingerprint,
         ],
@@ -1537,6 +1548,7 @@ class TranslationService {
           variantsByTerm: variants,
           expectItalicTags: plan.hasItalicTags,
           expectBoldTags: plan.hasBoldTags,
+          invertItalic: plan.invertItalic,
           quotePosition: plan.quotePosition,
         );
         final sentWarnings = <String>[
