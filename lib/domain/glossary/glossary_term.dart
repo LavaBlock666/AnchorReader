@@ -22,23 +22,28 @@ enum GlossaryTermMode {
   }
 }
 
-/// Expands a glossary wildcard token where `-` represents [baseWord]:
-/// - `'-'` -> `baseWord`
-/// - `'-s'`, `'-ed'`, `"-'s"`, `'-们'` -> `'${baseWord}s'`, etc.
-/// - `'re-'`, `'un-'`, `'大-'` -> `'re${baseWord}'`, etc.
-/// Interior hyphens (e.g. `'two-leg'`) are kept literal.
+/// Wildcard symbol used in glossary source aliases and error variants to refer
+/// to the entry's base [GlossaryTerm.source] or [GlossaryTerm.target].
+///
+/// Chosen because `^` never appears in normal English/Chinese novel prose, is
+/// safe in Excel/XLSX cells (unlike `=`/`+`/`-`), and is easy to type on both
+/// desktop and mobile keyboards.
+const String glossaryWildcardSymbol = '^';
+
+/// Expands a glossary wildcard token where `^` represents [baseWord]:
+/// - `'^'` -> `baseWord`
+/// - `'^s'`, `'^ed'`, `"^'s"`, `'^们'` -> `'${baseWord}s'`, etc.
+/// - `'re^'`, `'un^'`, `'老^'` -> `'re${baseWord}'`, etc.
+/// - `'re^ing'`, `'老^们'` -> `'re${baseWord}ing'`, etc.
+/// Tokens without `^` (including hyphens like `'-s'`, `'two-leg'`, `'self-'`)
+/// are kept strictly literal.
 String expandGlossaryWildcard(String rawToken, String baseWord) {
   final token = rawToken.trim();
   final base = baseWord.trim();
-  if (token.isEmpty || base.isEmpty) return token;
-  if (token == '-') return base;
-  if (token.startsWith('-') && token.length > 1) {
-    return '$base${token.substring(1)}';
+  if (token.isEmpty || base.isEmpty || !token.contains(glossaryWildcardSymbol)) {
+    return token;
   }
-  if (token.endsWith('-') && token.length > 1) {
-    return '${token.substring(0, token.length - 1)}$base';
-  }
-  return token;
+  return token.replaceAll(glossaryWildcardSymbol, base);
 }
 
 class GlossaryTerm {
@@ -96,7 +101,7 @@ class GlossaryTerm {
   bool get isGlobal => scope == GlossaryScope.global;
   bool get isGuidance => mode == GlossaryTermMode.guidance;
 
-  /// Source aliases with `-` wildcard expanded against [source], deduplicated.
+  /// Source aliases with `^` wildcard expanded against [source], deduplicated.
   List<String> get resolvedSourceAliases {
     if (sourceAliases.isEmpty) return const <String>[];
     final seen = <String>{};
@@ -110,7 +115,7 @@ class GlossaryTerm {
     return out;
   }
 
-  /// Error variants with `-` wildcard expanded against [target], deduplicated.
+  /// Error variants with `^` wildcard expanded against [target], deduplicated.
   List<String> get resolvedVariants {
     if (variants.isEmpty) return const <String>[];
     final seen = <String>{};

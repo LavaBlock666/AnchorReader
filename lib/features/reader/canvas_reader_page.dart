@@ -4813,23 +4813,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final viewportWidth =
         (_stackKey.currentContext?.findRenderObject() as RenderBox?)?.size.width ??
             MediaQuery.sizeOf(context).width;
-    final pos = SelectionDragHandle.positionForAnchor(
-      anchorRect: effectiveRect,
+    final handleDx = holdingThisSlot ? 0.0 : dx;
+    final handleDy = holdingThisSlot ? 0.0 : dy;
+    final layout = SelectionDragHandle.layoutForAnchor(
+      anchorRect: effectiveRect.shift(Offset(handleDx, handleDy)),
       isStart: isStart,
       maxViewportWidth: viewportWidth,
     );
-    final handleDx = holdingThisSlot ? 0.0 : dx;
-    final handleDy = holdingThisSlot ? 0.0 : dy;
-    final clampedLeft = (pos.dx + handleDx)
-        .clamp(
-          0.0,
-          math.max(0.0, viewportWidth - SelectionDragHandle.hitBoxSize.width),
-        )
-        .toDouble();
     return Positioned(
       key: ValueKey(isStart ? 'body_handle_start' : 'body_handle_end'),
-      left: clampedLeft,
-      top: pos.dy + handleDy,
+      left: layout.offset.dx,
+      top: layout.offset.dy,
       child: Visibility(
         visible: liveRect != null,
         maintainState: true,
@@ -4837,6 +4831,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         maintainSize: true,
         child: SelectionDragHandle(
           isStart: isStart,
+          leanLeft: layout.leanLeft,
+          tipOffsetX: layout.tipOffsetX,
           color: Theme.of(context).colorScheme.primary,
           onPanStart: (d) => _onHandleDragStart(isStart, d),
           onPanUpdate: _onHandleDragUpdate,
@@ -6208,9 +6204,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         (normalizeNoteMatchText(h.selectedText), normalizeNoteMatchText(h.note)),
     };
 
-    var locatedCount = 0;
     var skippedDuplicates = 0;
-    final unlocatedItems = <String>[];
+    final pendingImports = <({
+      ReadingNotePlainRecord record,
+      HighlightColor color,
+      DateTime timestamp,
+      ImportedHighlightMatch? resolved,
+      List<ImportedHighlightMatch> candidates,
+      bool tooManyMatches,
+    })>[];
 
     for (final rec in records) {
       final key = (
@@ -6225,7 +6227,94 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           ? HighlightColor.fromId(rec.colorId)
           : _defaultHighlightColor;
       final timestamp = rec.timestamp ?? DateTime.now();
-      final hit = locateImportedHighlightInDocument(doc, rec.selectedText);
+      final found = findImportedHighlightCandidates(
+        doc,
+        rec.selectedText,
+        maxResults: importedNotePickerMaxCandidates + 1,
+      );
+      if (found.matches.length == 1 && !found.truncated) {
+        pendingImports.add((
+          record: rec,
+          color: color,
+          timestamp: timestamp,
+          resolved: found.matches.single,
+          candidates: const <ImportedHighlightMatch>[],
+          tooManyMatches: false,
+        ));
+      } else if (found.matches.length >= 2 &&
+          found.matches.length <= importedNotePickerMaxCandidates &&
+          !found.truncated) {
+        pendingImports.add((
+          record: rec,
+          color: color,
+          timestamp: timestamp,
+          resolved: null,
+          candidates: found.matches,
+          tooManyMatches: false,
+        ));
+      } else {
+        pendingImports.add((
+          record: rec,
+          color: color,
+          timestamp: timestamp,
+          resolved: null,
+          candidates: const <ImportedHighlightMatch>[],
+          tooManyMatches: found.matches.length > importedNotePickerMaxCandidates ||
+              found.truncated,
+        ));
+      }
+    }
+
+    final ambiguousIndices = <int>[
+      for (var i = 0; i < pendingImports.length; i++)
+        if (pendingImports[i].candidates.isNotEmpty) i,
+    ];
+    final userSelections = <int, int?>{};
+    if (ambiguousIndices.isNotEmpty && mounted) {
+      final picked = await showDialog<Map<int, int?>>(
+        context: context,
+        builder: (_) => _AmbiguousNoteLocationDialog(
+          items: [
+            for (final idx in ambiguousIndices)
+              _AmbiguousNoteItem(
+                keyIndex: idx,
+                selectedText: pendingImports[idx].record.selectedText,
+                note: pendingImports[idx].record.note,
+                candidates: pendingImports[idx].candidates,
+              ),
+          ],
+        ),
+      );
+      if (picked != null) {
+        userSelections.addAll(picked);
+      }
+    }
+    if (!mounted) return;
+
+    var locatedCount = 0;
+    var unmatchedCount = 0;
+    var multiUnlocatedCount = 0;
+
+    for (var i = 0; i < pendingImports.length; i++) {
+      final item = pendingImports[i];
+      ImportedHighlightMatch? hit = item.resolved;
+      if (hit == null && item.candidates.isNotEmpty) {
+        final chosenIdx = userSelections[i];
+        if (chosenIdx != null &&
+            chosenIdx >= 0 &&
+            chosenIdx < item.candidates.length) {
+          hit = item.candidates[chosenIdx];
+        } else {
+          multiUnlocatedCount++;
+        }
+      } else if (hit == null) {
+        if (item.tooManyMatches) {
+          multiUnlocatedCount++;
+        } else {
+          unmatchedCount++;
+        }
+      }
+
       if (hit != null) {
         locatedCount++;
         await repo.createHighlight(
@@ -6235,14 +6324,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           startOffset: hit.startOffset,
           endBlock: hit.endBlock,
           endOffset: hit.endOffset,
-          selectedText: rec.selectedText,
-          note: rec.note,
-          color: color,
+          selectedText: item.record.selectedText,
+          note: item.record.note,
+          color: item.color,
           chapterTitle: hit.chapterTitle,
-          timestamp: timestamp,
+          timestamp: item.timestamp,
         );
       } else {
-        unlocatedItems.add(rec.selectedText);
         await repo.createHighlight(
           bookId: widget.book.id,
           chapter: TextHighlight.unlocatedChapter,
@@ -6250,29 +6338,34 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           startOffset: 0,
           endBlock: TextHighlight.unlocatedBlock,
           endOffset: 0,
-          selectedText: rec.selectedText,
-          note: rec.note,
-          color: color,
+          selectedText: item.record.selectedText,
+          note: item.record.note,
+          color: item.color,
           chapterTitle: '未定位',
-          timestamp: timestamp,
+          timestamp: item.timestamp,
         );
       }
     }
 
     if (!mounted) return;
-    final totalImported = locatedCount + unlocatedItems.length;
+    final unlocatedCount = unmatchedCount + multiUnlocatedCount;
+    final totalImported = locatedCount + unlocatedCount;
     showAppToast(
       context,
-      '已导入 $totalImported 条（定位 $locatedCount 条，未定位 ${unlocatedItems.length} 条，跳过重复 $skippedDuplicates 条）',
+      '已导入 $totalImported 条（定位 $locatedCount 条，未定位 $unlocatedCount 条，跳过重复 $skippedDuplicates 条）',
     );
 
-    if (unlocatedItems.isNotEmpty) {
+    if (unlocatedCount > 0) {
+      final detail = <String>[
+        if (unmatchedCount > 0) '未匹配 $unmatchedCount 条',
+        if (multiUnlocatedCount > 0) '多处匹配 $multiUnlocatedCount 条',
+      ].join('，');
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('部分笔记未定位'),
           content: Text(
-            '已导入 $totalImported 条，其中 ${unlocatedItems.length} 条未在当前书中匹配到原文，'
+            '已导入 $totalImported 条，其中 $unlocatedCount 条未定位（$detail），'
             '已标为「未定位」保存在列表中（点击可全书查找）。',
           ),
           actions: [
@@ -11032,12 +11125,36 @@ class _WordPopupState extends State<_WordPopup> {
             .join('\n'),
       );
 
+  List<InlineSpan> _dictLineSpans(
+    String text,
+    TextStyle? bodyStyle,
+    ThemeData theme, {
+    required bool highlightPos,
+  }) {
+    if (!highlightPos) return _clickableSpans(text, bodyStyle);
+    final posSplit = splitLeadingDictionaryPosTag(text);
+    if (posSplit == null) return _clickableSpans(text, bodyStyle);
+    return <InlineSpan>[
+      TextSpan(
+        text: posSplit.posTag,
+        style: bodyStyle?.copyWith(
+          color: theme.colorScheme.primary,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      ..._clickableSpans(posSplit.rest, bodyStyle),
+    ];
+  }
+
   Widget _linesWidget(
     List<_DictLine> lines,
     ThemeData theme, {
     required String regionPrefix,
     required int orderBase,
   }) {
+    final highlightPos = regionPrefix == 'popup_ch' ||
+        regionPrefix == 'popup_en' ||
+        regionPrefix == 'popup_pro';
     final bodyStyle = theme.textTheme.bodyLarge;
     final numberStyle = theme.textTheme.bodyLarge?.copyWith(
       color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.55),
@@ -11073,7 +11190,12 @@ class _WordPopupState extends State<_WordPopup> {
                           child: Text.rich(
                             TextSpan(
                               style: bodyStyle,
-                              children: _clickableSpans(lines[i].text, bodyStyle),
+                              children: _dictLineSpans(
+                                lines[i].text,
+                                bodyStyle,
+                                theme,
+                                highlightPos: highlightPos,
+                              ),
                             ),
                           ),
                         ),
@@ -11095,7 +11217,12 @@ class _WordPopupState extends State<_WordPopup> {
                           child: Text.rich(
                             TextSpan(
                               style: bodyStyle,
-                              children: _clickableSpans(lines[i].text, bodyStyle),
+                              children: _dictLineSpans(
+                                lines[i].text,
+                                bodyStyle,
+                                theme,
+                                highlightPos: highlightPos,
+                              ),
                             ),
                           ),
                         ),
@@ -11542,16 +11669,16 @@ class _WordPopupState extends State<_WordPopup> {
     if (effectiveRect == null) return const SizedBox.shrink();
 
     final viewportWidth = MediaQuery.sizeOf(context).width;
-    final pos = SelectionDragHandle.positionForAnchor(
-      anchorRect: effectiveRect,
+    final handleDy = holdingThisSlot ? 0.0 : dy;
+    final layout = SelectionDragHandle.layoutForAnchor(
+      anchorRect: effectiveRect.shift(Offset(0, handleDy)),
       isStart: isStart,
       maxViewportWidth: viewportWidth,
     );
-    final handleDy = holdingThisSlot ? 0.0 : dy;
     return Positioned(
       key: ValueKey(isStart ? 'popup_handle_start' : 'popup_handle_end'),
-      left: pos.dx,
-      top: pos.dy + handleDy,
+      left: layout.offset.dx,
+      top: layout.offset.dy,
       child: Visibility(
         visible: liveRect != null,
         maintainState: true,
@@ -11559,6 +11686,8 @@ class _WordPopupState extends State<_WordPopup> {
         maintainSize: true,
         child: SelectionDragHandle(
           isStart: isStart,
+          leanLeft: layout.leanLeft,
+          tipOffsetX: layout.tipOffsetX,
           color: Theme.of(context).colorScheme.primary,
           onPanStart: (d) => _onPopupHandleDragStart(isStart, d),
           onPanUpdate: _onPopupHandleDragUpdate,
@@ -12752,6 +12881,226 @@ class _ImportReadingNotesDialogState extends State<_ImportReadingNotesDialog> {
         FilledButton(
           onPressed: () => Navigator.of(context).pop(_controller.text),
           child: const Text('导入'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AmbiguousNoteItem {
+  const _AmbiguousNoteItem({
+    required this.keyIndex,
+    required this.selectedText,
+    required this.note,
+    required this.candidates,
+  });
+
+  final int keyIndex;
+  final String selectedText;
+  final String note;
+  final List<ImportedHighlightMatch> candidates;
+}
+
+class _AmbiguousNoteLocationDialog extends StatefulWidget {
+  const _AmbiguousNoteLocationDialog({required this.items});
+
+  final List<_AmbiguousNoteItem> items;
+
+  @override
+  State<_AmbiguousNoteLocationDialog> createState() =>
+      _AmbiguousNoteLocationDialogState();
+}
+
+class _AmbiguousNoteLocationDialogState
+    extends State<_AmbiguousNoteLocationDialog> {
+  late final Map<int, int?> _selected = <int, int?>{
+    for (final item in widget.items) item.keyIndex: null,
+  };
+
+  Widget _buildSnippetText(
+    ImportedHighlightMatch match,
+    TextStyle? baseStyle,
+    Color highlightColor,
+  ) {
+    final text = match.snippet;
+    final s = match.snippetMatchStart.clamp(0, text.length);
+    final e = match.snippetMatchEnd.clamp(s, text.length);
+    if (e <= s) {
+      return Text(text, maxLines: 2, overflow: TextOverflow.ellipsis, style: baseStyle);
+    }
+    return Text.rich(
+      TextSpan(
+        style: baseStyle,
+        children: [
+          if (s > 0) TextSpan(text: text.substring(0, s)),
+          TextSpan(
+            text: text.substring(s, e),
+            style: baseStyle?.copyWith(
+              color: highlightColor,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (e < text.length) TextSpan(text: text.substring(e)),
+        ],
+      ),
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return AlertDialog(
+      title: Text('选择笔记位置（${widget.items.length} 条多处匹配）'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.58,
+          ),
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: widget.items.length,
+            separatorBuilder: (_, _) => const Divider(height: 20),
+            itemBuilder: (context, idx) {
+              final item = widget.items[idx];
+              final chosen = _selected[item.keyIndex];
+              final preview = item.selectedText.replaceAll('\n', ' ');
+              final notePreview = item.note.trim().replaceAll('\n', ' ');
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${idx + 1}/${widget.items.length}  $preview',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (notePreview.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        '笔记：$notePreview',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  for (var cIdx = 0; cIdx < item.candidates.length; cIdx++)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () =>
+                          setState(() => _selected[item.keyIndex] = cIdx),
+                      child: Container(
+                        margin: const EdgeInsets.only(bottom: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          color: chosen == cIdx
+                              ? scheme.primaryContainer.withValues(alpha: 0.45)
+                              : scheme.surfaceContainerLow,
+                          border: Border.all(
+                            color: chosen == cIdx
+                                ? scheme.primary
+                                : scheme.outlineVariant.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              chosen == cIdx
+                                  ? Icons.radio_button_checked
+                                  : Icons.radio_button_unchecked,
+                              size: 18,
+                              color: chosen == cIdx
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    item.candidates[cIdx].chapterTitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelMedium?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  _buildSnippetText(
+                                    item.candidates[cIdx],
+                                    theme.textTheme.bodySmall,
+                                    scheme.primary,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => setState(() => _selected[item.keyIndex] = null),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            chosen == null
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_unchecked,
+                            size: 18,
+                            color: chosen == null
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '保持未定位',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: chosen == null
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(<int, int?>{
+            for (final item in widget.items) item.keyIndex: null,
+          }),
+          child: const Text('全部设为未定位'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_selected),
+          child: const Text('确认导入'),
         ),
       ],
     );

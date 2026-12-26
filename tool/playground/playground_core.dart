@@ -471,7 +471,7 @@ class PlaygroundSplitConfig {
 
   static const defaults = PlaygroundSplitConfig();
 
-  /// `'off'` | `'app_current'` | `'no_isolation'` | `'fine'` | `'long_chunk'`.
+  /// `'off'` | `'app_current'` | `'single_fixed'` | `'no_isolation'` | `'fine'` | `'long_chunk'`.
   final String mode;
   final int targetMergeChars;
   final int maxSentenceChars;
@@ -1307,6 +1307,8 @@ class PlaygroundPreviewResult {
     required this.usedRawPrompt,
     this.splitSlices = const <String>[],
     this.effectiveInvertItalic = false,
+    this.effectiveInvertBold = false,
+    this.effectiveCoupledBoldToItalic = false,
   });
 
   final String promptSystem;
@@ -1321,6 +1323,8 @@ class PlaygroundPreviewResult {
   final bool usedRawPrompt;
   final List<String> splitSlices;
   final bool effectiveInvertItalic;
+  final bool effectiveInvertBold;
+  final bool effectiveCoupledBoldToItalic;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'promptUser': promptUser,
@@ -1330,6 +1334,8 @@ class PlaygroundPreviewResult {
     'effectiveContextSize': effectiveContextSize,
     'usedRawPrompt': usedRawPrompt,
     'effectiveInvertItalic': effectiveInvertItalic,
+    'effectiveInvertBold': effectiveInvertBold,
+    'effectiveCoupledBoldToItalic': effectiveCoupledBoldToItalic,
     'splitSlices': splitSlices,
     'report': report.toJson(),
   };
@@ -1433,9 +1439,13 @@ List<String> splitPlaygroundSource(
       if (g.active && g.source.trim().isNotEmpty && g.target.trim().isNotEmpty)
         g.toGlossaryTerm(),
   ];
-  final useIsolation = splitCfg.mode == 'app_current';
+  final useIsolation =
+      splitCfg.mode == 'app_current' || splitCfg.mode == 'single_fixed';
+  final converted = convertInputMarkupToWire(clean, cfg.inputMarkup);
+  final extracted = extractStyleSpansFromWireText(converted.text);
+  final splitText = extracted.styleSpans.isEmpty ? clean : extracted.plainText;
   final fixedSpans = useIsolation
-      ? fixedTermSpansForText(clean, glossaryTerms)
+      ? fixedTermSpansForText(splitText, glossaryTerms)
       : const <({int start, int end})>[];
   final mergeMode = switch (splitCfg.mode) {
     'fine' => SentenceMergeMode.fine,
@@ -1451,7 +1461,7 @@ List<String> splitPlaygroundSource(
       ? SentenceMergeMode.balanced.maxSentenceChars
       : splitCfg.maxSentenceChars;
   final slices = SentenceSplitter.split(
-    clean,
+    splitText,
     mergeMode: mergeMode,
     minFragmentChars: splitCfg.mode == 'app_current'
         ? SentenceSplitter.defaultMinFragmentChars
@@ -1459,9 +1469,10 @@ List<String> splitPlaygroundSource(
     targetMergeChars: targetChars,
     maxSentenceChars: maxChars,
     fixedTermSpans: fixedSpans,
+    styleSpans: extracted.styleSpans,
   );
   return slices.isEmpty
-      ? <String>[clean]
+      ? <String>[splitText]
       : slices.map((s) => s.text).toList(growable: false);
 }
 
@@ -1481,7 +1492,8 @@ Map<String, Object?> buildSplitPlaygroundPreview(
   ];
 
   String labelFor(PlaygroundSplitConfig sc) => switch (sc.mode) {
-        'app_current' => '现行 (硬隔离+180)',
+        'app_current' => '现行 (单替换句+180)',
+        'single_fixed' => '单替换句 ${sc.targetMergeChars}',
         'no_isolation' => '无隔离 ${sc.targetMergeChars}',
         'fine' => '细粒度逐句',
         'long_chunk' => '长块合并 ${sc.targetMergeChars}',
@@ -1537,7 +1549,16 @@ Map<String, Object?> buildSplitPlaygroundPreview(
         targetMergeChars: 180,
         maxSentenceChars: 320,
       ),
-      labelOverride: '现行 (硬隔离+180)',
+      labelOverride: '现行 (单替换句+180)',
+    ),
+    describe(
+      PlaygroundSplitConfig(
+        mode: 'single_fixed',
+        targetMergeChars: 350,
+        maxSentenceChars: 420,
+        minFragmentChars: minFrag,
+      ),
+      labelOverride: '单替换句 350',
     ),
     describe(
       PlaygroundSplitConfig(
@@ -1696,14 +1717,16 @@ PlaygroundPreviewResult buildPlaygroundPreview(
     converted.text,
     glossaryTerms,
   );
-  // Auto-fold majority-italic sentences (e.g. `「Isn't she a」 warrior 「apprentice now?」`)
-  // into upright emphasis markers unless the user already marked `invertItalic`.
-  final folded = testCase?.invertItalic == true
-      ? (text: strippedWire, inverted: true)
-      : foldInvertedItalicWireMarkers(strippedWire);
-  final wireSource = folded.text;
+  // Auto-fold majority-italic / majority-bold sentences and couple identical
+  // compound markers into single-pair wire delimiters unless explicitly forced.
+  final folded = foldInvertedFormatWireMarkers(strippedWire);
+  final wireSource = testCase?.invertItalic == true && !folded.invertItalic
+      ? strippedWire
+      : folded.text;
   final effectiveInvertItalic =
-      testCase?.invertItalic == true || folded.inverted;
+      testCase?.invertItalic == true || folded.invertItalic;
+  final effectiveInvertBold = folded.invertBold;
+  final effectiveCoupledBoldToItalic = folded.coupledBoldToItalic;
 
   final matches = matcher.match(
     stripWireInlineMarkers(wireSource),
@@ -1741,18 +1764,19 @@ PlaygroundPreviewResult buildPlaygroundPreview(
 
   final hasItalic =
       testCase?.expectItalic == true ||
-      converted.convertedItalic ||
+      folded.hasItalicTags ||
       wireSource.contains(inlineItalicWireOpen) ||
       wireSource.contains(inlineItalicWireClose) ||
       wireSource.contains('<i>') ||
       wireSource.contains('<I>');
   final hasBold =
-      testCase?.expectBold == true ||
-      converted.convertedBold ||
-      wireSource.contains(inlineBoldWireOpen) ||
-      wireSource.contains(inlineBoldWireClose) ||
-      wireSource.contains('<b>') ||
-      wireSource.contains('<B>');
+      !effectiveCoupledBoldToItalic &&
+      (testCase?.expectBold == true ||
+          folded.hasBoldTags ||
+          wireSource.contains(inlineBoldWireOpen) ||
+          wireSource.contains(inlineBoldWireClose) ||
+          wireSource.contains('<b>') ||
+          wireSource.contains('<B>'));
 
   final activeProfile = ModelProfile.resolve(
     modelKey: modelKey,
@@ -1856,6 +1880,8 @@ PlaygroundPreviewResult buildPlaygroundPreview(
     usedRawPrompt: false,
     splitSlices: splitSlices,
     effectiveInvertItalic: effectiveInvertItalic,
+    effectiveInvertBold: effectiveInvertBold,
+    effectiveCoupledBoldToItalic: effectiveCoupledBoldToItalic,
   );
 }
 
@@ -2118,6 +2144,8 @@ class PlaygroundEngineHost {
           preview.sourceText.contains(inlineBoldWireOpen) ||
           preview.sourceText.contains('<b>'),
       invertItalic: preview.effectiveInvertItalic,
+      invertBold: preview.effectiveInvertBold,
+      coupledBoldToItalic: preview.effectiveCoupledBoldToItalic,
       sourceText: plainSourceForCheck,
       stripThinking: activeProfile.stripThinkingTags,
     );

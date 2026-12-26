@@ -4,6 +4,7 @@ import '../../data/repositories/glossary_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
 import '../../data/services/dictionary/dictionary_service.dart';
 import '../../domain/glossary/glossary_term.dart';
+import '../../domain/reader/interaction/lookup_token_rules.dart';
 import 'word_note_page.dart';
 
 class WordDetailPage extends StatefulWidget {
@@ -149,13 +150,37 @@ class _WordDetailPageState extends State<WordDetailPage> {
         entry != null &&
         term.source != entry.word;
 
+    Widget buildDictLine(String rawLine) {
+      final line = rawLine.trim();
+      final bodyStyle = theme.textTheme.bodyLarge;
+      final posSplit = splitLeadingDictionaryPosTag(line);
+      if (posSplit == null) {
+        return Text(line, style: bodyStyle);
+      }
+      return Text.rich(
+        TextSpan(
+          style: bodyStyle,
+          children: [
+            TextSpan(
+              text: posSplit.posTag,
+              style: bodyStyle?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            TextSpan(text: posSplit.rest),
+          ],
+        ),
+      );
+    }
+
     if (!hideDictionaryForCase && (entry?.translation ?? '').isNotEmpty) {
       addSection('汉语释义', [
         for (final line in entry!.translation.split('\n'))
           if (line.trim().isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
-              child: Text(line.trim(), style: theme.textTheme.bodyLarge),
+              child: buildDictLine(line),
             ),
       ]);
     }
@@ -166,7 +191,7 @@ class _WordDetailPageState extends State<WordDetailPage> {
           if (line.trim().isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
-              child: Text(line.trim(), style: theme.textTheme.bodyLarge),
+              child: buildDictLine(line),
             ),
       ]);
     }

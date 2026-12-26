@@ -583,6 +583,10 @@ class TranslationService {
       bool hasItalicTags,
       bool hasBoldTags,
       bool invertItalic,
+      bool invertBold,
+      bool coupledBoldToItalic,
+      bool wholeSliceItalic,
+      bool wholeSliceBold,
       QuoteContinuationPosition quotePosition,
       List<TermMatch> rawMatches,
       PromptBuildResult prompt,
@@ -612,6 +616,10 @@ class TranslationService {
               hasItalicTags: false,
               hasBoldTags: false,
               invertItalic: false,
+              invertBold: false,
+              coupledBoldToItalic: false,
+              wholeSliceItalic: false,
+              wholeSliceBold: false,
             );
       final sentPrompt = _promptBuilder.build(
         sourceText: tagged.taggedText,
@@ -641,6 +649,10 @@ class TranslationService {
         hasItalicTags: tagged.hasItalicTags,
         hasBoldTags: tagged.hasBoldTags,
         invertItalic: tagged.invertItalic,
+        invertBold: tagged.invertBold,
+        coupledBoldToItalic: tagged.coupledBoldToItalic,
+        wholeSliceItalic: tagged.wholeSliceItalic,
+        wholeSliceBold: tagged.wholeSliceBold,
         quotePosition: quotePos,
         rawMatches: sentMatches,
         prompt: sentPrompt,
@@ -668,6 +680,12 @@ class TranslationService {
         ],
       if (sentencePlans.any((p) => p.invertItalic))
         'invertItalicMask': [for (final p in sentencePlans) p.invertItalic],
+      if (sentencePlans.any((p) => p.invertBold))
+        'invertBoldMask': [for (final p in sentencePlans) p.invertBold],
+      if (sentencePlans.any((p) => p.coupledBoldToItalic))
+        'coupledBoldToItalicMask': [
+          for (final p in sentencePlans) p.coupledBoldToItalic,
+        ],
       'sentences': [
         for (final sp in sentencePlans) sp.prompt.fingerprint,
       ],
@@ -915,6 +933,10 @@ class TranslationService {
       expectItalicTags: plan.hasItalicTags,
       expectBoldTags: plan.hasBoldTags,
       invertItalic: plan.invertItalic,
+      invertBold: plan.invertBold,
+      coupledBoldToItalic: plan.coupledBoldToItalic,
+      wholeSliceItalic: plan.wholeSliceItalic,
+      wholeSliceBold: plan.wholeSliceBold,
       quotePosition: plan.quotePosition,
       sourceText: plan.slice.text,
       stripThinking: activeProfile.stripThinkingTags,
@@ -1096,10 +1118,14 @@ class TranslationService {
       final List<SentenceSlice> sentences;
       if (_optionsConfig.sentenceSplitEnabled) {
         final fixedSpans = fixedTermSpansForText(rawSource, terms, _matcher);
+        final styleSpans = (effectivePreserveInlineFormatTags && inlinesAligned)
+            ? buildStyleSpansFromInlines(inlines)
+            : const <({int start, int end, bool italic, bool bold})>[];
         final split = SentenceSplitter.split(
           rawSource,
           mergeMode: _optionsConfig.sentenceMergeMode,
           fixedTermSpans: fixedSpans,
+          styleSpans: styleSpans,
         );
         sentences = split.isEmpty
             ? <SentenceSlice>[
@@ -1124,6 +1150,10 @@ class TranslationService {
         bool hasItalicTags,
         bool hasBoldTags,
         bool invertItalic,
+        bool invertBold,
+        bool coupledBoldToItalic,
+        bool wholeSliceItalic,
+        bool wholeSliceBold,
         QuoteContinuationPosition quotePosition,
         List<TermMatch> rawMatches,
         PromptBuildResult prompt,
@@ -1166,6 +1196,10 @@ class TranslationService {
                 hasItalicTags: false,
                 hasBoldTags: false,
                 invertItalic: false,
+                invertBold: false,
+                coupledBoldToItalic: false,
+                wholeSliceItalic: false,
+                wholeSliceBold: false,
               );
         final sentPrompt = _promptBuilder.build(
           sourceText: tagged.taggedText,
@@ -1209,6 +1243,10 @@ class TranslationService {
           hasItalicTags: tagged.hasItalicTags,
           hasBoldTags: tagged.hasBoldTags,
           invertItalic: tagged.invertItalic,
+          invertBold: tagged.invertBold,
+          coupledBoldToItalic: tagged.coupledBoldToItalic,
+          wholeSliceItalic: tagged.wholeSliceItalic,
+          wholeSliceBold: tagged.wholeSliceBold,
           quotePosition: quotePos,
           rawMatches: sentMatches,
           prompt: sentPrompt,
@@ -1259,6 +1297,12 @@ class TranslationService {
           ],
         if (sentencePlans.any((p) => p.invertItalic))
           'invertItalicMask': [for (final p in sentencePlans) p.invertItalic],
+        if (sentencePlans.any((p) => p.invertBold))
+          'invertBoldMask': [for (final p in sentencePlans) p.invertBold],
+        if (sentencePlans.any((p) => p.coupledBoldToItalic))
+          'coupledBoldToItalicMask': [
+            for (final p in sentencePlans) p.coupledBoldToItalic,
+          ],
         'sentences': [
           for (final sp in sentencePlans) sp.prompt.fingerprint,
         ],
@@ -1581,6 +1625,10 @@ class TranslationService {
           expectItalicTags: plan.hasItalicTags,
           expectBoldTags: plan.hasBoldTags,
           invertItalic: plan.invertItalic,
+          invertBold: plan.invertBold,
+          coupledBoldToItalic: plan.coupledBoldToItalic,
+          wholeSliceItalic: plan.wholeSliceItalic,
+          wholeSliceBold: plan.wholeSliceBold,
           quotePosition: plan.quotePosition,
           sourceText: plan.slice.text,
           stripThinking: activeProfile.stripThinkingTags,

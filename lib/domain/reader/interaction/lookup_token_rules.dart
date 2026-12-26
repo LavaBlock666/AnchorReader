@@ -432,3 +432,31 @@ List<LookupTokenSpan> tokenizeDictionaryText(
   if (start >= end) return null;
   return (start: start, end: end);
 }
+
+const String _singlePosAbbrPattern =
+    r'(?:link-v\.|v\.aux\.|v\.t\.|v\.i\.|interj\.|modal\.|prep\.|conj\.|pron\.|abbr\.|pref\.|suff\.|comb\.|adj\.|adv\.|art\.|num\.|aux\.|det\.|int\.|phr\.|pl\.|vt\.|vi\.|ad\.|n\.|v\.|a\.|s\.|r\.)';
+
+final RegExp _leadingBracketPosRegex = RegExp(r'^\[[^\[\]\n]{1,12}\]');
+final RegExp _leadingAbbrPosRegex = RegExp(
+  '^$_singlePosAbbrPattern(?:\\s*[&/]\\s*$_singlePosAbbrPattern)*(?=\$|\\s|[^\\x00-\\x7F])',
+  caseSensitive: false,
+);
+
+/// Splits a leading dictionary part-of-speech or bracketed domain tag (such as
+/// `n.`, `vt.& vi.`, `adj.`, `r.`, `[计]`) from the remainder of [line].
+///
+/// Always preserves UTF-16 offsets strictly (`posTag + rest == line`).
+({String posTag, String rest})? splitLeadingDictionaryPosTag(String line) {
+  if (line.isEmpty) return null;
+  final bracket = _leadingBracketPosRegex.firstMatch(line);
+  if (bracket != null) {
+    final tag = bracket.group(0)!;
+    return (posTag: tag, rest: line.substring(tag.length));
+  }
+  final abbr = _leadingAbbrPosRegex.firstMatch(line);
+  if (abbr != null) {
+    final tag = abbr.group(0)!;
+    return (posTag: tag, rest: line.substring(tag.length));
+  }
+  return null;
+}

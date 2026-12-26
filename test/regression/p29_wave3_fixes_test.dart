@@ -114,7 +114,8 @@ void main() {
       expect(italicRuns, hasLength(1));
       expect(italicRuns.single.text, 'How did I get here?');
 
-      // 2. injectInlineFormatTags bridges isolated whitespace gap between italic spans.
+      // 2. injectInlineFormatTags bridges isolated whitespace gap between italic spans,
+      // and avoids inverting across a sentence boundary.
       final tagged = injectInlineFormatTags(
         text: 'Warmth. How did I get here?',
         inlines: const [
@@ -124,13 +125,12 @@ void main() {
           EpubInline(text: 'did I get here?', italic: true),
         ],
       );
-      expect(tagged.invertItalic, isTrue);
-      expect(tagged.taggedText, '「Warmth.」 How did I get here?');
+      expect(tagged.invertItalic, isFalse);
+      expect(tagged.taggedText, 'Warmth. 「How did I get here?」');
       final decodedWarmth = validateAndNormalizeInlineTags(
-        translated: '「暖意。」我怎么会来到这里？',
+        translated: '暖意。「我怎么会来到这里？」',
         expectItalic: true,
         expectBold: false,
-        invertItalic: true,
       );
       expect(decodedWarmth.text, '暖意。<i>我怎么会来到这里？</i>');
 

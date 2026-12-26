@@ -246,23 +246,61 @@ void main() {
       expect(slices[1].text.startsWith('She '), isFalse);
     });
 
-    test('#4 fixed-term hard isolation never merges fixed-term & plain sentences (guidance does not isolate)', () {
+    test('#4 single-fixed-term rule merges plain sentences into fixed sentence and never merges two fixed sentences', () {
       const p =
           'The road climbed steeply upward past the rocks. '
           'Alder stopped beside the cold stream. '
           'Sunlight flickered gently on the moss.';
-      final terms = [
+      final oneFixed = [
         _term('1', 'Alder', '奥尔德', mode: GlossaryTermMode.fixed),
         _term('2', 'stream', '小溪/溪流', mode: GlossaryTermMode.guidance),
       ];
-      final fixedSpans = fixedTermSpansForText(p, terms);
-      final slices = SentenceSplitter.split(
+      final mergedWithOneFixed = SentenceSplitter.split(
         p,
         mergeMode: SentenceMergeMode.longChunk,
-        fixedTermSpans: fixedSpans,
+        fixedTermSpans: fixedTermSpansForText(p, oneFixed),
       );
-      expect(slices.length, 3);
-      expect(slices[1].text, 'Alder stopped beside the cold stream.');
+      expect(mergedWithOneFixed.length, 1);
+
+      // Two fixed-term sentences never merge together, even inside longChunk.
+      const pTwoFixed =
+          'Alder paused by the gate. '
+          'Bram walked down the lane. '
+          'The evening breeze cooled the stone wall.';
+      final twoFixed = [
+        _term('1', 'Alder', '奥尔德', mode: GlossaryTermMode.fixed),
+        _term('2', 'Bram', '布拉姆', mode: GlossaryTermMode.fixed),
+      ];
+      final twoFixedSlices = SentenceSplitter.split(
+        pTwoFixed,
+        mergeMode: SentenceMergeMode.longChunk,
+        fixedTermSpans: fixedTermSpansForText(pTwoFixed, twoFixed),
+      );
+      expect(twoFixedSlices.length, 2);
+      expect(twoFixedSlices[0].text, 'Alder paused by the gate.');
+      expect(
+        twoFixedSlices[1].text,
+        'Bram walked down the lane. The evening breeze cooled the stone wall.',
+      );
+
+      // Plain + fixed + plain + fixed + plain -> 2 balanced chunks, each with 1 fixed sentence.
+      const pAlternating =
+          'Rain fell on the roof. '
+          'Alder lit the lamp. '
+          'Shadows shifted across the hall. '
+          'Bram shut the heavy door. '
+          'Silence returned at last.';
+      final alternatingSlices = SentenceSplitter.split(
+        pAlternating,
+        mergeMode: SentenceMergeMode.longChunk,
+        fixedTermSpans: fixedTermSpansForText(pAlternating, twoFixed),
+      );
+      expect(alternatingSlices.length, 2);
+      for (final slice in alternatingSlices) {
+        final hasAlder = slice.text.contains('Alder');
+        final hasBram = slice.text.contains('Bram');
+        expect(hasAlder && hasBram, isFalse);
+      }
 
       // If only guidance is present, fixedSpans is empty -> merges cleanly.
       final guidanceOnly = [

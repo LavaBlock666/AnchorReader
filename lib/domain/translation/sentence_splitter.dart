@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'inline_format_tags.dart';
+
 enum SentenceMergeMode {
   fine('fine', '细粒度逐句', minMergeChars: 8, targetMergeChars: 8, maxSentenceChars: 320),
   balanced('balanced', '均衡合并', minMergeChars: 60, targetMergeChars: 180, maxSentenceChars: 320),
@@ -50,7 +52,8 @@ class SentenceSlice {
 /// - 正确豁免缩写（`Mr.`/`Dr.`/`i.e.`/`U.S.A.`/单字母首字母缩写）、小数与省略号；
 /// - 保护段内成对双引号（`“...”` 与 `"..."`），避免引号内多句拆散导致译文引号错位；
 /// - 保护省略号/逗号后紧接引号或小写归属语（如 `“Who...,she began to ask…”`）不被误拆；
-/// - 支持 `fixedTermSpans` 硬隔离（有固定术语的句子与无固定术语的句子不合并）；
+/// - 支持 `fixedTermSpans` 单替换句合并约束（禁止合并两个均含固定术语的句子；无替换句可并入相邻替换句）；
+/// - 支持 `styleSpans` 动态检测每句斜体/粗体极性，避免反相句与普通句强行混并；
 /// - `balanced`/`longChunk` 在连续可合并区间内使用 DP 均衡划分（最少组数 → 最小化最大组长度 + 指代不明代词边界软惩罚）；
 /// - 严格保证 `[start, end)` 与原文偏移一致。
 class SentenceSplitter {
@@ -439,13 +442,32 @@ class SentenceSplitter {
     return i < endIdx && _isAsciiLower(text.codeUnitAt(i));
   }
 
+  static bool _regimesConflict(
+    ({InlineStyleRegime italic, InlineStyleRegime bold}) a,
+    ({InlineStyleRegime italic, InlineStyleRegime bold}) b,
+  ) {
+    final italicConflict =
+        (a.italic == InlineStyleRegime.inverted &&
+            b.italic == InlineStyleRegime.normal) ||
+        (a.italic == InlineStyleRegime.normal &&
+            b.italic == InlineStyleRegime.inverted);
+    final boldConflict =
+        (a.bold == InlineStyleRegime.inverted &&
+            b.bold == InlineStyleRegime.normal) ||
+        (a.bold == InlineStyleRegime.normal &&
+            b.bold == InlineStyleRegime.inverted);
+    return italicConflict || boldConflict;
+  }
+
   /// DP optimal balanced partition of a contiguous run of sentence spans.
   /// Primary goal: minimize group count `k`.
   /// Secondary goal: minimize `maxGroupLen + pronounCuts * _ambiguousPronounCutPenalty`.
   /// Tie-breaker: minimize sum of squared deviations from ideal group length `totalLen / k`.
+  /// Constraint: at most ONE sentence containing fixed terms per merged group.
   static List<({int start, int end})> _partitionRunBalanced(
     String text,
     List<({int start, int end})> run, {
+    required List<bool> hasFixedFlags,
     required int targetMergeChars,
   }) {
     final m = run.length;
@@ -461,7 +483,10 @@ class SentenceSplitter {
     final minGroups = List<int>.filled(m + 1, 0);
     for (var i = m - 1; i >= 0; i--) {
       var best = 1 + minGroups[i + 1];
+      var fixedCount = hasFixedFlags[i] ? 1 : 0;
       for (var j = i + 1; j < m; j++) {
+        if (hasFixedFlags[j]) fixedCount++;
+        if (fixedCount > 1) break;
         if (run[j].end - run[i].start > targetMergeChars) break;
         final cand = 1 + minGroups[j + 1];
         if (cand < best) best = cand;
@@ -478,14 +503,6 @@ class SentenceSplitter {
     final totalLen = run.fold<int>(0, (acc, s) => acc + (s.end - s.start));
     final idealMean = totalLen / totalGroups;
 
-    // Step 2: Bottom-up DP over suffix states (i, groupsLeft) isn't even needed
-    // if we track (maxLen, pronounCuts, variance) for suffix minGroups[i] using
-    // state DP keyed on exact maxLen? Instead, run exact DP on (i) storing the
-    // best partition suffix minimizing (maxLen + pronounCuts * penalty, variance).
-    // Note: maxLen is monotonic under composition; for small runs (typically 2..20
-    // sentences in a paragraph), standard (maxLen, pronounCuts, variance) DP
-    // gives optimal results cleanly. We also cap exact candidate tracking per i
-    // if a paragraph is extraordinarily huge.
     final nextIdx = List<int>.filled(m, m);
     final bestScore = List<int>.filled(m + 1, 0);
     final bestMaxLen = List<int>.filled(m + 1, 0);
@@ -500,8 +517,11 @@ class SentenceSplitter {
       var chosenCuts = 0;
       var chosenScore = 0;
       var chosenSqDev = 0.0;
+      var fixedCount = 0;
 
       for (var j = i; j < m; j++) {
+        if (hasFixedFlags[j]) fixedCount++;
+        if (j > i && fixedCount > 1) break;
         final groupLen = run[j].end - run[i].start;
         if (j > i && groupLen > targetMergeChars) break;
         if (1 + minGroups[j + 1] != requiredGroups) continue;
@@ -550,6 +570,8 @@ class SentenceSplitter {
     int? targetMergeChars,
     int? maxSentenceChars,
     List<({int start, int end})> fixedTermSpans = const <({int start, int end})>[],
+    List<({int start, int end, bool italic, bool bold})> styleSpans =
+        const <({int start, int end, bool italic, bool bold})>[],
   }) {
     if (text.trim().isEmpty) return const <SentenceSlice>[];
     final effectiveMin = minFragmentChars ?? defaultMinFragmentChars;
@@ -692,8 +714,24 @@ class SentenceSplitter {
     }
     if (rawSpans.isEmpty) return const <SentenceSlice>[];
 
-    // Step 1: merge tiny fragments (< effectiveMin) cleanly within effectiveMax,
-    // preferring a neighbor with matching fixed-term status when possible.
+    // Step 1: merge tiny fragments (< effectiveMin) cleanly within effectiveMax.
+    // Rule: never merge two fixed-term sentences together, and never merge
+    // sentences with conflicting inverted vs normal inline style regimes.
+    ({InlineStyleRegime italic, InlineStyleRegime bold}) regimeFor(
+      ({int start, int end}) span,
+    ) =>
+        styleSpans.isEmpty
+            ? (
+                italic: InlineStyleRegime.normal,
+                bold: InlineStyleRegime.normal,
+              )
+            : detectSentenceStyleRegimes(
+                text: text,
+                sliceStart: span.start,
+                sliceEnd: span.end,
+                styleSpans: styleSpans,
+              );
+
     final merged = List<({int start, int end})>.of(rawSpans);
     if (effectiveMin > 0) {
       var idx = 0;
@@ -705,54 +743,44 @@ class SentenceSplitter {
           continue;
         }
         final curHasFixed = spanHasFixedTerm(cur.start, cur.end, fixedTermSpans);
-        final canPrev = idx > 0 && cur.end - merged[idx - 1].start <= effectiveMax;
-        final canNext = idx + 1 < merged.length &&
-            merged[idx + 1].end - cur.start <= effectiveMax;
-        final prevSame = canPrev &&
-            spanHasFixedTerm(
+        final curRegime = regimeFor(cur);
+        final canPrev = idx > 0 &&
+            cur.end - merged[idx - 1].start <= effectiveMax &&
+            !(curHasFixed &&
+                spanHasFixedTerm(
                   merged[idx - 1].start,
                   merged[idx - 1].end,
                   fixedTermSpans,
-                ) ==
-                curHasFixed;
-        final nextSame = canNext &&
-            spanHasFixedTerm(
+                )) &&
+            !_regimesConflict(curRegime, regimeFor(merged[idx - 1]));
+        final canNext = idx + 1 < merged.length &&
+            merged[idx + 1].end - cur.start <= effectiveMax &&
+            !(curHasFixed &&
+                spanHasFixedTerm(
                   merged[idx + 1].start,
                   merged[idx + 1].end,
                   fixedTermSpans,
-                ) ==
-                curHasFixed;
+                )) &&
+            !_regimesConflict(curRegime, regimeFor(merged[idx + 1]));
 
-        if (prevSame) {
+        if (canPrev) {
           merged[idx - 1] = (start: merged[idx - 1].start, end: cur.end);
           merged.removeAt(idx);
           continue;
         }
-        if (nextSame) {
+        if (canNext) {
           merged[idx + 1] = (start: cur.start, end: merged[idx + 1].end);
           merged.removeAt(idx);
           continue;
-        }
-        // Only merge across fixed-term boundary when there is no matching neighbor
-        // and the fragment is genuinely tiny (< 8 chars).
-        if (fixedTermSpans.isEmpty) {
-          if (canPrev) {
-            merged[idx - 1] = (start: merged[idx - 1].start, end: cur.end);
-            merged.removeAt(idx);
-            continue;
-          }
-          if (canNext) {
-            merged[idx + 1] = (start: cur.start, end: merged[idx + 1].end);
-            merged.removeAt(idx);
-            continue;
-          }
         }
         idx++;
       }
     }
 
-    // Step 1b: partition into maximal contiguous runs sharing the same
-    // fixed-term presence, then apply DP balanced grouping per run.
+    // Step 1b: partition into maximal contiguous runs with compatible style
+    // regimes (inverted never mixes with normal on the same channel), then
+    // apply DP balanced grouping enforcing at most ONE fixed-term sentence per
+    // merged chunk.
     List<({int start, int end})> grouped;
     if ((mergeMode == SentenceMergeMode.balanced ||
             mergeMode == SentenceMergeMode.longChunk) &&
@@ -760,26 +788,40 @@ class SentenceSplitter {
       grouped = <({int start, int end})>[];
       var runStart = 0;
       while (runStart < merged.length) {
-        final runHasFixed = spanHasFixedTerm(
-          merged[runStart].start,
-          merged[runStart].end,
-          fixedTermSpans,
-        );
+        final firstRegime = regimeFor(merged[runStart]);
+        var hasNormalItalic = firstRegime.italic == InlineStyleRegime.normal;
+        var hasInvertedItalic = firstRegime.italic == InlineStyleRegime.inverted;
+        var hasNormalBold = firstRegime.bold == InlineStyleRegime.normal;
+        var hasInvertedBold = firstRegime.bold == InlineStyleRegime.inverted;
         var runEnd = runStart + 1;
-        while (runEnd < merged.length &&
-            spanHasFixedTerm(
-                  merged[runEnd].start,
-                  merged[runEnd].end,
-                  fixedTermSpans,
-                ) ==
-                runHasFixed) {
+        while (runEnd < merged.length) {
+          final nextRegime = regimeFor(merged[runEnd]);
+          final nextNormalIt = nextRegime.italic == InlineStyleRegime.normal;
+          final nextInvIt = nextRegime.italic == InlineStyleRegime.inverted;
+          final nextNormalBd = nextRegime.bold == InlineStyleRegime.normal;
+          final nextInvBd = nextRegime.bold == InlineStyleRegime.inverted;
+          if ((hasNormalItalic && nextInvIt) ||
+              (hasInvertedItalic && nextNormalIt) ||
+              (hasNormalBold && nextInvBd) ||
+              (hasInvertedBold && nextNormalBd)) {
+            break;
+          }
+          hasNormalItalic = hasNormalItalic || nextNormalIt;
+          hasInvertedItalic = hasInvertedItalic || nextInvIt;
+          hasNormalBold = hasNormalBold || nextNormalBd;
+          hasInvertedBold = hasInvertedBold || nextInvBd;
           runEnd++;
         }
         final runSlice = merged.sublist(runStart, runEnd);
+        final hasFixedFlags = [
+          for (final s in runSlice)
+            spanHasFixedTerm(s.start, s.end, fixedTermSpans),
+        ];
         grouped.addAll(
           _partitionRunBalanced(
             text,
             runSlice,
+            hasFixedFlags: hasFixedFlags,
             targetMergeChars: effectiveTarget,
           ),
         );

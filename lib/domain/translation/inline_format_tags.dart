@@ -7,7 +7,7 @@ const String inlineItalicWireOpen = '「';
 const String inlineItalicWireClose = '」';
 const String inlineBoldWireOpen = '『';
 const String inlineBoldWireClose = '』';
-const String inlineTagWireVersion = 'corner_v1';
+const String inlineTagWireVersion = 'corner_v2';
 
 final RegExp _anyInlineTagRegex = RegExp(
   r'</?(?:[ibIB]|s\d+)\b[^>]*>',
@@ -16,6 +16,37 @@ final RegExp _anyInlineTagRegex = RegExp(
 final RegExp _wireMarkerRegex = RegExp(r'[「」『』]');
 final RegExp _strictTagTokenRegex = RegExp(r'<([^<>]*)>');
 final RegExp _wordCharRegex = RegExp(r'[A-Za-z0-9\u4e00-\u9fff]');
+
+/// Per-channel style polarity for dynamic sentence-splitting compatibility.
+enum InlineStyleRegime { normal, allStyled, inverted }
+
+const Set<int> _closingPunctuationChars = <int>{
+  0x22, 0x27, 0x29, 0x5D, // " ' ) ]
+  0x2019, 0x201D, // ’ ”
+};
+
+const List<String> _inlineBoundaryAbbreviations = <String>[
+  'mr.',
+  'mrs.',
+  'ms.',
+  'dr.',
+  'st.',
+  'prof.',
+  'sr.',
+  'jr.',
+  'vs.',
+  'etc.',
+  'e.g.',
+  'i.e.',
+  'a.m.',
+  'p.m.',
+  'no.',
+  'vol.',
+  'ch.',
+  'fig.',
+  'inc.',
+  'ltd.',
+];
 
 /// 快速剥离句内局部格式标签（与残留模型标记），保证高度测量、复制和纯文本兜底绝不漏出标签。
 String stripInlineFormatTags(String text) {
@@ -29,16 +60,433 @@ String stripWireInlineMarkers(String text) {
   return text.replaceAll(_wireMarkerRegex, '');
 }
 
+/// 将 [EpubInline] 列表转为纯 Dart 区间表，供分句器进行动态格式极性检测。
+List<({int start, int end, bool italic, bool bold})> buildStyleSpansFromInlines(
+  List<EpubInline> inlines,
+) {
+  final out = <({int start, int end, bool italic, bool bold})>[];
+  var cursor = 0;
+  for (final inline in inlines) {
+    final len = inline.text.length;
+    if (len > 0 && !inline.isFirstLetter && (inline.italic || inline.bold)) {
+      out.add((
+        start: cursor,
+        end: cursor + len,
+        italic: inline.italic,
+        bold: inline.bold,
+      ));
+    }
+    cursor += len;
+  }
+  return out;
+}
+
+/// 从带 `「」`/`『』` 标记的文本中剥离标记，同时返回纯文本与区间样式表（供工作台拆句复用）。
+({
+  String plainText,
+  List<({int start, int end, bool italic, bool bold})> styleSpans,
+}) extractStyleSpansFromWireText(String wireText) {
+  if (!_wireMarkerRegex.hasMatch(wireText)) {
+    return (
+      plainText: wireText,
+      styleSpans: const <({int start, int end, bool italic, bool bold})>[],
+    );
+  }
+  final plainBuf = StringBuffer();
+  final spans = <({int start, int end, bool italic, bool bold})>[];
+  var inItalic = false;
+  var inBold = false;
+  var spanStart = 0;
+  var curItalic = false;
+  var curBold = false;
+  var pos = 0;
+
+  void flush() {
+    if (pos > spanStart && (curItalic || curBold)) {
+      spans.add((
+        start: spanStart,
+        end: pos,
+        italic: curItalic,
+        bold: curBold,
+      ));
+    }
+    spanStart = pos;
+    curItalic = inItalic;
+    curBold = inBold;
+  }
+
+  for (var i = 0; i < wireText.length; i++) {
+    final ch = wireText[i];
+    if (ch == inlineItalicWireOpen) {
+      flush();
+      inItalic = true;
+      curItalic = true;
+    } else if (ch == inlineItalicWireClose) {
+      flush();
+      inItalic = false;
+      curItalic = false;
+    } else if (ch == inlineBoldWireOpen) {
+      flush();
+      inBold = true;
+      curBold = true;
+    } else if (ch == inlineBoldWireClose) {
+      flush();
+      inBold = false;
+      curBold = false;
+    } else {
+      plainBuf.write(ch);
+      pos++;
+    }
+  }
+  flush();
+  return (plainText: plainBuf.toString(), styleSpans: spans);
+}
+
+void _sanitizeFlagArray(String slice, List<bool> arr, bool enabled) {
+  final len = arr.length;
+  if (!enabled) {
+    arr.fillRange(0, len, false);
+    return;
+  }
+  var i = 0;
+  while (i < len) {
+    if (!arr[i]) {
+      i++;
+      continue;
+    }
+    var j = i + 1;
+    while (j < len && arr[j]) {
+      j++;
+    }
+    var lead = i;
+    while (lead < j && slice[lead].trim().isEmpty) {
+      arr[lead] = false;
+      lead++;
+    }
+    var trail = j;
+    while (trail > lead && slice[trail - 1].trim().isEmpty) {
+      arr[trail - 1] = false;
+      trail--;
+    }
+    final sub = lead < trail ? slice.substring(lead, trail) : '';
+    if (!_wordCharRegex.hasMatch(sub)) {
+      arr.fillRange(lead, trail, false);
+    }
+    i = j;
+  }
+}
+
+void _bridgeWhitespaceGaps(String slice, List<bool> arr) {
+  final len = arr.length;
+  var i = 0;
+  while (i < len) {
+    if (!arr[i]) {
+      i++;
+      continue;
+    }
+    var endTrue = i + 1;
+    while (endTrue < len && arr[endTrue]) {
+      endTrue++;
+    }
+    var gapEnd = endTrue;
+    while (gapEnd < len &&
+        !arr[gapEnd] &&
+        slice[gapEnd] != '\n' &&
+        slice[gapEnd].trim().isEmpty) {
+      gapEnd++;
+    }
+    if (gapEnd > endTrue && gapEnd < len && arr[gapEnd]) {
+      arr.fillRange(endTrue, gapEnd, true);
+      i = gapEnd;
+    } else {
+      i = endTrue;
+    }
+  }
+}
+
+int _countWordSpans(List<bool> arr) {
+  var count = 0;
+  var i = 0;
+  final len = arr.length;
+  while (i < len) {
+    if (!arr[i]) {
+      i++;
+      continue;
+    }
+    count++;
+    while (i < len && arr[i]) {
+      i++;
+    }
+  }
+  return count;
+}
+
+int _countWordChars(String slice, List<bool> arr) {
+  var count = 0;
+  for (var i = 0; i < arr.length; i++) {
+    if (arr[i] && _wordCharRegex.hasMatch(slice[i])) {
+      count++;
+    }
+  }
+  return count;
+}
+
+bool _isAsciiAlpha(int c) =>
+    (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A);
+
+bool _isAsciiUpper(int c) => c >= 0x41 && c <= 0x5A;
+
+bool _isInlineSentenceTerminator(String text, int endExclusive) {
+  var i = endExclusive - 1;
+  while (i >= 0 &&
+      (text[i].trim().isEmpty ||
+          _closingPunctuationChars.contains(text.codeUnitAt(i)))) {
+    i--;
+  }
+  if (i < 0) return false;
+  final code = text.codeUnitAt(i);
+  if (code == 0x21 || code == 0x3F || code == 0x2026) {
+    return true;
+  }
+  if (code != 0x2E) return false;
+  // Ellipsis (`...`) is not a clean sentence boundary between style spans.
+  if (i > 0 && text.codeUnitAt(i - 1) == 0x2E) return false;
+  if (i + 1 < text.length && text.codeUnitAt(i + 1) == 0x2E) return false;
+  // Check common abbreviations (e.g. `Mr.`, `Dr.`, `i.e.`).
+  final startWin = i >= 6 ? i - 6 : 0;
+  final lowerPrefix = text.substring(startWin, i + 1).toLowerCase();
+  for (final abbr in _inlineBoundaryAbbreviations) {
+    if (!lowerPrefix.endsWith(abbr)) continue;
+    final startIdx = i + 1 - abbr.length;
+    if (startIdx == 0 || !_isAsciiAlpha(text.codeUnitAt(startIdx - 1))) {
+      return false;
+    }
+  }
+  // Single uppercase initial (`J.`).
+  if (i >= 1 && _isAsciiUpper(text.codeUnitAt(i - 1))) {
+    final before = i == 1 ? null : text.codeUnitAt(i - 2);
+    if (before == null || !_isAsciiAlpha(before)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _hasSentenceBoundaryBetweenTwoSpans(
+  String slice,
+  List<bool> styledFlags,
+  List<bool> unstyledFlags,
+) {
+  final len = slice.length;
+  int? styledStart;
+  int? styledEnd;
+  int? unstyledStart;
+  int? unstyledEnd;
+
+  for (var i = 0; i < len; i++) {
+    if (styledFlags[i]) {
+      styledStart ??= i;
+      styledEnd = i + 1;
+    }
+    if (unstyledFlags[i]) {
+      unstyledStart ??= i;
+      unstyledEnd = i + 1;
+    }
+  }
+  if (styledStart == null ||
+      styledEnd == null ||
+      unstyledStart == null ||
+      unstyledEnd == null) {
+    return false;
+  }
+
+  final firstEnd = styledStart < unstyledStart ? styledEnd : unstyledEnd;
+  final secondStart = styledStart < unstyledStart ? unstyledStart : styledStart;
+  if (secondStart < firstEnd) return false;
+  if (_isInlineSentenceTerminator(slice, firstEnd)) return true;
+  if (secondStart > firstEnd &&
+      _isInlineSentenceTerminator(slice, secondStart)) {
+    return true;
+  }
+  return false;
+}
+
+bool _shouldInvertStyleChannel(
+  String slice,
+  List<bool> styledFlags,
+  List<bool> unstyledFlags,
+) {
+  final styledSpanCount = _countWordSpans(styledFlags);
+  final unstyledSpanCount = _countWordSpans(unstyledFlags);
+  if (styledSpanCount == 0 || unstyledSpanCount == 0) return false;
+  if (unstyledSpanCount < styledSpanCount) return true;
+  if (unstyledSpanCount == styledSpanCount) {
+    if (unstyledSpanCount == 1 &&
+        _hasSentenceBoundaryBetweenTwoSpans(slice, styledFlags, unstyledFlags)) {
+      return false;
+    }
+    final styledWordChars = _countWordChars(slice, styledFlags);
+    final unstyledWordChars = _countWordChars(slice, unstyledFlags);
+    if (styledWordChars >= unstyledWordChars * 2) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool _boolListsEqual(List<bool> a, List<bool> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// Emits strictly nested minimal markers: `『』` (bold) always wraps `「」` (italic)
+/// without redundantly closing and reopening `『』` across inner `「」` runs.
+({String text, bool usedItalic, bool usedBold}) _emitNestedMarkers({
+  required String slice,
+  required List<bool> boldFlags,
+  required List<bool> italicFlags,
+  required String boldOpen,
+  required String boldClose,
+  required String italicOpen,
+  required String italicClose,
+}) {
+  final out = StringBuffer();
+  var inBold = false;
+  var inItalic = false;
+  var usedBold = false;
+  var usedItalic = false;
+
+  for (var i = 0; i < slice.length; i++) {
+    final wantBold = boldFlags[i];
+    final wantItalic = italicFlags[i];
+
+    if (wantBold != inBold) {
+      if (inItalic) {
+        out.write(italicClose);
+        inItalic = false;
+      }
+      if (inBold) {
+        out.write(boldClose);
+        inBold = false;
+      }
+      if (wantBold) {
+        out.write(boldOpen);
+        inBold = true;
+        usedBold = true;
+      }
+    }
+
+    if (wantItalic != inItalic) {
+      if (inItalic) {
+        out.write(italicClose);
+        inItalic = false;
+      } else {
+        out.write(italicOpen);
+        inItalic = true;
+        usedItalic = true;
+      }
+    }
+
+    out.write(slice[i]);
+  }
+
+  if (inItalic) out.write(italicClose);
+  if (inBold) out.write(boldClose);
+
+  return (text: out.toString(), usedItalic: usedItalic, usedBold: usedBold);
+}
+
+/// 动态检测单个英文句子在斜体/粗体通道上的格式极性（`normal`/`allStyled`/`inverted`）。
+({InlineStyleRegime italic, InlineStyleRegime bold}) detectSentenceStyleRegimes({
+  required String text,
+  required int sliceStart,
+  required int sliceEnd,
+  required List<({int start, int end, bool italic, bool bold})> styleSpans,
+}) {
+  final end = sliceEnd.clamp(sliceStart, text.length);
+  if (end <= sliceStart || styleSpans.isEmpty) {
+    return (
+      italic: InlineStyleRegime.normal,
+      bold: InlineStyleRegime.normal,
+    );
+  }
+  final len = end - sliceStart;
+  final italicFlags = List<bool>.filled(len, false);
+  final boldFlags = List<bool>.filled(len, false);
+  for (final span in styleSpans) {
+    if (span.end <= sliceStart) continue;
+    if (span.start >= end) continue;
+    final s = span.start < sliceStart ? sliceStart : span.start;
+    final e = span.end > end ? end : span.end;
+    for (var p = s; p < e; p++) {
+      final idx = p - sliceStart;
+      if (span.italic) italicFlags[idx] = true;
+      if (span.bold) boldFlags[idx] = true;
+    }
+  }
+
+  final slice = text.substring(sliceStart, end);
+  var hasWordChars = false;
+  var allItalic = true;
+  var allBold = true;
+  for (var i = 0; i < len; i++) {
+    if (_wordCharRegex.hasMatch(slice[i])) {
+      hasWordChars = true;
+      if (!italicFlags[i]) allItalic = false;
+      if (!boldFlags[i]) allBold = false;
+    }
+  }
+  if (!hasWordChars) {
+    return (
+      italic: InlineStyleRegime.normal,
+      bold: InlineStyleRegime.normal,
+    );
+  }
+
+  InlineStyleRegime classifyChannel(List<bool> flags, bool allStyled) {
+    if (allStyled) return InlineStyleRegime.allStyled;
+    if (!flags.any((v) => v)) return InlineStyleRegime.normal;
+    final copy = List<bool>.from(flags);
+    _sanitizeFlagArray(slice, copy, true);
+    _bridgeWhitespaceGaps(slice, copy);
+    if (!copy.any((v) => v)) return InlineStyleRegime.normal;
+    final unstyled = List<bool>.generate(len, (i) => !copy[i]);
+    _sanitizeFlagArray(slice, unstyled, true);
+    _bridgeWhitespaceGaps(slice, unstyled);
+    return _shouldInvertStyleChannel(slice, copy, unstyled)
+        ? InlineStyleRegime.inverted
+        : InlineStyleRegime.normal;
+  }
+
+  return (
+    italic: classifyChannel(italicFlags, allItalic),
+    bold: classifyChannel(boldFlags, allBold),
+  );
+}
+
 /// 为单个英文句子注入轻量单 token 分隔符（斜体 `「…」` / 粗体 `『…』`）。
 ///
 /// 规则：
 /// - 忽略 `inline.isFirstLetter`（章首首字母放大/加粗不作为重点词强调）；
-/// - 若整句所有实词均同为斜体（或均同为粗体），不加该类标记（交由整句样式继承）；
+/// - 独立检测斜体与粗体通道：整句同为斜体/粗体时置 `wholeSliceItalic`/`wholeSliceBold` 且不加该类标记；
 /// - 碰撞保护：原文若已含 `「`/`」` 则跳过斜体标记，若已含 `『`/`』` 则跳过粗体标记；
-/// - 反相斜体折叠：当整句绝大多数为斜体、仅少数词语还原为正体时，设置 `invertItalic = true`，
-///   改为只用一对 `「…」` 包裹少数正体强调词，大幅降低模型标注复杂度。
-({String taggedText, bool hasItalicTags, bool hasBoldTags, bool invertItalic})
-    injectInlineFormatTags({
+/// - 动态反相折叠：当某通道绝大多数为已样式化、反相后标记对数更少（或无句界分隔且长度比 ≥ 2x）时，
+///   改为只用更少的标记包裹未样式化强调词；
+/// - 多格式复合耦合：当斜体与粗体通道最终标记区间完全重合时，合并为单对 `「…」` 传输并置
+///   `coupledBoldToItalic = true`，避免冗余的 `『「…」』` 嵌套。
+({
+  String taggedText,
+  bool hasItalicTags,
+  bool hasBoldTags,
+  bool invertItalic,
+  bool invertBold,
+  bool coupledBoldToItalic,
+  bool wholeSliceItalic,
+  bool wholeSliceBold,
+}) injectInlineFormatTags({
   required String text,
   required List<EpubInline> inlines,
   int sliceStart = 0,
@@ -52,6 +500,10 @@ String stripWireInlineMarkers(String text) {
       hasItalicTags: false,
       hasBoldTags: false,
       invertItalic: false,
+      invertBold: false,
+      coupledBoldToItalic: false,
+      wholeSliceItalic: false,
+      wholeSliceBold: false,
     );
   }
 
@@ -97,6 +549,10 @@ String stripWireInlineMarkers(String text) {
       hasItalicTags: false,
       hasBoldTags: false,
       invertItalic: false,
+      invertBold: false,
+      coupledBoldToItalic: false,
+      wholeSliceItalic: false,
+      wholeSliceBold: false,
     );
   }
 
@@ -106,6 +562,9 @@ String stripWireInlineMarkers(String text) {
   final hasBoldCollision =
       slice.contains(inlineBoldWireOpen) ||
       slice.contains(inlineBoldWireClose);
+
+  final wholeSliceItalic = !hasItalicCollision && allWordsItalic;
+  final wholeSliceBold = !hasBoldCollision && allWordsBold;
 
   final trackItalic =
       !hasItalicCollision && !allWordsItalic && italicFlags.any((v) => v);
@@ -117,109 +576,21 @@ String stripWireInlineMarkers(String text) {
       hasItalicTags: false,
       hasBoldTags: false,
       invertItalic: false,
+      invertBold: false,
+      coupledBoldToItalic: false,
+      wholeSliceItalic: wholeSliceItalic,
+      wholeSliceBold: wholeSliceBold,
     );
   }
 
-  // Zero out punctuation-only or whitespace-only styled spans so Hy-MT3 stays focused.
-  void sanitizeFlagArray(List<bool> arr, bool enabled) {
-    if (!enabled) {
-      arr.fillRange(0, len, false);
-      return;
-    }
-    var i = 0;
-    while (i < len) {
-      if (!arr[i]) {
-        i++;
-        continue;
-      }
-      var j = i + 1;
-      while (j < len && arr[j]) {
-        j++;
-      }
-      var lead = i;
-      while (lead < j && slice[lead].trim().isEmpty) {
-        arr[lead] = false;
-        lead++;
-      }
-      var trail = j;
-      while (trail > lead && slice[trail - 1].trim().isEmpty) {
-        arr[trail - 1] = false;
-        trail--;
-      }
-      final sub = lead < trail ? slice.substring(lead, trail) : '';
-      if (!_wordCharRegex.hasMatch(sub)) {
-        arr.fillRange(lead, trail, false);
-      }
-      i = j;
-    }
-  }
-
-  // Bridge whitespace-only gaps strictly between two active styled runs
-  // (e.g. `「How」 「did I get here?」`) into one contiguous span.
-  void bridgeWhitespaceGaps(List<bool> arr) {
-    var i = 0;
-    while (i < len) {
-      if (!arr[i]) {
-        i++;
-        continue;
-      }
-      var endTrue = i + 1;
-      while (endTrue < len && arr[endTrue]) {
-        endTrue++;
-      }
-      var gapEnd = endTrue;
-      while (gapEnd < len &&
-          !arr[gapEnd] &&
-          slice[gapEnd] != '\n' &&
-          slice[gapEnd].trim().isEmpty) {
-        gapEnd++;
-      }
-      if (gapEnd > endTrue && gapEnd < len && arr[gapEnd]) {
-        arr.fillRange(endTrue, gapEnd, true);
-        i = gapEnd;
-      } else {
-        i = endTrue;
-      }
-    }
-  }
-
-  int countWordSpans(List<bool> arr) {
-    var count = 0;
-    var i = 0;
-    while (i < len) {
-      if (!arr[i]) {
-        i++;
-        continue;
-      }
-      count++;
-      while (i < len && arr[i]) {
-        i++;
-      }
-    }
-    return count;
-  }
-
-  int countWordChars(List<bool> arr) {
-    var count = 0;
-    for (var i = 0; i < len; i++) {
-      if (arr[i] && _wordCharRegex.hasMatch(slice[i])) {
-        count++;
-      }
-    }
-    return count;
-  }
-
-  sanitizeFlagArray(italicFlags, trackItalic);
-  sanitizeFlagArray(boldFlags, trackBold);
-  bridgeWhitespaceGaps(italicFlags);
-  bridgeWhitespaceGaps(boldFlags);
+  _sanitizeFlagArray(slice, italicFlags, trackItalic);
+  _sanitizeFlagArray(slice, boldFlags, trackBold);
+  _bridgeWhitespaceGaps(slice, italicFlags);
+  _bridgeWhitespaceGaps(slice, boldFlags);
 
   // #18 Intra-word italic/bold glossary protection: only clear markers when
   // a style transition occurs strictly inside a single word (no whitespace
   // separating the styled and unstyled sides, e.g. `<i>Star</i>Clan`).
-  // Whole-word upright/italic contrasts inside space-separated multi-word
-  // phrases (e.g. `<i>Isn't she a</i> warrior <i>apprentice now?</i>`) must
-  // stay intact so inverted-italic folding works accurately.
   if (matchedTerms.isNotEmpty) {
     void clearIntraWordTransitions(List<bool> arr, int s, int e) {
       var hasIntraWordTransition = false;
@@ -249,77 +620,92 @@ String stripWireInlineMarkers(String text) {
   var effectiveItalicFlags = italicFlags;
   if (trackItalic && italicFlags.any((v) => v)) {
     final uprightFlags = List<bool>.generate(len, (i) => !italicFlags[i]);
-    sanitizeFlagArray(uprightFlags, true);
-    bridgeWhitespaceGaps(uprightFlags);
-    final italicSpanCount = countWordSpans(italicFlags);
-    final uprightSpanCount = countWordSpans(uprightFlags);
-    final italicWordChars = countWordChars(italicFlags);
-    final uprightWordChars = countWordChars(uprightFlags);
-    if (uprightSpanCount > 0 &&
-        (uprightSpanCount < italicSpanCount ||
-            (uprightSpanCount == italicSpanCount &&
-                italicWordChars >= uprightWordChars * 2))) {
+    _sanitizeFlagArray(slice, uprightFlags, true);
+    _bridgeWhitespaceGaps(slice, uprightFlags);
+    if (_shouldInvertStyleChannel(slice, italicFlags, uprightFlags)) {
       invertItalic = true;
       effectiveItalicFlags = uprightFlags;
     }
   }
 
-  final out = StringBuffer();
-  var usedItalic = false;
-  var usedBold = false;
-  var idx = 0;
-  while (idx < len) {
-    final b = boldFlags[idx];
-    final it = effectiveItalicFlags[idx];
-    var next = idx + 1;
-    while (next < len &&
-        boldFlags[next] == b &&
-        effectiveItalicFlags[next] == it) {
-      next++;
+  var invertBold = false;
+  var effectiveBoldFlags = boldFlags;
+  if (trackBold && boldFlags.any((v) => v)) {
+    final unboldFlags = List<bool>.generate(len, (i) => !boldFlags[i]);
+    _sanitizeFlagArray(slice, unboldFlags, true);
+    _bridgeWhitespaceGaps(slice, unboldFlags);
+    if (_shouldInvertStyleChannel(slice, boldFlags, unboldFlags)) {
+      invertBold = true;
+      effectiveBoldFlags = unboldFlags;
     }
-    final part = slice.substring(idx, next);
-    if (!b && !it) {
-      out.write(part);
-    } else {
-      if (b) {
-        out.write(inlineBoldWireOpen);
-        usedBold = true;
-      }
-      if (it) {
-        out.write(inlineItalicWireOpen);
-        usedItalic = true;
-      }
-      out.write(part);
-      if (it) out.write(inlineItalicWireClose);
-      if (b) out.write(inlineBoldWireClose);
-    }
-    idx = next;
   }
 
+  final hasActiveItalic =
+      trackItalic && effectiveItalicFlags.any((v) => v);
+  final hasActiveBold =
+      trackBold && effectiveBoldFlags.any((v) => v);
+
+  var coupledBoldToItalic = false;
+  List<bool> emitItalicFlags = effectiveItalicFlags;
+  List<bool> emitBoldFlags = effectiveBoldFlags;
+  if (hasActiveItalic &&
+      hasActiveBold &&
+      !hasItalicCollision &&
+      _boolListsEqual(effectiveItalicFlags, effectiveBoldFlags)) {
+    coupledBoldToItalic = true;
+    emitBoldFlags = List<bool>.filled(len, false);
+  }
+
+  final emitted = _emitNestedMarkers(
+    slice: slice,
+    boldFlags: emitBoldFlags,
+    italicFlags: emitItalicFlags,
+    boldOpen: inlineBoldWireOpen,
+    boldClose: inlineBoldWireClose,
+    italicOpen: inlineItalicWireOpen,
+    italicClose: inlineItalicWireClose,
+  );
+
   return (
-    taggedText: out.toString(),
-    hasItalicTags: usedItalic,
-    hasBoldTags: usedBold,
-    invertItalic: invertItalic && usedItalic,
+    taggedText: emitted.text,
+    hasItalicTags: emitted.usedItalic,
+    hasBoldTags: emitted.usedBold,
+    invertItalic: invertItalic && emitted.usedItalic,
+    invertBold: invertBold && (emitted.usedBold || coupledBoldToItalic),
+    coupledBoldToItalic: coupledBoldToItalic,
+    wholeSliceItalic: wholeSliceItalic,
+    wholeSliceBold: wholeSliceBold,
   );
 }
 
-/// Folds majority-italic wire-marked text (`「...」`) into inverted upright
-/// emphasis markers (e.g. `「Isn't she a」 warrior 「apprentice now?」` ->
-/// `Isn't she a 「warrior」 apprentice now?`, `inverted: true`).
-({String text, bool inverted}) foldInvertedItalicWireMarkers(String wireText) {
-  if (!wireText.contains(inlineItalicWireOpen) ||
-      !wireText.contains(inlineItalicWireClose)) {
-    return (text: wireText, inverted: false);
+/// Folds majority-styled wire-marked text (`「...」` and/or `『...』`) using
+/// independent per-channel inversion and compound marker coupling.
+({
+  String text,
+  bool invertItalic,
+  bool invertBold,
+  bool coupledBoldToItalic,
+  bool hasItalicTags,
+  bool hasBoldTags,
+}) foldInvertedFormatWireMarkers(String wireText) {
+  if (!_wireMarkerRegex.hasMatch(wireText)) {
+    return (
+      text: wireText,
+      invertItalic: false,
+      invertBold: false,
+      coupledBoldToItalic: false,
+      hasItalicTags: false,
+      hasBoldTags: false,
+    );
   }
 
-  // Parse non-italic-marker characters along with italic & bold flags.
   final chars = <String>[];
   final italicFlags = <bool>[];
   final boldFlags = <bool>[];
   var inItalic = false;
   var inBold = false;
   var seenItalicOpen = false;
+  var seenBoldOpen = false;
   var balanced = true;
   for (var i = 0; i < wireText.length; i++) {
     final ch = wireText[i];
@@ -342,6 +728,7 @@ String stripWireInlineMarkers(String text) {
         break;
       }
       inBold = true;
+      seenBoldOpen = true;
     } else if (ch == inlineBoldWireClose) {
       if (!inBold) {
         balanced = false;
@@ -354,133 +741,109 @@ String stripWireInlineMarkers(String text) {
       boldFlags.add(inBold);
     }
   }
-  if (!balanced || inItalic || inBold || !seenItalicOpen || chars.isEmpty) {
-    return (text: wireText, inverted: false);
+  if (!balanced ||
+      inItalic ||
+      inBold ||
+      (!seenItalicOpen && !seenBoldOpen) ||
+      chars.isEmpty) {
+    return (
+      text: wireText,
+      invertItalic: false,
+      invertBold: false,
+      coupledBoldToItalic: false,
+      hasItalicTags: seenItalicOpen,
+      hasBoldTags: seenBoldOpen,
+    );
   }
 
   final len = chars.length;
   final slice = chars.join();
 
-  void sanitizeFlagArray(List<bool> arr) {
-    var i = 0;
-    while (i < len) {
-      if (!arr[i]) {
-        i++;
-        continue;
-      }
-      var j = i + 1;
-      while (j < len && arr[j]) {
-        j++;
-      }
-      var lead = i;
-      while (lead < j && slice[lead].trim().isEmpty) {
-        arr[lead] = false;
-        lead++;
-      }
-      var trail = j;
-      while (trail > lead && slice[trail - 1].trim().isEmpty) {
-        arr[trail - 1] = false;
-        trail--;
-      }
-      final sub = lead < trail ? slice.substring(lead, trail) : '';
-      if (!_wordCharRegex.hasMatch(sub)) {
-        arr.fillRange(lead, trail, false);
-      }
-      i = j;
+  _sanitizeFlagArray(slice, italicFlags, seenItalicOpen);
+  _sanitizeFlagArray(slice, boldFlags, seenBoldOpen);
+  _bridgeWhitespaceGaps(slice, italicFlags);
+  _bridgeWhitespaceGaps(slice, boldFlags);
+
+  var invertItalic = false;
+  var effectiveItalic = italicFlags;
+  if (seenItalicOpen && italicFlags.any((v) => v)) {
+    final uprightFlags = List<bool>.generate(len, (i) => !italicFlags[i]);
+    _sanitizeFlagArray(slice, uprightFlags, true);
+    _bridgeWhitespaceGaps(slice, uprightFlags);
+    if (_shouldInvertStyleChannel(slice, italicFlags, uprightFlags)) {
+      invertItalic = true;
+      effectiveItalic = uprightFlags;
     }
   }
 
-  void bridgeWhitespaceGaps(List<bool> arr) {
-    var i = 0;
-    while (i < len) {
-      if (!arr[i]) {
-        i++;
-        continue;
-      }
-      var endTrue = i + 1;
-      while (endTrue < len && arr[endTrue]) {
-        endTrue++;
-      }
-      var gapEnd = endTrue;
-      while (gapEnd < len &&
-          !arr[gapEnd] &&
-          slice[gapEnd] != '\n' &&
-          slice[gapEnd].trim().isEmpty) {
-        gapEnd++;
-      }
-      if (gapEnd > endTrue && gapEnd < len && arr[gapEnd]) {
-        arr.fillRange(endTrue, gapEnd, true);
-        i = gapEnd;
-      } else {
-        i = endTrue;
-      }
+  var invertBold = false;
+  var effectiveBold = boldFlags;
+  if (seenBoldOpen && boldFlags.any((v) => v)) {
+    final unboldFlags = List<bool>.generate(len, (i) => !boldFlags[i]);
+    _sanitizeFlagArray(slice, unboldFlags, true);
+    _bridgeWhitespaceGaps(slice, unboldFlags);
+    if (_shouldInvertStyleChannel(slice, boldFlags, unboldFlags)) {
+      invertBold = true;
+      effectiveBold = unboldFlags;
     }
   }
 
-  int countWordSpans(List<bool> arr) {
-    var count = 0;
-    var i = 0;
-    while (i < len) {
-      if (!arr[i]) {
-        i++;
-        continue;
-      }
-      count++;
-      while (i < len && arr[i]) {
-        i++;
-      }
-    }
-    return count;
+  final hasActiveItalic = seenItalicOpen && effectiveItalic.any((v) => v);
+  final hasActiveBold = seenBoldOpen && effectiveBold.any((v) => v);
+
+  var coupledBoldToItalic = false;
+  var emitItalic = effectiveItalic;
+  var emitBold = effectiveBold;
+  if (hasActiveItalic &&
+      hasActiveBold &&
+      _boolListsEqual(effectiveItalic, effectiveBold)) {
+    coupledBoldToItalic = true;
+    emitBold = List<bool>.filled(len, false);
   }
 
-  int countWordChars(List<bool> arr) {
-    var count = 0;
-    for (var i = 0; i < len; i++) {
-      if (arr[i] && _wordCharRegex.hasMatch(slice[i])) count++;
-    }
-    return count;
+  if (!invertItalic && !invertBold && !coupledBoldToItalic) {
+    final reemitted = _emitNestedMarkers(
+      slice: slice,
+      boldFlags: emitBold,
+      italicFlags: emitItalic,
+      boldOpen: inlineBoldWireOpen,
+      boldClose: inlineBoldWireClose,
+      italicOpen: inlineItalicWireOpen,
+      italicClose: inlineItalicWireClose,
+    );
+    return (
+      text: reemitted.text,
+      invertItalic: false,
+      invertBold: false,
+      coupledBoldToItalic: false,
+      hasItalicTags: reemitted.usedItalic,
+      hasBoldTags: reemitted.usedBold,
+    );
   }
 
-  sanitizeFlagArray(italicFlags);
-  bridgeWhitespaceGaps(italicFlags);
-  final uprightFlags = List<bool>.generate(len, (i) => !italicFlags[i]);
-  sanitizeFlagArray(uprightFlags);
-  bridgeWhitespaceGaps(uprightFlags);
+  final emitted = _emitNestedMarkers(
+    slice: slice,
+    boldFlags: emitBold,
+    italicFlags: emitItalic,
+    boldOpen: inlineBoldWireOpen,
+    boldClose: inlineBoldWireClose,
+    italicOpen: inlineItalicWireOpen,
+    italicClose: inlineItalicWireClose,
+  );
+  return (
+    text: emitted.text,
+    invertItalic: invertItalic && emitted.usedItalic,
+    invertBold: invertBold && (emitted.usedBold || coupledBoldToItalic),
+    coupledBoldToItalic: coupledBoldToItalic,
+    hasItalicTags: emitted.usedItalic,
+    hasBoldTags: emitted.usedBold,
+  );
+}
 
-  final italicSpanCount = countWordSpans(italicFlags);
-  final uprightSpanCount = countWordSpans(uprightFlags);
-  final italicWordChars = countWordChars(italicFlags);
-  final uprightWordChars = countWordChars(uprightFlags);
-  final shouldInvert = uprightSpanCount > 0 &&
-      (uprightSpanCount < italicSpanCount ||
-          (uprightSpanCount == italicSpanCount &&
-              italicWordChars >= uprightWordChars * 2));
-  if (!shouldInvert) {
-    return (text: wireText, inverted: false);
-  }
-
-  final out = StringBuffer();
-  var idx = 0;
-  while (idx < len) {
-    final b = boldFlags[idx];
-    final it = uprightFlags[idx];
-    var next = idx + 1;
-    while (next < len && boldFlags[next] == b && uprightFlags[next] == it) {
-      next++;
-    }
-    final part = slice.substring(idx, next);
-    if (!b && !it) {
-      out.write(part);
-    } else {
-      if (b) out.write(inlineBoldWireOpen);
-      if (it) out.write(inlineItalicWireOpen);
-      out.write(part);
-      if (it) out.write(inlineItalicWireClose);
-      if (b) out.write(inlineBoldWireClose);
-    }
-    idx = next;
-  }
-  return (text: out.toString(), inverted: true);
+/// Backward-compatible wrapper around [foldInvertedFormatWireMarkers].
+({String text, bool inverted}) foldInvertedItalicWireMarkers(String wireText) {
+  final res = foldInvertedFormatWireMarkers(wireText);
+  return (text: res.text, inverted: res.invertItalic);
 }
 
 /// Strips intra-word wire markers (`「」`/`『』`) when they split a matched
@@ -517,8 +880,6 @@ String stripIntraWordWireMarkersForMatchedTerms(
     }
     final firstWireIdx = plainToWire[m.start];
     final lastWireIdx = plainToWire[m.end - 1];
-    // Skip multi-word phrases whose markers only sit at whole-word boundaries
-    // separated by whitespace (e.g. `「Isn't she a」 warrior 「apprentice now?」`).
     var hasIntraWordTransition = false;
     for (var i = firstWireIdx + 1; i < lastWireIdx; i++) {
       final ch = wireText[i];
@@ -564,8 +925,6 @@ String stripIntraWordWireMarkersForMatchedTerms(
       }
     }
     if (!foundInteriorMarker) continue;
-    // Also remove immediately adjacent closing/opening boundary markers paired
-    // with an interior marker (e.g. `Word「part」` -> `Wordpart`).
     var right = lastWireIdx + 1;
     while (right < wireText.length &&
         (interiorItalicDelta > 0 || interiorBoldDelta > 0)) {
@@ -613,30 +972,57 @@ String stripIntraWordWireMarkersForMatchedTerms(
 /// - `#8` 嵌套角括号还原：若原文含双引号且译文出现平衡的两层嵌套 `「…「…」…」`，
 ///   自动将外层 `「」` 还原为中文对话引号 `“”`，保留内层 `「」` 为 `<i>…</i>`；
 /// - 任意破损、未闭合、错配或模型幻觉增生的标记都会安全剥离；
-/// - 若 `invertItalic` 为真，会将译文中标记出的正体强调词反相还原为「其余部分斜体、被标词语正体」；
-///   若反相场景下模型丢失/损坏标记，则保守回退整句斜体 `<i>…</i>`。
+/// - 支持独立通道反相（`invertItalic`/`invertBold`）、多格式复合耦合（`coupledBoldToItalic`）
+///   与整句风格继承（`wholeSliceItalic`/`wholeSliceBold`）。
 ({String text, bool valid, bool hadTags}) validateAndNormalizeInlineTags({
   required String translated,
   required bool expectItalic,
   required bool expectBold,
   bool invertItalic = false,
+  bool invertBold = false,
+  bool coupledBoldToItalic = false,
+  bool wholeSliceItalic = false,
+  bool wholeSliceBold = false,
   String sourceText = '',
 }) {
   final hasWire = _wireMarkerRegex.hasMatch(translated);
   final hasHtml = translated.contains('<') || translated.contains('>');
+  final needsTransform = invertItalic ||
+      invertBold ||
+      coupledBoldToItalic ||
+      wholeSliceItalic ||
+      wholeSliceBold;
 
-  ({String text, bool valid, bool hadTags}) fallbackInverted(String raw) {
+  ({String text, bool valid, bool hadTags}) fallbackWrapped(String raw) {
     final cleaned = stripInlineFormatTags(stripWireInlineMarkers(raw)).trim();
     if (cleaned.isEmpty) {
       return (text: '', valid: false, hadTags: false);
     }
-    return (text: '<i>$cleaned</i>', valid: false, hadTags: true);
+    final wrapBold = invertBold || wholeSliceBold;
+    final wrapItalic = invertItalic || wholeSliceItalic;
+    if (!wrapBold && !wrapItalic) {
+      return (text: cleaned, valid: false, hadTags: false);
+    }
+    final wrapped = '${wrapBold ? '<b>' : ''}${wrapItalic ? '<i>' : ''}'
+        '$cleaned'
+        '${wrapItalic ? '</i>' : ''}${wrapBold ? '</b>' : ''}';
+    return (text: wrapped, valid: false, hadTags: true);
   }
 
   if (!hasWire && !hasHtml) {
     final trimmed = translated.trim();
-    if (invertItalic && expectItalic && trimmed.isNotEmpty) {
-      return (text: '<i>$trimmed</i>', valid: false, hadTags: true);
+    if (needsTransform && trimmed.isNotEmpty) {
+      if (invertItalic && expectItalic || invertBold && expectBold || coupledBoldToItalic) {
+        return fallbackWrapped(trimmed);
+      }
+      if (wholeSliceItalic || wholeSliceBold) {
+        final wrapBold = wholeSliceBold;
+        final wrapItalic = wholeSliceItalic;
+        final wrapped = '${wrapBold ? '<b>' : ''}${wrapItalic ? '<i>' : ''}'
+            '$trimmed'
+            '${wrapItalic ? '</i>' : ''}${wrapBold ? '</b>' : ''}';
+        return (text: wrapped, valid: true, hadTags: true);
+      }
     }
     return (text: trimmed, valid: true, hadTags: false);
   }
@@ -648,9 +1034,11 @@ String stripIntraWordWireMarkersForMatchedTerms(
 
   if (hasWire) {
     if (hasHtml) {
-      // Mixing raw HTML angle brackets with wire markers fails strict check.
-      return invertItalic && expectItalic
-          ? fallbackInverted(translated)
+      return (invertItalic && expectItalic ||
+              invertBold && expectBold ||
+              wholeSliceItalic ||
+              wholeSliceBold)
+          ? fallbackWrapped(translated)
           : (
               text: stripInlineFormatTags(stripWireInlineMarkers(translated))
                   .trim(),
@@ -670,8 +1058,11 @@ String stripIntraWordWireMarkersForMatchedTerms(
       expectBold: expectBold,
     );
     if (!decoded.valid) {
-      return invertItalic && expectItalic
-          ? fallbackInverted(translated)
+      return (invertItalic && expectItalic ||
+              invertBold && expectBold ||
+              wholeSliceItalic ||
+              wholeSliceBold)
+          ? fallbackWrapped(translated)
           : (
               text: stripWireInlineMarkers(translated).trim(),
               valid: false,
@@ -689,8 +1080,11 @@ String stripIntraWordWireMarkersForMatchedTerms(
       expectBold: expectBold,
     );
     if (!decodedHtml.valid) {
-      return invertItalic && expectItalic
-          ? fallbackInverted(translated)
+      return (invertItalic && expectItalic ||
+              invertBold && expectBold ||
+              wholeSliceItalic ||
+              wholeSliceBold)
+          ? fallbackWrapped(translated)
           : (text: decodedHtml.text, valid: false, hadTags: false);
     }
     canonical = decodedHtml.text;
@@ -699,12 +1093,29 @@ String stripIntraWordWireMarkersForMatchedTerms(
     validFormat = true;
   }
 
-  if (invertItalic && expectItalic) {
-    if (!sawItalic) {
-      return fallbackInverted(canonical);
+  if (needsTransform) {
+    final missingRequiredInvertedItalic =
+        (invertItalic || (coupledBoldToItalic && invertBold)) &&
+            expectItalic &&
+            !sawItalic;
+    final missingRequiredInvertedBold =
+        invertBold && !coupledBoldToItalic && expectBold && !sawBold;
+    if (missingRequiredInvertedItalic || missingRequiredInvertedBold) {
+      return fallbackWrapped(canonical);
     }
-    final inverted = _invertItalicCanonicalTags(canonical);
-    return (text: inverted, valid: validFormat, hadTags: true);
+    final transformed = _transformCanonicalInlineTags(
+      canonical,
+      invertItalic: invertItalic,
+      invertBold: invertBold,
+      coupledBoldToItalic: coupledBoldToItalic,
+      wholeSliceItalic: wholeSliceItalic,
+      wholeSliceBold: wholeSliceBold,
+    );
+    return (
+      text: transformed,
+      valid: validFormat,
+      hadTags: transformed.contains('<i>') || transformed.contains('<b>'),
+    );
   }
 
   return (text: canonical, valid: validFormat, hadTags: sawItalic || sawBold);
@@ -890,7 +1301,6 @@ String _recoverNestedCornerQuotePairs(String input) {
       }
       out.write('</$tagName>');
     } else {
-      // Any unknown XML/HTML tag like <s1> or <i class=...> fails strict validation.
       return (
         text: failStrip(),
         valid: false,
@@ -931,10 +1341,43 @@ String _recoverNestedCornerQuotePairs(String input) {
   );
 }
 
-/// 将规范 HTML 标签中的 `<i>` 区间反相：原本标出的 `<i>` 变为正体，其余非空白区间变为 `<i>`。
-String _invertItalicCanonicalTags(String canonical) {
+void _trimBoundaryWhitespace(String plain, List<bool> flags) {
+  final len = flags.length;
+  var i = 0;
+  while (i < len) {
+    if (!flags[i]) {
+      i++;
+      continue;
+    }
+    var j = i + 1;
+    while (j < len && flags[j]) {
+      j++;
+    }
+    var lead = i;
+    while (lead < j && plain[lead].trim().isEmpty) {
+      flags[lead] = false;
+      lead++;
+    }
+    var trail = j;
+    while (trail > lead && plain[trail - 1].trim().isEmpty) {
+      flags[trail - 1] = false;
+      trail--;
+    }
+    i = j;
+  }
+}
+
+/// 将规范 HTML 标签按通道反相、多格式耦合及整句风格继承还原为规范的 `<b>`/`<i>` HTML。
+String _transformCanonicalInlineTags(
+  String canonical, {
+  required bool invertItalic,
+  required bool invertBold,
+  required bool coupledBoldToItalic,
+  required bool wholeSliceItalic,
+  required bool wholeSliceBold,
+}) {
   final plainBuf = StringBuffer();
-  final boldList = <bool>[];
+  final markedBoldList = <bool>[];
   final markedItalicList = <bool>[];
   var inBold = false;
   var inItalic = false;
@@ -942,7 +1385,7 @@ String _invertItalicCanonicalTags(String canonical) {
   void appendText(String segment) {
     for (var i = 0; i < segment.length; i++) {
       plainBuf.write(segment[i]);
-      boldList.add(inBold);
+      markedBoldList.add(inBold);
       markedItalicList.add(inItalic);
     }
   }
@@ -972,53 +1415,39 @@ String _invertItalicCanonicalTags(String canonical) {
   final len = plain.length;
   if (len == 0) return '';
 
-  final realItalic = List<bool>.generate(len, (i) => !markedItalicList[i]);
-  // Trim leading/trailing whitespace inside every italic run so we never emit `<i> </i>`.
-  var i = 0;
-  while (i < len) {
-    if (!realItalic[i]) {
-      i++;
-      continue;
-    }
-    var j = i + 1;
-    while (j < len && realItalic[j]) {
-      j++;
-    }
-    var lead = i;
-    while (lead < j && plain[lead].trim().isEmpty) {
-      realItalic[lead] = false;
-      lead++;
-    }
-    var trail = j;
-    while (trail > lead && plain[trail - 1].trim().isEmpty) {
-      realItalic[trail - 1] = false;
-      trail--;
-    }
-    i = j;
+  final effectiveMarkedBold =
+      coupledBoldToItalic ? List<bool>.from(markedItalicList) : markedBoldList;
+
+  final realItalic = List<bool>.generate(
+    len,
+    (i) => wholeSliceItalic
+        ? true
+        : (invertItalic ? !markedItalicList[i] : markedItalicList[i]),
+  );
+  final realBold = List<bool>.generate(
+    len,
+    (i) => wholeSliceBold
+        ? true
+        : (invertBold ? !effectiveMarkedBold[i] : effectiveMarkedBold[i]),
+  );
+
+  if (invertItalic || wholeSliceItalic) {
+    _trimBoundaryWhitespace(plain, realItalic);
+  }
+  if (invertBold || wholeSliceBold) {
+    _trimBoundaryWhitespace(plain, realBold);
   }
 
-  final out = StringBuffer();
-  var idx = 0;
-  while (idx < len) {
-    final b = boldList[idx];
-    final it = realItalic[idx];
-    var next = idx + 1;
-    while (next < len && boldList[next] == b && realItalic[next] == it) {
-      next++;
-    }
-    final part = plain.substring(idx, next);
-    if (!b && !it) {
-      out.write(part);
-    } else {
-      if (b) out.write('<b>');
-      if (it) out.write('<i>');
-      out.write(part);
-      if (it) out.write('</i>');
-      if (b) out.write('</b>');
-    }
-    idx = next;
-  }
-  return out.toString().trim();
+  final emitted = _emitNestedMarkers(
+    slice: plain,
+    boldFlags: realBold,
+    italicFlags: realItalic,
+    boldOpen: '<b>',
+    boldClose: '</b>',
+    italicOpen: '<i>',
+    italicClose: '</i>',
+  );
+  return emitted.text.trim();
 }
 
 /// 将已校验的 `<i>`/`<b>` 标签文本解析为纯文本与局部 [TranslationFormatSpan] 列表。

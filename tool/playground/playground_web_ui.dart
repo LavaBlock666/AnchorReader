@@ -564,8 +564,9 @@ String buildPlaygroundHtml() {
           <div class="grid2">
             <label class="field">拆句模式
               <select id="splitMode">
-                <option value="app_current">现行规则（固定术语硬隔离+180字DP）</option>
-                <option value="no_isolation">关闭硬隔离（按字长 DP 合并）</option>
+                <option value="app_current">现行规则（单替换句+180字DP）</option>
+                <option value="single_fixed">单替换句（自定义字长 DP，不合并两个含替换句）</option>
+                <option value="no_isolation">关闭替换隔离（按字长 DP 合并）</option>
                 <option value="fine">细粒度逐句</option>
                 <option value="long_chunk">长块合并</option>
                 <option value="off">整段不拆</option>
@@ -573,6 +574,7 @@ String buildPlaygroundHtml() {
             </label>
             <div class="row" style="padding-top:16px;flex-wrap:wrap">
               <button type="button" class="chip" data-split-preset="app_current:180:320">现行 180</button>
+              <button type="button" class="chip" data-split-preset="single_fixed:350:420">单替换句 350</button>
               <button type="button" class="chip" data-split-preset="no_isolation:180:320">无隔离 180</button>
               <button type="button" class="chip" data-split-preset="no_isolation:350:420">无隔离 350</button>
               <button type="button" class="chip" data-split-preset="no_isolation:500:600">无隔离 500</button>
@@ -614,7 +616,7 @@ String buildPlaygroundHtml() {
             <textarea id="splitCaseSource" rows="5" placeholder="粘贴需要测试拆句与合并策略的完整段落…"></textarea>
           </label>
           <label class="field">问题批注（选填）
-            <input id="splitCaseNote" type="text" placeholder="如：固定术语硬隔离导致拆得太碎、对话引号误拆等" />
+            <input id="splitCaseNote" type="text" placeholder="如：双替换句切分、对话引号误拆、跨句语境不足等" />
           </label>
           <div class="row">
             <button type="button" id="btnSplitPreview" class="primary">立即预览拆句对比</button>

@@ -1058,6 +1058,7 @@ EpubBlock? _sliceBlockForSentence(
     sourceSliceEnd,
   );
   final hasExplicitItalic = parsed.spans.any((s) => s.flags.italic);
+  final hasExplicitBold = parsed.spans.any((s) => s.flags.bold);
   final isSingleSentenceScope =
       sourceSliceStart != null ||
       (slicedBlock != null && _splitEnglishSentences(slicedBlock.text).length <= 1);
@@ -1068,20 +1069,24 @@ EpubBlock? _sliceBlockForSentence(
           activeTerms: activeTerms,
         )
       : const <TranslationFormatSpan>[];
-  final filteredHeuristicSpans = (hasExplicitItalic && isSingleSentenceScope)
-      ? <TranslationFormatSpan>[
-          for (final s in heuristicSpans)
-            if (s.flags.bold || s.flags.underline)
-              TranslationFormatSpan(
-                start: s.start,
-                end: s.end,
-                flags: TranslationStyleFlags(
-                  bold: s.flags.bold,
-                  underline: s.flags.underline,
-                ),
-              ),
-        ]
-      : heuristicSpans;
+  final filteredHeuristicSpans =
+      ((hasExplicitItalic || hasExplicitBold) && isSingleSentenceScope)
+          ? <TranslationFormatSpan>[
+              for (final s in heuristicSpans)
+                if ((!hasExplicitItalic && s.flags.italic) ||
+                    (!hasExplicitBold && s.flags.bold) ||
+                    s.flags.underline)
+                  TranslationFormatSpan(
+                    start: s.start,
+                    end: s.end,
+                    flags: TranslationStyleFlags(
+                      italic: !hasExplicitItalic && s.flags.italic,
+                      bold: !hasExplicitBold && s.flags.bold,
+                      underline: s.flags.underline,
+                    ),
+                  ),
+            ]
+          : heuristicSpans;
   final formatSpans = <TranslationFormatSpan>[
     ...parsed.spans,
     ...filteredHeuristicSpans,

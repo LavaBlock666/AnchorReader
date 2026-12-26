@@ -740,59 +740,107 @@ String? resolveOptionalChapterHint(
   return (normalized: norm, rawStarts: rawStarts, rawEnds: rawEnds);
 }
 
-/// Locates an imported reading note quote inside [doc]:
-/// 1. Exact case-insensitive search via [searchEpubDocument];
-/// 2. Whitespace & quote/dash normalized fallback across all chapters.
-/// Returns the first match together with [matchCount], or `null` if unfound.
-({
-  int chapter,
-  int startBlock,
-  int startOffset,
-  int endBlock,
-  int endOffset,
-  String chapterTitle,
-  int matchCount,
-})? locateImportedHighlightInDocument(EpubDocument doc, String selectedText) {
-  final needle = selectedText.trim();
-  if (needle.isEmpty || doc.chapters.isEmpty) return null;
+/// Maximum candidate count presented in the interactive note-import picker.
+/// More matches than this are automatically saved as unlocated.
+const int importedNotePickerMaxCandidates = 5;
 
-  final exact = searchEpubDocument(doc: doc, query: needle, maxResults: 10);
+class ImportedHighlightMatch {
+  const ImportedHighlightMatch({
+    required this.chapter,
+    required this.startBlock,
+    required this.startOffset,
+    required this.endBlock,
+    required this.endOffset,
+    required this.chapterTitle,
+    required this.snippet,
+    required this.snippetMatchStart,
+    required this.snippetMatchEnd,
+  });
+
+  final int chapter;
+  final int startBlock;
+  final int startOffset;
+  final int endBlock;
+  final int endOffset;
+  final String chapterTitle;
+  final String snippet;
+  final int snippetMatchStart;
+  final int snippetMatchEnd;
+}
+
+({String snippet, int matchStart, int matchEnd}) _buildImportedMatchSnippet(
+  String text,
+  int start,
+  int end,
+) {
+  const radius = 24;
+  final s = start.clamp(0, text.length);
+  final e = end.clamp(s, text.length);
+  final left = (s - radius).clamp(0, text.length);
+  final right = (e + radius).clamp(0, text.length);
+  final hasLeftEllipsis = left > 0;
+  final hasRightEllipsis = right < text.length;
+  final body = text.substring(left, right);
+  final prefix = hasLeftEllipsis ? '…' : '';
+  final suffix = hasRightEllipsis ? '…' : '';
+  final snippet = '$prefix$body$suffix';
+  final matchStart = prefix.length + (s - left);
+  final matchEnd = matchStart + (e - s);
+  return (snippet: snippet, matchStart: matchStart, matchEnd: matchEnd);
+}
+
+/// Finds up to [maxResults] candidate highlight locations in [doc] for
+/// [selectedText], using exact match -> normalized single-block fallback ->
+/// normalized same-chapter multi-block fallback.
+({List<ImportedHighlightMatch> matches, bool truncated})
+    findImportedHighlightCandidates(
+  EpubDocument doc,
+  String selectedText, {
+  int maxResults = 10,
+}) {
+  final needle = selectedText.trim();
+  if (needle.isEmpty || doc.chapters.isEmpty || maxResults <= 0) {
+    return (matches: const <ImportedHighlightMatch>[], truncated: false);
+  }
+
+  final exact = searchEpubDocument(
+    doc: doc,
+    query: needle,
+    maxResults: maxResults,
+  );
   if (exact.matches.isNotEmpty) {
-    final first = exact.matches.first;
-    final title = first.chapterTitle.trim().isNotEmpty
-        ? first.chapterTitle.trim()
-        : resolveLogicalChapterTitleForLocation(
-            doc,
-            first.chapter,
-            first.block,
-          );
-    return (
-      chapter: first.chapter,
-      startBlock: first.block,
-      startOffset: first.start,
-      endBlock: first.block,
-      endOffset: first.end,
-      chapterTitle: title,
-      matchCount: exact.matches.length,
-    );
+    final matches = <ImportedHighlightMatch>[
+      for (final m in exact.matches)
+        ImportedHighlightMatch(
+          chapter: m.chapter,
+          startBlock: m.block,
+          startOffset: m.start,
+          endBlock: m.block,
+          endOffset: m.end,
+          chapterTitle: m.chapterTitle.trim().isNotEmpty
+              ? m.chapterTitle.trim()
+              : resolveLogicalChapterTitleForLocation(doc, m.chapter, m.block),
+          snippet: m.snippet,
+          snippetMatchStart: m.snippetMatchStart,
+          snippetMatchEnd: m.snippetMatchEnd,
+        ),
+    ];
+    return (matches: matches, truncated: exact.truncated);
   }
 
   final normNeedle = normalizeNoteMatchText(needle);
-  if (normNeedle.isEmpty) return null;
+  if (normNeedle.isEmpty) {
+    return (matches: const <ImportedHighlightMatch>[], truncated: false);
+  }
 
-  ({
-    int chapter,
-    int startBlock,
-    int startOffset,
-    int endBlock,
-    int endOffset,
-    String chapterTitle,
-  })? firstHit;
-  var count = 0;
+  final matches = <ImportedHighlightMatch>[];
+  var truncated = false;
 
-  for (var chIdx = 0; chIdx < doc.chapters.length; chIdx++) {
+  for (var chIdx = 0; chIdx < doc.chapters.length && !truncated; chIdx++) {
     final chapter = doc.chapters[chIdx];
-    for (var blkIdx = 0; blkIdx < chapter.blocks.length; blkIdx++) {
+    for (var blkIdx = 0;
+        blkIdx < chapter.blocks.length && !truncated;
+        blkIdx++) {
       final block = chapter.blocks[blkIdx];
       if (block.type == EpubBlockType.image || block.text.isEmpty) continue;
       final indexed = _normalizeWithIndexMap(block.text);
@@ -801,51 +849,39 @@ String? resolveOptionalChapterHint(
       while (cursor <= indexed.normalized.length - normNeedle.length) {
         final hit = indexed.normalized.indexOf(normNeedle, cursor);
         if (hit < 0) break;
+        if (matches.length >= maxResults) {
+          truncated = true;
+          break;
+        }
         final hitEndIdx = hit + normNeedle.length - 1;
-        if (firstHit == null) {
-          final startOff = indexed.rawStarts[hit];
-          final endOff = indexed.rawEnds[hitEndIdx];
-          final title = resolveLogicalChapterTitleForLocation(
-            doc,
-            chIdx,
-            blkIdx,
-          );
-          firstHit = (
+        final startOff = indexed.rawStarts[hit];
+        final endOff = indexed.rawEnds[hitEndIdx];
+        final title = resolveLogicalChapterTitleForLocation(doc, chIdx, blkIdx);
+        final excerpt = _buildImportedMatchSnippet(
+          block.text,
+          startOff,
+          endOff,
+        );
+        matches.add(
+          ImportedHighlightMatch(
             chapter: chIdx,
             startBlock: blkIdx,
             startOffset: startOff,
             endBlock: blkIdx,
             endOffset: endOff,
             chapterTitle: title,
-          );
-        }
-        count++;
-        if (count >= 10) {
-          return (
-            chapter: firstHit.chapter,
-            startBlock: firstHit.startBlock,
-            startOffset: firstHit.startOffset,
-            endBlock: firstHit.endBlock,
-            endOffset: firstHit.endOffset,
-            chapterTitle: firstHit.chapterTitle,
-            matchCount: count,
-          );
-        }
+            snippet: excerpt.snippet,
+            snippetMatchStart: excerpt.matchStart,
+            snippetMatchEnd: excerpt.matchEnd,
+          ),
+        );
         cursor = hit + normNeedle.length;
       }
     }
   }
 
-  if (firstHit != null) {
-    return (
-      chapter: firstHit.chapter,
-      startBlock: firstHit.startBlock,
-      startOffset: firstHit.startOffset,
-      endBlock: firstHit.endBlock,
-      endOffset: firstHit.endOffset,
-      chapterTitle: firstHit.chapterTitle,
-      matchCount: count,
-    );
+  if (matches.isNotEmpty) {
+    return (matches: matches, truncated: truncated);
   }
 
   // Multi-line / cross-paragraph fallback (segments joined by `\n`).
@@ -856,10 +892,11 @@ String? resolveOptionalChapterHint(
         .where((s) => s.isNotEmpty)
         .toList(growable: false);
     if (segments.length >= 2) {
-      for (var chIdx = 0; chIdx < doc.chapters.length; chIdx++) {
+      for (var chIdx = 0; chIdx < doc.chapters.length && !truncated; chIdx++) {
         final chapter = doc.chapters[chIdx];
         final nonEmpty = <({
           int blockIdx,
+          String rawText,
           ({String normalized, List<int> rawStarts, List<int> rawEnds}) indexed,
         })>[];
         for (var blkIdx = 0; blkIdx < chapter.blocks.length; blkIdx++) {
@@ -867,7 +904,11 @@ String? resolveOptionalChapterHint(
           if (block.type == EpubBlockType.image) continue;
           final indexed = _normalizeWithIndexMap(block.text);
           if (indexed.normalized.isEmpty) continue;
-          nonEmpty.add((blockIdx: blkIdx, indexed: indexed));
+          nonEmpty.add((
+            blockIdx: blkIdx,
+            rawText: block.text,
+            indexed: indexed,
+          ));
         }
 
         for (var i = 0; i + segments.length <= nonEmpty.length; i++) {
@@ -884,6 +925,11 @@ String? resolveOptionalChapterHint(
           final lastBlk = nonEmpty[i + segments.length - 1];
           if (!lastBlk.indexed.normalized.startsWith(segments.last)) continue;
 
+          if (matches.length >= maxResults) {
+            truncated = true;
+            break;
+          }
+
           final startNormIdx =
               firstBlk.indexed.normalized.length - segments.first.length;
           final startOff = firstBlk.indexed.rawStarts[startNormIdx];
@@ -893,30 +939,55 @@ String? resolveOptionalChapterHint(
             chIdx,
             firstBlk.blockIdx,
           );
-          firstHit ??= (
-            chapter: chIdx,
-            startBlock: firstBlk.blockIdx,
-            startOffset: startOff,
-            endBlock: lastBlk.blockIdx,
-            endOffset: endOff,
-            chapterTitle: title,
+          final joinedParts = <String>[
+            firstBlk.rawText.substring(startOff),
+            for (var k = 1; k < segments.length - 1; k++) nonEmpty[i + k].rawText,
+            lastBlk.rawText.substring(0, endOff),
+          ];
+          final joined = joinedParts.join(' / ');
+          final snippet = joined.length <= 96
+              ? joined
+              : '${joined.substring(0, 96)}…';
+          matches.add(
+            ImportedHighlightMatch(
+              chapter: chIdx,
+              startBlock: firstBlk.blockIdx,
+              startOffset: startOff,
+              endBlock: lastBlk.blockIdx,
+              endOffset: endOff,
+              chapterTitle: title,
+              snippet: snippet,
+              snippetMatchStart: 0,
+              snippetMatchEnd: snippet.length,
+            ),
           );
-          count++;
-          if (count >= 10) break;
         }
-        if (count >= 10) break;
       }
     }
   }
 
-  if (firstHit == null) return null;
+  return (matches: matches, truncated: truncated);
+}
+
+({
+  int chapter,
+  int startBlock,
+  int startOffset,
+  int endBlock,
+  int endOffset,
+  String chapterTitle,
+  int matchCount,
+})? locateImportedHighlightInDocument(EpubDocument doc, String selectedText) {
+  final found = findImportedHighlightCandidates(doc, selectedText);
+  if (found.matches.isEmpty) return null;
+  final first = found.matches.first;
   return (
-    chapter: firstHit.chapter,
-    startBlock: firstHit.startBlock,
-    startOffset: firstHit.startOffset,
-    endBlock: firstHit.endBlock,
-    endOffset: firstHit.endOffset,
-    chapterTitle: firstHit.chapterTitle,
-    matchCount: count,
+    chapter: first.chapter,
+    startBlock: first.startBlock,
+    startOffset: first.startOffset,
+    endBlock: first.endBlock,
+    endOffset: first.endOffset,
+    chapterTitle: first.chapterTitle,
+    matchCount: found.matches.length,
   );
 }

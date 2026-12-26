@@ -83,15 +83,15 @@
 - `TranslationOptionsConfig` 当前写入 `schemaVersion = 2`：`injectTermAttributes` 与 `injectTermNotes` 默认均为 `false`，读取无 `schemaVersion` 的旧版 v1 JSON 时自动迁移为 `false`。
 - `TranslationStyle` 提供 4 档通用 1.8B 安全译风预设：`通用小说`（`literary`，默认空指令）/ `轻快口语`（`colloquial`）/ `严肃文学`（`formal`）/ `贴近原文`（`literal`），不含全局代词覆盖规则。
 
-### 3.3 句内格式标记协议（`inlineTagWireVersion = 'corner_v1'`）
-- **模型传输层（wire format）**：斜体 **`「…」`**、粗体 **`『…』`**（各 1 token/符号，实测保留率 4/4，可无歧义嵌套为 `『「…」』`）。
+### 3.3 句内格式标记协议（`inlineTagWireVersion = 'corner_v2'`）
+- **模型传输层（wire format）**：斜体 **`「…」`**、粗体 **`『…』`**（各 1 token/符号，实测保留率 4/4，采用最小严格嵌套发射 `『「…」』`，避免冗余闭合重开）。
 - **规范存储与渲染层（canonical format）**：校验通过后统一归一化为 `<i>…</i>` / `<b>…</b>`，保持 SQLite 缓存与富文本渲染 100% 兼容。
 - **碰撞保护**：原文若已含 `「`/`」` 则跳过斜体注入，若已含 `『`/`』` 则跳过粗体注入。
 - **词内斜体术语保护（`#18`）**：当匹配术语库词条内仅部分字符带斜体/粗体时，不向词内插入 `「」`/`『』`（保持完整复合词命中术语库）；PC 工作台同步使用 `stripIntraWordWireMarkersForMatchedTerms`。
 - **嵌套角括号还原（`#8`）**：当原文含双引号且输出出现平衡两层 `「…「…」…」` 时，外层还原为中文对话引号 `“…”`，内层保留解码为 `<i>…</i>`。
 - **尾字叠字与对话引号护栏（`#21` / `#6` / `#16`）**：`TranslationPostprocessor` 对 `<(i|b)>([^<>]+?)(了|着|过)</\1>\3` 去重；当译文完全不含任何引号/角括号时，对整句被单对引号包裹的句式补回外层 `“…”`，对「句首完整引号句 + 空白 + 大写非引语叙述」且译文含 ≥2 句的句式给首句补回 `“…”`（逗号归属语如 `“Hi,” he said.` 严格跳过）。
-- **反相斜体折叠（`invertItalic = true`）**：当整句绝大多数为斜体、仅少数词语还原为正体时，改用单对 `「…」` 包裹少数正体词送模，后处理反相还原为 `<i>…</i>正体词<i>…</i>`；若模型丢失/损坏标记，保守回退为整句 `<i>…</i>`。
-- **单句防回刷**：`buildTranslationRichLayout` 在单句存在显式 `<i>` 区间时，禁止启发式子句规则将 `italic` 重新覆盖到正体词上。
+- **动态多格式反相与复合耦合**：独立检测斜体与粗体两个通道——整句全斜体/全粗体时置 `wholeSliceItalic`/`wholeSliceBold` 且省略对应标记；反相后标记对数更少（或两段间无句界分隔且长度比 ≥ 2x）时置 `invertItalic`/`invertBold`，改用更少标记包裹未样式化词；若双通道最终有效标记区间完全重合，置 `coupledBoldToItalic = true` 仅发射单对 `「…」` 送模，后处理按通道分别还原为 `<b><i>…</i></b>` / `<i>…</i><b>…</b>` 等复合 HTML；模型丢失/损坏标记时保守回退包裹对应通道。分句器基于 `styleSpans` 动态检测每句格式极性（`normal`/`allStyled`/`inverted`），禁止普通句与反相句在同一通道强行混并。
+- **单句防回刷**：`buildTranslationRichLayout` 在单句存在显式 `<i>` 或 `<b>` 区间时，禁止启发式子句规则将对应通道重新覆盖到未标记词上。
 
 ### 3.4 译文后处理替换（无损即时生效）
 源码：[post_replace_rules.dart](../lib/domain/translation/post_replace_rules.dart)、[post_replace_repository.dart](../lib/data/repositories/post_replace_repository.dart)。
@@ -112,7 +112,7 @@
 ### 3.6 译文排版非缓存配置与翻译缓存指纹
 - **非缓存显示选项**：`TranslationTypographyConfig.serifUprightBold`（默认 `true` = 字重 `600`，`false` = `400`，仅在「字体区别」+ 衬线译文字体时生效）、`sentenceInterleaveDisplay`、`retranslateSingleSentence`、`temperature` 均**不进入**翻译缓存键。
 - **缓存键组成**：`TranslationCacheKey` 综合 `bookId`、`sourceHash`、`glossaryFingerprint`、`promptVersion`、`modelId`、`styleId`。  
-  `blockFingerprintRaw` 包含 `split`、`merge`、`tags`、`worldbook`、`preferences`、`template`、`ctxEnabled`、`ctxMode`、`ctxN`、`ctxSeed`、`invertItalicMask`（若有）、各句 `prompt.fingerprint`（含 `inlineTagWire: 'corner_v1'` 当句含标记时）。
+  `blockFingerprintRaw` 包含 `split`、`merge`、`tags`、`worldbook`、`preferences`、`template`、`ctxEnabled`、`ctxMode`、`ctxN`、`ctxSeed`、`invertItalicMask` / `invertBoldMask` / `coupledBoldToItalicMask`（若有）、各句 `prompt.fingerprint`（含 `inlineTagWire: 'corner_v2'` 当句含标记时）。
 
 ---
 
@@ -144,8 +144,8 @@
 - **导入 App 调试 JSON**：直接粘贴 App「翻译调试 → 复制 JSON」输出（`TranslationDebugRecord`），自动还原 `sourceText`、`taggedSourceText`、`promptUser`、`contextEntries`、`styleId` 与采样参数。
 - **导出 App 兼容配置 JSON**：`schema: 'anchor_reader_playground_export_v1'`，含 `modelRuntimeConfig`、`translationOptionsConfig`、`sampling`、`customPromptTemplate`、`worldbook`、`preferences`、`glossary`；会话与 `.xlsx` 导入同时同步 `postReplace` 无损替换规则与排除词，预览与运行链路对齐 App `#18` / `#8` / `#6` / `#21` 护栏。
 - **保存评估对比结果 JSON**：`type: 'playground_eval_results_v2'`，保存于 `.gitignore` 排除的 `tool/playground_local/`；**不转储完整术语库与完整 Prompt**，仅保留紧凑 `summary`（含 `glossaryCount`、模型/采样/风格/世界书/偏好/模板）与每轮 `items`（`context`、`source`、`wireSource`［若不同］、`matchedFixedTerms`/`matchedGuidanceTerms`、`output`、`rawOutput`［若不同］、`expected`、`reviewNote`、`warnings`/`repairs`、`baselineOutput`、`metrics`）。加载接口同时兼容 `v1`、`v2` 与完整会话配置 JSON。
-- **输入标注简写转换（`InputMarkupConfig`）**：默认开启 `*...*` → `「...」`、`**...**` → `『...』`、`***...***` → `『「...」』`，并兼容直接粘贴 `<i>...</i>`/`<b>...</b>`；送模前自动执行 `foldInvertedItalicWireMarkers` 反相斜体折叠（多词空格术语不误伤整词正斜体对比）。
-- **拆句模拟与后文前瞻实验（`PlaygroundSplitConfig` / `PlaygroundLookaheadConfig`）**：工作台右半区拆分为 **「翻译测试」 / 「拆句测试」** 双标签页（独立维护 `cases` 与 `splitCases`）。支持 `splitConfig`（`off` / `app_current` / `no_isolation` / `fine` / `long_chunk`、`targetMergeChars`、`maxSentenceChars`、`minFragmentChars`）、`lookaheadConfig`（`off` / `fallback_when_no_prev` / `always`、`header`、`maxChars`）及每条样例可选 `nextContext`；新增 `POST /api/split_preview`（无模型多策略对比）与 `POST /api/import_notes_text`（批量导入阅读笔记纯文本）。
+- **输入标注简写转换（`InputMarkupConfig`）**：默认开启 `*...*` → `「...」`、`**...**` → `『...』`、`***...***` → `『「...」』`，并兼容直接粘贴 `<i>...</i>`/`<b>...</b>`；送模前自动执行 `foldInvertedFormatWireMarkers` 反相折叠与复合耦合（多词空格术语不误伤整词正斜体对比）。
+- **拆句模拟与后文前瞻实验（`PlaygroundSplitConfig` / `PlaygroundLookaheadConfig`）**：工作台右半区拆分为 **「翻译测试」 / 「拆句测试」** 双标签页（独立维护 `cases` 与 `splitCases`）。支持 `splitConfig`（`off` / `app_current`［单替换句+180］ / `single_fixed`［单替换句自定义字长］ / `no_isolation` / `fine` / `long_chunk`、`targetMergeChars`、`maxSentenceChars`、`minFragmentChars`）、`lookaheadConfig`（`off` / `fallback_when_no_prev` / `always`、`header`、`maxChars`）及每条样例可选 `nextContext`；新增 `POST /api/split_preview`（无模型多策略对比）与 `POST /api/import_notes_text`（批量导入阅读笔记纯文本）。
 
 ---
 
@@ -161,5 +161,9 @@
   笔记：“<note>”
   ```
 - **导入容错**：兼容仅日期（`YYYY-MM-DD` / `YYYY/MM/DD`）、省略/未知颜色（回退默认高亮色）、省略或任意前缀标签（仅提取成对弯/直引号内文本）、句内嵌套弯/直引号、多行跨段引号（含引号内空行与未闭合对话）及单引号纯高亮。
-- **定位、去重与未定位**：精确全书查找优先，未命中再做单段归一化查找及 `\n` 跨段连续块匹配；多处命中取首次；跳过同书「同原文 + 同笔记」重复项；仍未命中则保存为 `chapter = -1, startBlock = -1`（`TextHighlight.isUnlocated`）并在界面标注 `未定位`、弹窗精简提示数量，点击可自动填入全书搜索。
+- **定位、去重与未定位**：精确全书查找优先，未命中再做单段归一化查找及 `\n` 跨段连续块匹配；唯一命中自动定位；`2–5` 处命中弹出候选选择器（展示章节与高亮上下文片段，默认「保持未定位」）；**超过 5 处或截断的多处匹配直接标为未定位**（不再静默取首处）；跳过同书「同原文 + 同笔记」重复项；未定位记录保存为 `chapter = -1, startBlock = -1`（`TextHighlight.isUnlocated`）并在界面标注 `未定位`、弹窗精简区分「未匹配 / 多处匹配」数量，点击可自动填入全书搜索。
 - **批量管理**：阅读笔记列表支持长按进入多选模式，提供全选/取消全选、导出所选、批量修改颜色与批量删除（单事务操作）。
+
+### 7.1 术语库别名/错误变体通配符
+- 源码：[glossary_term.dart](../lib/domain/glossary/glossary_term.dart)（`glossaryWildcardSymbol = '^'`）。
+- `sourceAliases`（原词别名）与 `variants`（错误变体）统一使用 **`^`** 指代该词条的原词或目标译名（支持 `^`、`^s`、`^ed`、`^'s`、`re^`、`re^ing`、`^们`、`老^`）；不含 `^` 的连字符（如 `-s`、`two-leg`、`self-`）严格保留为字面量，规避英文连字符与 Excel 公式符冲突。

@@ -538,14 +538,22 @@ void main() {
     test('splitPlaygroundSource toggles off / app_current / no_isolation with targetMergeChars', () {
       const source =
           'Alden lit the lantern by the gate. Rain hammered softly against the stone wall. '
-          'He paused and listened to the wind passing through the empty yard.';
-      const term = PlaygroundGlossaryEntry(
+          'Bram paused and listened to the wind passing through the empty yard.';
+      const term1 = PlaygroundGlossaryEntry(
         id: 't1',
         source: 'Alden',
         target: '奥登',
         active: true,
       );
-      const base = PlaygroundSessionConfig(glossary: <PlaygroundGlossaryEntry>[term]);
+      const term2 = PlaygroundGlossaryEntry(
+        id: 't2',
+        source: 'Bram',
+        target: '布拉姆',
+        active: true,
+      );
+      const base = PlaygroundSessionConfig(
+        glossary: <PlaygroundGlossaryEntry>[term1, term2],
+      );
 
       final off = splitPlaygroundSource(source, base);
       expect(off, hasLength(1));
@@ -554,8 +562,9 @@ void main() {
         source,
         base.copyWith(splitConfig: const PlaygroundSplitConfig(mode: 'app_current')),
       );
-      expect(appCurrent.length, greaterThanOrEqualTo(2));
+      expect(appCurrent, hasLength(2));
       expect(appCurrent.first, contains('Alden'));
+      expect(appCurrent.last, contains('Bram'));
 
       final noIsolation = splitPlaygroundSource(
         source,
@@ -631,17 +640,23 @@ void main() {
         label: '拆句测试段',
         source:
             'Alden checked the lantern. Rain drummed softly on the wall. '
-            'He listened to the wind passing through the yard. '
+            'Bram listened to the wind passing through the yard. '
             'Somewhere beyond the hedge, a branch snapped.',
       );
-      const term = PlaygroundGlossaryEntry(
+      const term1 = PlaygroundGlossaryEntry(
         id: 't1',
         source: 'Alden',
         target: '奥登',
         active: true,
       );
+      const term2 = PlaygroundGlossaryEntry(
+        id: 't2',
+        source: 'Bram',
+        target: '布拉姆',
+        active: true,
+      );
       const cfg = PlaygroundSessionConfig(
-        glossary: <PlaygroundGlossaryEntry>[term],
+        glossary: <PlaygroundGlossaryEntry>[term1, term2],
         splitConfig: PlaygroundSplitConfig(
           mode: 'app_current',
           targetMergeChars: 180,
@@ -656,9 +671,10 @@ void main() {
 
       final report = buildSplitPlaygroundPreview(cfg, splitCase: splitCase);
       final active = report['active'] as Map<String, Object?>;
-      expect(active['count'], greaterThanOrEqualTo(2));
+      expect(active['count'], 2);
       final comparisons = report['comparisons'] as List<Map<String, Object?>>;
-      expect(comparisons, hasLength(7));
+      expect(comparisons, hasLength(8));
+      expect(comparisons.first['label'], '现行 (单替换句+180)');
       expect(comparisons.last['label'], '整段不拆');
 
       final html = buildPlaygroundHtml();
@@ -668,7 +684,7 @@ void main() {
       expect(html, contains('/api/split_preview'));
     });
 
-    test('buildPlaygroundPreview converts literal HTML <i> tags and auto-folds inverted italic', () {
+    test('buildPlaygroundPreview converts literal HTML <i>/<b> tags and auto-folds compound inverted markup', () {
       const cfg = PlaygroundSessionConfig(
         glossary: <PlaygroundGlossaryEntry>[
           PlaygroundGlossaryEntry(
@@ -687,6 +703,17 @@ void main() {
       final preview = buildPlaygroundPreview(cfg, testCase: tc);
       expect(preview.effectiveInvertItalic, isTrue);
       expect(preview.sourceText, "Isn't she a 「junior」 scholar now?");
+
+      const tcCompound = PlaygroundCase(
+        id: 'inv2',
+        label: '复合粗斜体',
+        source: "<b><i>Isn't she a</i></b> junior <b><i>scholar now?</i></b>",
+      );
+      final compoundPreview = buildPlaygroundPreview(cfg, testCase: tcCompound);
+      expect(compoundPreview.effectiveInvertItalic, isTrue);
+      expect(compoundPreview.effectiveInvertBold, isTrue);
+      expect(compoundPreview.effectiveCoupledBoldToItalic, isTrue);
+      expect(compoundPreview.sourceText, "Isn't she a 「junior」 scholar now?");
     });
   });
 }

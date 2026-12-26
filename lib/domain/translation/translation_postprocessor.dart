@@ -59,6 +59,10 @@ class TranslationPostprocessor {
     bool expectItalicTags = false,
     bool expectBoldTags = false,
     bool invertItalic = false,
+    bool invertBold = false,
+    bool coupledBoldToItalic = false,
+    bool wholeSliceItalic = false,
+    bool wholeSliceBold = false,
     QuoteContinuationPosition quotePosition = QuoteContinuationPosition.none,
     String sourceText = '',
     bool stripThinking = false,
@@ -126,6 +130,10 @@ class TranslationPostprocessor {
       expectItalic: expectItalicTags,
       expectBold: expectBoldTags,
       invertItalic: invertItalic,
+      invertBold: invertBold,
+      coupledBoldToItalic: coupledBoldToItalic,
+      wholeSliceItalic: wholeSliceItalic,
+      wholeSliceBold: wholeSliceBold,
       sourceText: sourceText,
     );
     text = _cleanChineseInlineSpacing(tagCheck.text);

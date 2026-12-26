@@ -333,6 +333,27 @@ class HighlightColorDropdown extends StatelessWidget {
   }
 }
 
+/// Layout computed by [SelectionDragHandle.layoutForAnchor] so edge handles
+/// flip direction instead of shifting away from the exact character endpoint.
+@immutable
+class SelectionHandleLayout {
+  const SelectionHandleLayout({
+    required this.offset,
+    required this.leanLeft,
+    required this.tipOffsetX,
+  });
+
+  /// Top-left overlay coordinate of the 44x44 handle touch box.
+  final Offset offset;
+
+  /// True when the teardrop extends left of the tip (normal start handle),
+  /// false when it extends right of the tip (normal end handle).
+  final bool leanLeft;
+
+  /// X coordinate of the pointed tip inside the 44px touch box.
+  final double tipOffsetX;
+}
+
 /// Draggable teardrop handle placed at the start or end of a completed text
 /// selection so the user can fine-tune boundaries at word granularity.
 class SelectionDragHandle extends StatelessWidget {
@@ -344,6 +365,8 @@ class SelectionDragHandle extends StatelessWidget {
     required this.onPanUpdate,
     required this.onPanEnd,
     this.onPanCancel,
+    this.leanLeft,
+    this.tipOffsetX,
   });
 
   final bool isStart;
@@ -352,8 +375,58 @@ class SelectionDragHandle extends StatelessWidget {
   final GestureDragUpdateCallback onPanUpdate;
   final GestureDragEndCallback onPanEnd;
   final VoidCallback? onPanCancel;
+  final bool? leanLeft;
+  final double? tipOffsetX;
 
   static const Size hitBoxSize = Size(44, 44);
+  static const double _visualExtent = 24.0;
+  static const double _radius = 11.0;
+
+  /// Computes handle orientation, exact tip offset, and touch-box top-left
+  /// relative to [anchorRect]. Near viewport edges the teardrop flips left/right
+  /// so the pointed tip remains aligned with the selection endpoint.
+  static SelectionHandleLayout layoutForAnchor({
+    required Rect anchorRect,
+    required bool isStart,
+    double? maxViewportWidth,
+  }) {
+    final tipX = isStart ? anchorRect.left : anchorRect.right;
+    var effectiveLeanLeft = isStart;
+    if (maxViewportWidth != null && maxViewportWidth > 0) {
+      if (effectiveLeanLeft &&
+          tipX - _visualExtent < 0 &&
+          tipX + _visualExtent <= maxViewportWidth) {
+        effectiveLeanLeft = false;
+      } else if (!effectiveLeanLeft &&
+          tipX + _visualExtent > maxViewportWidth &&
+          tipX - _visualExtent >= 0) {
+        effectiveLeanLeft = true;
+      }
+    }
+
+    final defaultTipX = effectiveLeanLeft ? 30.0 : 14.0;
+    final rawDx = tipX - defaultTipX;
+    final double dx;
+    final double resolvedTipOffsetX;
+    if (maxViewportWidth != null && maxViewportWidth > 0) {
+      final maxLeft = math.max(0.0, maxViewportWidth - hitBoxSize.width);
+      dx = rawDx.clamp(0.0, maxLeft).toDouble();
+      final minTip = effectiveLeanLeft ? (_radius * 2) : 0.0;
+      final maxTip = effectiveLeanLeft
+          ? hitBoxSize.width
+          : (hitBoxSize.width - _radius * 2);
+      resolvedTipOffsetX = (tipX - dx).clamp(minTip, maxTip).toDouble();
+    } else {
+      dx = rawDx;
+      resolvedTipOffsetX = defaultTipX;
+    }
+
+    return SelectionHandleLayout(
+      offset: Offset(dx, anchorRect.bottom - 4),
+      leanLeft: effectiveLeanLeft,
+      tipOffsetX: resolvedTipOffsetX,
+    );
+  }
 
   /// Computes the top-left overlay coordinate for this handle relative to an
   /// endpoint character [anchorRect].
@@ -361,18 +434,17 @@ class SelectionDragHandle extends StatelessWidget {
     required Rect anchorRect,
     required bool isStart,
     double? maxViewportWidth,
-  }) {
-    final rawDx = isStart ? anchorRect.left - 30 : anchorRect.right - 14;
-    final dx = (maxViewportWidth != null && maxViewportWidth > 0)
-        ? rawDx
-            .clamp(0.0, math.max(0.0, maxViewportWidth - hitBoxSize.width))
-            .toDouble()
-        : rawDx;
-    return Offset(dx, anchorRect.bottom - 4);
-  }
+  }) =>
+      layoutForAnchor(
+        anchorRect: anchorRect,
+        isStart: isStart,
+        maxViewportWidth: maxViewportWidth,
+      ).offset;
 
   @override
   Widget build(BuildContext context) {
+    final effectiveLeanLeft = leanLeft ?? isStart;
+    final effectiveTipX = tipOffsetX ?? (effectiveLeanLeft ? 30.0 : 14.0);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       dragStartBehavior: DragStartBehavior.down,
@@ -385,7 +457,11 @@ class SelectionDragHandle extends StatelessWidget {
         width: hitBoxSize.width,
         height: hitBoxSize.height,
         child: CustomPaint(
-          painter: _DragHandlePainter(isStart: isStart, color: color),
+          painter: _DragHandlePainter(
+            leanLeft: effectiveLeanLeft,
+            tipOffsetX: effectiveTipX,
+            color: color,
+          ),
         ),
       ),
     );
@@ -393,21 +469,26 @@ class SelectionDragHandle extends StatelessWidget {
 }
 
 class _DragHandlePainter extends CustomPainter {
-  _DragHandlePainter({required this.isStart, required this.color});
+  _DragHandlePainter({
+    required this.leanLeft,
+    required this.tipOffsetX,
+    required this.color,
+  });
 
-  final bool isStart;
+  final bool leanLeft;
+  final double tipOffsetX;
   final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
-    const radius = 11.0;
+    const radius = SelectionDragHandle._radius;
     const tipY = 4.0;
     final path = Path();
-    if (isStart) {
-      const center = Offset(19.0, 15.0);
+    if (leanLeft) {
+      final center = Offset(tipOffsetX - radius, tipY + radius);
       path
-        ..moveTo(30.0, tipY)
-        ..lineTo(30.0, center.dy)
+        ..moveTo(tipOffsetX, tipY)
+        ..lineTo(tipOffsetX, center.dy)
         ..arcTo(
           Rect.fromCircle(center: center, radius: radius),
           0.0,
@@ -416,10 +497,10 @@ class _DragHandlePainter extends CustomPainter {
         )
         ..close();
     } else {
-      const center = Offset(25.0, 15.0);
+      final center = Offset(tipOffsetX + radius, tipY + radius);
       path
-        ..moveTo(14.0, tipY)
-        ..lineTo(25.0, tipY)
+        ..moveTo(tipOffsetX, tipY)
+        ..lineTo(center.dx, tipY)
         ..arcTo(
           Rect.fromCircle(center: center, radius: radius),
           -math.pi / 2,
@@ -439,7 +520,9 @@ class _DragHandlePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_DragHandlePainter oldDelegate) =>
-      oldDelegate.isStart != isStart || oldDelegate.color != color;
+      oldDelegate.leanLeft != leanLeft ||
+      oldDelegate.tipOffsetX != tipOffsetX ||
+      oldDelegate.color != color;
 }
 
 class _BarDivider extends StatelessWidget {

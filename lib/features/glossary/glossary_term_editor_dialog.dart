@@ -644,7 +644,7 @@ class _GlossaryTermEditorSheetState extends State<_GlossaryTermEditorSheet> {
                               decoration: _outlinedFieldDecoration(
                                 context,
                                 label: '译名变体（英文别名，逗号分隔）',
-                                hintText: '查词与翻译匹配同等命中；支持用 - 指代原词（如 -s, -ed）',
+                                hintText: '查词与翻译匹配同等命中；支持用 ^ 指代原词（如 ^s, ^ed, re^）',
                               ),
                             ),
                             if (_mode == GlossaryTermMode.fixed) ...[
@@ -654,7 +654,7 @@ class _GlossaryTermEditorSheetState extends State<_GlossaryTermEditorSheet> {
                                 decoration: _outlinedFieldDecoration(
                                   context,
                                   label: '错误变体（逗号分隔）',
-                                  hintText: '后处理会替换成目标译名；支持用 - 指代译名（如 -们）',
+                                  hintText: '后处理会替换成目标译名；支持用 ^ 指代译名（如 ^们, 老^）',
                                 ),
                               ),
                             ],

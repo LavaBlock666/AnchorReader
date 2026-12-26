@@ -236,6 +236,29 @@ second line"
       expect(hit.endOffset, 23);
     });
 
+    test('findImportedHighlightCandidates returns candidate snippets and respects truncation', () {
+      final all = findImportedHighlightCandidates(doc, 'Wait', maxResults: 5);
+      expect(all.truncated, isFalse);
+      expect(all.matches, hasLength(3));
+      expect(all.matches[0].chapterTitle, 'Chapter One');
+      expect(
+        all.matches[0].snippet.substring(
+          all.matches[0].snippetMatchStart,
+          all.matches[0].snippetMatchEnd,
+        ),
+        'Wait',
+      );
+      expect(all.matches[2].chapterTitle, 'Chapter Two');
+
+      final capped = findImportedHighlightCandidates(
+        doc,
+        'Wait',
+        maxResults: 2,
+      );
+      expect(capped.truncated, isTrue);
+      expect(capped.matches, hasLength(2));
+    });
+
     test('unlocated TextHighlight reports isUnlocated and resolveHighlightRange returns null', () {
       final now = DateTime(2026, 12, 26);
       final h = TextHighlight(
