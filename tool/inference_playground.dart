@@ -306,6 +306,7 @@ Future<void> _handleRequest(
         'worldbook': imported.worldbook,
         'worldbookEnabled': imported.worldbookEnabled,
         'preferences': imported.preferences,
+        'postReplace': imported.postReplace.toJson(),
         'hasExtras': imported.hasExtras,
         'importedCount': imported.entries.length,
         'withAliasesCount': imported.withAliasesCount,

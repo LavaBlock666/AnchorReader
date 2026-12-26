@@ -10,6 +10,7 @@ import 'package:anchor_reader/domain/glossary/term_matcher.dart';
 import 'package:anchor_reader/domain/glossary/term_type.dart';
 import 'package:anchor_reader/domain/translation/inline_format_tags.dart';
 import 'package:anchor_reader/domain/translation/model_runtime_config.dart';
+import 'package:anchor_reader/domain/translation/post_replace_rules.dart';
 import 'package:anchor_reader/domain/translation/prompt_budget.dart';
 import 'package:anchor_reader/domain/translation/prompt_builder.dart';
 import 'package:anchor_reader/domain/translation/translation_options_config.dart';
@@ -20,8 +21,7 @@ import 'package:llamadart/llamadart.dart';
 import 'package:path/path.dart' as p;
 
 const String defaultHyMt3StopToken = '<｜hy_place▁holder▁no▁2｜>';
-const String defaultAppGuidanceHeader =
-    '译法建议（仅供参考，请结合语境灵活判断，不必生硬套用）：';
+const String defaultAppGuidanceHeader = PromptBuilder.guidanceHeader;
 
 /// Configurable shorthand markers typed by the user in the Playground and
 /// automatically converted to the app's single-token wire markers (`「」`/`『』`)
@@ -608,6 +608,7 @@ class PlaygroundSessionConfig {
     this.sampling = SamplingConfig.defaults,
     this.worldbook = '',
     this.preferences = const <String>[],
+    this.postReplace = PostReplaceBundle.empty,
     this.contextEntries = const <ContextSentenceEntry>[],
     this.glossary = const <PlaygroundGlossaryEntry>[],
     this.rawPromptMode = false,
@@ -625,6 +626,7 @@ class PlaygroundSessionConfig {
   final SamplingConfig sampling;
   final String worldbook;
   final List<String> preferences;
+  final PostReplaceBundle postReplace;
   final List<ContextSentenceEntry> contextEntries;
   final List<PlaygroundGlossaryEntry> glossary;
   final bool rawPromptMode;
@@ -640,6 +642,7 @@ class PlaygroundSessionConfig {
     SamplingConfig? sampling,
     String? worldbook,
     List<String>? preferences,
+    PostReplaceBundle? postReplace,
     List<ContextSentenceEntry>? contextEntries,
     List<PlaygroundGlossaryEntry>? glossary,
     bool? rawPromptMode,
@@ -655,6 +658,7 @@ class PlaygroundSessionConfig {
       sampling: sampling ?? this.sampling,
       worldbook: worldbook ?? this.worldbook,
       preferences: preferences ?? this.preferences,
+      postReplace: postReplace ?? this.postReplace,
       contextEntries: contextEntries ?? this.contextEntries,
       glossary: glossary ?? this.glossary,
       rawPromptMode: rawPromptMode ?? this.rawPromptMode,
@@ -672,6 +676,7 @@ class PlaygroundSessionConfig {
     'sampling': sampling.toJson(),
     'worldbook': worldbook,
     'preferences': preferences,
+    if (!postReplace.isEmpty) 'postReplace': postReplace.toJson(),
     'contextEntries': [
       for (final e in contextEntries)
         <String, Object?>{
@@ -736,6 +741,7 @@ class PlaygroundSessionConfig {
       sampling: SamplingConfig.fromJson(raw['sampling']),
       worldbook: (raw['worldbook'] as String?) ?? '',
       preferences: prefs,
+      postReplace: PostReplaceBundle.fromJson(raw['postReplace']),
       contextEntries: _decodeContextEntries(raw['contextEntries']),
       glossary: glossary,
       rawPromptMode: raw['rawPromptMode'] == true,
@@ -854,6 +860,7 @@ class PlaygroundXlsxImportResult {
     required this.worldbook,
     this.worldbookEnabled = true,
     required this.preferences,
+    this.postReplace = PostReplaceBundle.empty,
     required this.hasExtras,
     required this.skippedLines,
     required this.warnings,
@@ -863,6 +870,7 @@ class PlaygroundXlsxImportResult {
   final String worldbook;
   final bool worldbookEnabled;
   final List<String> preferences;
+  final PostReplaceBundle postReplace;
   final bool hasExtras;
   final int skippedLines;
   final List<String> warnings;
@@ -882,6 +890,7 @@ class PlaygroundXlsxImportResult {
     'worldbook': worldbook,
     'worldbookEnabled': worldbookEnabled,
     'preferences': preferences,
+    'postReplace': postReplace.toJson(),
     'hasExtras': hasExtras,
     'importedCount': entries.length,
     'withAliasesCount': withAliasesCount,
@@ -936,11 +945,28 @@ PlaygroundXlsxImportResult importGlossaryFromXlsxBytes(Uint8List bytes) {
           for (final pItem in extras.preferences)
             if (pItem.enabled && pItem.text.trim().isNotEmpty) pItem.text.trim(),
         ];
+  final postReplace = extras == null
+      ? PostReplaceBundle.empty
+      : PostReplaceBundle(
+          collection: PostReplaceScopeData(
+            rules: extras.postReplaceRules
+                .where((r) => r.scope == PostReplaceScope.collection)
+                .toList(growable: false),
+            excludeSourceWords: extras.collectionExcludeSourceWords,
+          ),
+          book: PostReplaceScopeData(
+            rules: extras.postReplaceRules
+                .where((r) => r.scope == PostReplaceScope.book)
+                .toList(growable: false),
+            excludeSourceWords: extras.bookExcludeSourceWords,
+          ),
+        );
   return PlaygroundXlsxImportResult(
     entries: entries,
     worldbook: worldbook,
     worldbookEnabled: worldbookEnabled,
     preferences: preferences,
+    postReplace: postReplace,
     hasExtras: extras?.hasAnyContent == true,
     skippedLines: parsed.skippedLines,
     warnings: parsed.warnings,
@@ -1271,7 +1297,11 @@ PlaygroundPreviewResult buildPlaygroundPreview(
   };
 
   final converted = convertInputMarkupToWire(sourceText, cfg.inputMarkup);
-  final wireSource = converted.text;
+  // #18 parity: strip intra-word markers when they split a matched glossary term.
+  final wireSource = stripIntraWordWireMarkersForMatchedTerms(
+    converted.text,
+    glossaryTerms,
+  );
 
   final matches = matcher.match(
     stripWireInlineMarkers(wireSource),
@@ -1638,7 +1668,15 @@ class PlaygroundEngineHost {
             preview.sourceText.contains(inlineBoldWireOpen) ||
             preview.sourceText.contains('<b>'),
         invertItalic: testCase.invertItalic,
+        sourceText: plainSourceForCheck,
       );
+      final finalOutput = cfg.postReplace.isEmpty
+          ? processed.text
+          : applyPostReplaceRules(
+              translated: processed.text,
+              sourceText: plainSourceForCheck,
+              bundle: cfg.postReplace,
+            );
 
       final usage = completion.usage;
       return PlaygroundRunResult(
@@ -1648,7 +1686,7 @@ class PlaygroundEngineHost {
         sourceText: preview.sourceText,
         promptUser: preview.promptUser,
         rawOutput: raw.trim(),
-        finalOutput: processed.text,
+        finalOutput: finalOutput,
         expectedOutput: testCase.expectedOutput,
         reviewNote: testCase.reviewNote,
         repairs: [
@@ -1656,7 +1694,7 @@ class PlaygroundEngineHost {
         ],
         warnings: [
           ...processed.warnings,
-          if (hasUnexpectedForeignScript(plainSourceForCheck, processed.text))
+          if (hasUnexpectedForeignScript(plainSourceForCheck, finalOutput))
             '检测到异常非中文字符，已尝试低温重译',
         ],
         promptTokens: usage?.promptTokens,

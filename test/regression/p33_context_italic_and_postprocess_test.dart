@@ -270,6 +270,7 @@ void main() {
             body: StatefulBuilder(
               builder: (context, setState) => SingleChildScrollView(
                 child: ReaderTranslationSettingsSection(
+                  advancedMode: true,
                   translationMode: true,
                   onTranslationModeChanged: (_) {},
                   hideTranslations: false,

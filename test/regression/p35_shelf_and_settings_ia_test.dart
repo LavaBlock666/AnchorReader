@@ -176,15 +176,10 @@ void main() {
       );
       expect(find.text('译文样式'), findsOneWidget);
 
-      // Tab 2 (翻译): sliding context, model runtime, local model, injection budget.
+      // Tab 2 (翻译): profile presets, model runtime, local model (advanced-gated budget/context hidden by default).
       await tester.tap(find.text('翻译'));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text('滑动上下文'),
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('滑动上下文'), findsOneWidget);
+      expect(find.text('译风预设'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('模型与温控'),
         300,
@@ -197,12 +192,7 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('本地模型'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('注入预算（硬限制）'),
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('注入预算（硬限制）'), findsOneWidget);
+      expect(find.text('注入预算（硬限制）'), findsNothing);
 
       // Tab 3 (高级): advanced mode switch on top, dictionary import, token rules, lookup menu, privacy, licenses.
       await tester.tap(find.text('高级'));

@@ -52,7 +52,7 @@ class TranslationOptionsConfig {
     this.sentenceInterleaveDisplay = false,
     this.retranslateSingleSentence = false,
     this.maxTermsPerSentence = defaultMaxTermsPerSentence,
-    this.injectTermAttributes = true,
+    this.injectTermAttributes = false,
     this.injectTermNotes = false,
     this.preserveInlineFormatTags = true,
     SlidingContextMode? slidingContextMode,
@@ -78,7 +78,9 @@ class TranslationOptionsConfig {
 
   static const defaultSlidingContextSentences = 2;
   static const minSlidingContextSentences = 1;
-  static const maxSlidingContextSentences = 3;
+  static const maxSlidingContextSentences = 6;
+
+  static const int optionsSchemaVersion = 2;
 
   static const defaultTranslationStyleId = 'literary';
   static const double minTemperature = 0.0;
@@ -176,6 +178,8 @@ class TranslationOptionsConfig {
       } else if (legacyTemplate.trim().isNotEmpty) {
         parsedModelTemplates[defaultModelKey] = legacyTemplate;
       }
+      final rawSchemaVersion = decoded['schemaVersion'];
+      final isV2 = rawSchemaVersion is num && rawSchemaVersion.toInt() >= optionsSchemaVersion;
       final rawTemp = decoded['temperature'];
       final snappedTemp = rawTemp is num
           ? snapTemperature(rawTemp.toDouble())
@@ -189,8 +193,9 @@ class TranslationOptionsConfig {
         retranslateSingleSentence:
             decoded['retranslateSingleSentence'] == true,
         maxTermsPerSentence: maxTerms,
-        injectTermAttributes: decoded['injectTermAttributes'] != false,
-        injectTermNotes: decoded['injectTermNotes'] == true,
+        // Migrate legacy v1 persisted settings away from term attribute injection.
+        injectTermAttributes: isV2 && decoded['injectTermAttributes'] == true,
+        injectTermNotes: isV2 && decoded['injectTermNotes'] == true,
         preserveInlineFormatTags: decoded['preserveInlineFormatTags'] != false,
         slidingContextMode: SlidingContextMode.fromId(
           decoded['slidingContextMode'] as String?,
@@ -212,6 +217,7 @@ class TranslationOptionsConfig {
   }
 
   String encode() => jsonEncode(<String, Object?>{
+        'schemaVersion': optionsSchemaVersion,
         'sentenceSplitEnabled': sentenceSplitEnabled,
         'sentenceMergeMode': sentenceMergeMode.id,
         'sentenceInterleaveDisplay': sentenceInterleaveDisplay,

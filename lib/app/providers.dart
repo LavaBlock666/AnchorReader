@@ -5,6 +5,7 @@ import '../data/models/shelf_book.dart';
 import '../data/repositories/book_repository.dart';
 import '../data/repositories/glossary_repository.dart';
 import '../data/repositories/note_repository.dart';
+import '../data/repositories/post_replace_repository.dart';
 import '../data/repositories/reader_annotation_repository.dart';
 import '../data/repositories/translation_preferences_repository.dart';
 import '../data/repositories/translation_repository.dart';
@@ -20,6 +21,7 @@ import '../data/services/translation/translation_service.dart';
 import '../domain/glossary/glossary_term.dart';
 import '../domain/library/shelf_sort.dart';
 import '../domain/notes/unified_note.dart';
+import '../domain/translation/post_replace_rules.dart';
 import '../domain/translation/translation_preference.dart';
 import '../domain/reader/typography/font_config.dart';
 import '../domain/reader/typography/reader_preferences.dart';
@@ -77,6 +79,10 @@ final worldbookRepositoryProvider = Provider<WorldbookRepository>((ref) {
 final translationPreferencesRepositoryProvider =
     Provider<TranslationPreferencesRepository>((ref) {
   return TranslationPreferencesRepository(ref.watch(databaseProvider));
+});
+
+final postReplaceRepositoryProvider = Provider<PostReplaceRepository>((ref) {
+  return PostReplaceRepository(ref.watch(databaseProvider));
 });
 
 final dictionaryServiceProvider = Provider<DictionaryService>((ref) {
@@ -199,5 +205,15 @@ final translationPreferencesForBookProvider = StreamProvider.autoDispose.family<
 ) {
   return ref
       .watch(translationPreferencesRepositoryProvider)
+      .watchForBook(args.bookId, collectionId: args.collectionId);
+});
+
+final postReplaceForBookProvider = StreamProvider.autoDispose.family<
+    PostReplaceBundle, ({String bookId, String? collectionId})>((
+  ref,
+  args,
+) {
+  return ref
+      .watch(postReplaceRepositoryProvider)
       .watchForBook(args.bookId, collectionId: args.collectionId);
 });

@@ -227,7 +227,7 @@ void main() {
       expect(built.user, contains('参考下面的翻译：\nFrostpaw 翻译成 霜爪'));
       expect(
         built.user,
-        contains('译法建议（仅供参考，请结合语境灵活判断，不必生硬套用）：\npadded：偏向译作轻步走过或悄然踱步'),
+        contains('${PromptBuilder.guidanceHeader}\npadded：偏向译作轻步走过或悄然踱步'),
       );
       expect(built.report.termCount, 1);
       expect(built.report.guidanceCount, 1);

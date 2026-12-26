@@ -8,6 +8,7 @@ import 'package:anchor_reader/core/db/app_database.dart';
 import 'package:anchor_reader/data/repositories/book_repository.dart';
 import 'package:anchor_reader/data/repositories/glossary_repository.dart';
 import 'package:anchor_reader/data/repositories/note_repository.dart';
+import 'package:anchor_reader/data/repositories/post_replace_repository.dart';
 import 'package:anchor_reader/data/repositories/translation_preferences_repository.dart';
 import 'package:anchor_reader/data/repositories/translation_repository.dart';
 import 'package:anchor_reader/data/repositories/worldbook_repository.dart';
@@ -339,7 +340,7 @@ void main() {
       );
       expect(withPrefsAndStyle.user, isNot(contains('【背景信息】')));
       expect(withPrefsAndStyle.user, contains('【翻译任务】'));
-      expect(withPrefsAndStyle.user, contains('1、注意翻译的风格要严格符合【自然口语】'));
+      expect(withPrefsAndStyle.user, contains('1、注意翻译的风格要严格符合【轻快口语】'));
       expect(withPrefsAndStyle.user, contains('2、人物对话自然口语化'));
       expect(withPrefsAndStyle.user, contains('3、英文习语尽量意译'));
       expect(withPrefsAndStyle.user, contains('4、原文中的「」为格式分隔符'));
@@ -408,13 +409,14 @@ void main() {
       await service.dispose();
     });
 
-    testWidgets('GlossaryPage renders 3 top tabs (术语库 / 世界书 / 翻译偏好) and manages preferences', (tester) async {
+    testWidgets('GlossaryPage renders 3 top tabs (术语库 / 世界书 / 译文替换) and manages post-replace rules', (tester) async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       final notes = NoteRepository(db);
       final glossary = GlossaryRepository(db, notes);
       final books = BookRepository(db);
       final worldbook = WorldbookRepository(db);
       final prefsRepo = TranslationPreferencesRepository(db);
+      final postReplaceRepo = PostReplaceRepository(db);
 
       await db.insertBook(
         BooksCompanion.insert(
@@ -436,6 +438,7 @@ void main() {
             glossaryRepositoryProvider.overrideWithValue(glossary),
             worldbookRepositoryProvider.overrideWithValue(worldbook),
             translationPreferencesRepositoryProvider.overrideWithValue(prefsRepo),
+            postReplaceRepositoryProvider.overrideWithValue(postReplaceRepo),
           ],
           child: MaterialApp(
             theme: buildAnchorTheme(),
@@ -452,24 +455,34 @@ void main() {
 
       expect(find.text('术语库'), findsOneWidget);
       expect(find.text('世界书'), findsOneWidget);
-      expect(find.text('翻译偏好'), findsOneWidget);
+      expect(find.text('译文替换'), findsOneWidget);
 
       await tester.tap(find.text('世界书'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(TextField, '本书世界书'), findsOneWidget);
 
-      await tester.tap(find.text('翻译偏好'));
+      await tester.tap(find.text('译文替换'));
       await tester.pumpAndSettle();
-      expect(find.text('常用预设（点击快速添加）'), findsOneWidget);
+      expect(find.text('原文排除词（选填，整句保护）'), findsOneWidget);
 
-      await tester.tap(find.text('人物对话自然口语化，避免生硬书面腔'));
+      await tester.tap(find.byTooltip('新增译文替换'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.enterText(
+        find.widgetWithText(TextField, '原词（中文译文精确匹配）'),
+        '其他人',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, '替换为（留空表示删除该词）'),
+        '其他同伴',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, '保存').last);
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 3));
 
-      final loaded = await prefsRepo.loadForBook('book-tab');
-      expect(loaded.composeActive(), ['人物对话自然口语化，避免生硬书面腔']);
+      final loaded = await postReplaceRepo.loadForBook('book-tab');
+      expect(loaded.book.rules, hasLength(1));
+      expect(loaded.book.rules.single.from, '其他人');
+      expect(loaded.book.rules.single.to, '其他同伴');
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();

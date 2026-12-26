@@ -23,6 +23,7 @@ import 'package:anchor_reader/domain/glossary/glossary_xlsx_codec.dart';
 import 'package:anchor_reader/domain/reader/typography/font_config.dart';
 import 'package:anchor_reader/domain/reader/translation/translation_typography.dart';
 import 'package:anchor_reader/domain/reader/typography/typography_settings.dart';
+import 'package:anchor_reader/domain/translation/post_replace_rules.dart';
 import 'package:anchor_reader/domain/translation/prompt_builder.dart';
 import 'package:anchor_reader/domain/translation/translation_options_config.dart';
 import 'package:anchor_reader/domain/translation/translation_preference.dart';
@@ -417,6 +418,16 @@ void main() {
             text: '保留短句节奏',
           ),
         ],
+        postReplaceRules: [
+          PostReplaceRule(
+            id: 'r1',
+            from: '其他人',
+            to: '其他同伴',
+            scope: PostReplaceScope.book,
+            enabled: true,
+          ),
+        ],
+        bookExcludeSourceWords: ['human', 'person'],
       );
 
       final xlsxBytes = encodeGlossaryXlsx(terms, extras: extras);
@@ -426,7 +437,7 @@ void main() {
         archive.files.firstWhere((f) => f.name == 'xl/workbook.xml').content,
       );
       expect(wbXml, contains('name="术语表"'));
-      expect(wbXml, contains('name="世界书与翻译偏好"'));
+      expect(wbXml, contains('name="世界书与译文替换"'));
       final sheet1Xml = utf8.decode(
         archive.files.firstWhere((f) => f.name == 'xl/worksheets/sheet1.xml').content,
       );
@@ -449,6 +460,10 @@ void main() {
       expect(parsed.extras?.preferences, hasLength(2));
       expect(parsed.extras?.preferences[0].scope, TranslationPreferenceScope.global);
       expect(parsed.extras?.preferences[1].enabled, isFalse);
+      expect(parsed.extras?.postReplaceRules, hasLength(1));
+      expect(parsed.extras?.postReplaceRules.single.from, '其他人');
+      expect(parsed.extras?.postReplaceRules.single.to, '其他同伴');
+      expect(parsed.extras?.bookExcludeSourceWords, ['human', 'person']);
 
       // CSV 3-in-1 parity
       final csv = encodeGlossaryCsv(terms, extras: extras, includeBom: false);
@@ -459,6 +474,8 @@ void main() {
       expect(csvParsed.entries[1].draft.mode, GlossaryTermMode.guidance);
       expect(csvParsed.extras?.worldbook?.bookText, '本书背景');
       expect(csvParsed.extras?.preferences, hasLength(2));
+      expect(csvParsed.extras?.postReplaceRules, hasLength(1));
+      expect(csvParsed.extras?.bookExcludeSourceWords, ['human', 'person']);
     });
 
     test('importDrafts preserves guidance mode and keeps exact file row order under updatedDesc', () async {

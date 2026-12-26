@@ -1,3 +1,5 @@
+import '../glossary/glossary_term.dart';
+import '../glossary/term_matcher.dart';
 import '../reader/epub/epub_document.dart';
 import '../reader/translation/translation_rich_text.dart';
 
@@ -41,6 +43,7 @@ String stripWireInlineMarkers(String text) {
   required List<EpubInline> inlines,
   int sliceStart = 0,
   int? sliceEnd,
+  List<TermMatch> matchedTerms = const <TermMatch>[],
 }) {
   final end = (sliceEnd ?? text.length).clamp(sliceStart, text.length);
   if (end <= sliceStart || inlines.isEmpty) {
@@ -211,6 +214,36 @@ String stripWireInlineMarkers(String text) {
   bridgeWhitespaceGaps(italicFlags);
   bridgeWhitespaceGaps(boldFlags);
 
+  // #18 Intra-word italic/bold glossary protection: do not insert wire markers
+  // strictly inside a matched glossary term (e.g. `Word<i>part</i>` stays
+  // `Wordpart` so the model matches the compound glossary entry cleanly).
+  if (matchedTerms.isNotEmpty) {
+    void clearPartialInsideSpan(List<bool> arr, int s, int e) {
+      var hasTrue = false;
+      var hasFalse = false;
+      for (var p = s; p < e; p++) {
+        if (!_wordCharRegex.hasMatch(slice[p])) continue;
+        if (arr[p]) {
+          hasTrue = true;
+        } else {
+          hasFalse = true;
+        }
+        if (hasTrue && hasFalse) break;
+      }
+      if (hasTrue && hasFalse) {
+        arr.fillRange(s, e, false);
+      }
+    }
+
+    for (final match in matchedTerms) {
+      final s = match.start.clamp(0, len);
+      final e = match.end.clamp(0, len);
+      if (e <= s) continue;
+      if (trackItalic) clearPartialInsideSpan(italicFlags, s, e);
+      if (trackBold) clearPartialInsideSpan(boldFlags, s, e);
+    }
+  }
+
   var invertItalic = false;
   var effectiveItalicFlags = italicFlags;
   if (trackItalic && italicFlags.any((v) => v)) {
@@ -270,8 +303,112 @@ String stripWireInlineMarkers(String text) {
   );
 }
 
+/// Strips intra-word wire markers (`「」`/`『』`) when they split a matched
+/// glossary term (used by PC Playground shorthand parity with App `#18`).
+String stripIntraWordWireMarkersForMatchedTerms(
+  String wireText,
+  List<GlossaryTerm> terms,
+) {
+  if (!_wireMarkerRegex.hasMatch(wireText) || terms.isEmpty) {
+    return wireText;
+  }
+  final plainBuf = StringBuffer();
+  final plainToWire = <int>[];
+  for (var i = 0; i < wireText.length; i++) {
+    final ch = wireText[i];
+    if (ch == inlineItalicWireOpen ||
+        ch == inlineItalicWireClose ||
+        ch == inlineBoldWireOpen ||
+        ch == inlineBoldWireClose) {
+      continue;
+    }
+    plainToWire.add(i);
+    plainBuf.write(ch);
+  }
+  final plain = plainBuf.toString();
+  if (plain.isEmpty) return wireText;
+  final matches = TermMatcher().match(plain, terms);
+  if (matches.isEmpty) return wireText;
+
+  final dropIndices = <int>{};
+  for (final m in matches) {
+    if (m.start < 0 || m.end <= m.start || m.end > plainToWire.length) {
+      continue;
+    }
+    final firstWireIdx = plainToWire[m.start];
+    final lastWireIdx = plainToWire[m.end - 1];
+    var interiorItalicDelta = 0;
+    var interiorBoldDelta = 0;
+    var foundInteriorMarker = false;
+    for (var i = firstWireIdx + 1; i < lastWireIdx; i++) {
+      final ch = wireText[i];
+      if (ch == inlineItalicWireOpen) {
+        foundInteriorMarker = true;
+        interiorItalicDelta++;
+        dropIndices.add(i);
+      } else if (ch == inlineItalicWireClose) {
+        foundInteriorMarker = true;
+        interiorItalicDelta--;
+        dropIndices.add(i);
+      } else if (ch == inlineBoldWireOpen) {
+        foundInteriorMarker = true;
+        interiorBoldDelta++;
+        dropIndices.add(i);
+      } else if (ch == inlineBoldWireClose) {
+        foundInteriorMarker = true;
+        interiorBoldDelta--;
+        dropIndices.add(i);
+      }
+    }
+    if (!foundInteriorMarker) continue;
+    // Also remove immediately adjacent closing/opening boundary markers paired
+    // with an interior marker (e.g. `Word「part」` -> `Wordpart`).
+    var right = lastWireIdx + 1;
+    while (right < wireText.length &&
+        (interiorItalicDelta > 0 || interiorBoldDelta > 0)) {
+      final ch = wireText[right];
+      if (ch == inlineItalicWireClose && interiorItalicDelta > 0) {
+        dropIndices.add(right);
+        interiorItalicDelta--;
+        right++;
+      } else if (ch == inlineBoldWireClose && interiorBoldDelta > 0) {
+        dropIndices.add(right);
+        interiorBoldDelta--;
+        right++;
+      } else {
+        break;
+      }
+    }
+    var left = firstWireIdx - 1;
+    while (left >= 0 && (interiorItalicDelta < 0 || interiorBoldDelta < 0)) {
+      final ch = wireText[left];
+      if (ch == inlineItalicWireOpen && interiorItalicDelta < 0) {
+        dropIndices.add(left);
+        interiorItalicDelta++;
+        left--;
+      } else if (ch == inlineBoldWireOpen && interiorBoldDelta < 0) {
+        dropIndices.add(left);
+        interiorBoldDelta++;
+        left--;
+      } else {
+        break;
+      }
+    }
+  }
+  if (dropIndices.isEmpty) return wireText;
+  final out = StringBuffer();
+  for (var i = 0; i < wireText.length; i++) {
+    if (!dropIndices.contains(i)) {
+      out.write(wireText[i]);
+    }
+  }
+  return out.toString();
+}
+
 /// 严格校验模型输出中的单 token 分隔符（`「」`/`『』`）或兼容历史 `<i>`/`<b>` 标签：
 /// - 合法的 `「…」`/`『…』` 会归一化为规范的 `<i>…</i>`/`<b>…</b>` 供缓存与渲染复用；
+/// - `#8` 嵌套角括号还原：若原文含双引号且译文出现平衡的两层嵌套 `「…「…」…」`，
+///   自动将外层 `「」` 还原为中文对话引号 `“”`，保留内层 `「」` 为 `<i>…</i>`；
 /// - 任意破损、未闭合、错配或模型幻觉增生的标记都会安全剥离；
 /// - 若 `invertItalic` 为真，会将译文中标记出的正体强调词反相还原为「其余部分斜体、被标词语正体」；
 ///   若反相场景下模型丢失/损坏标记，则保守回退整句斜体 `<i>…</i>`。
@@ -280,6 +417,7 @@ String stripWireInlineMarkers(String text) {
   required bool expectItalic,
   required bool expectBold,
   bool invertItalic = false,
+  String sourceText = '',
 }) {
   final hasWire = _wireMarkerRegex.hasMatch(translated);
   final hasHtml = translated.contains('<') || translated.contains('>');
@@ -317,8 +455,14 @@ String stripWireInlineMarkers(String text) {
               hadTags: false,
             );
     }
+    final candidate = (expectItalic &&
+            sourceText.isNotEmpty &&
+            RegExp(r'["\u201C\u201D]').hasMatch(sourceText) &&
+            translated.contains(inlineItalicWireOpen))
+        ? _recoverNestedCornerQuotePairs(translated)
+        : translated;
     final decoded = _decodeWireMarkersToCanonical(
-      translated: translated,
+      translated: candidate,
       expectItalic: expectItalic,
       expectBold: expectBold,
     );
@@ -361,6 +505,54 @@ String stripWireInlineMarkers(String text) {
   }
 
   return (text: canonical, valid: validFormat, hadTags: sawItalic || sawBold);
+}
+
+/// Recovers dialogue quotes when Hy-MT3 emits nested `「…「…」…」`:
+/// outer depth-1 pairs that strictly enclose a depth-2 pair become `“…”`,
+/// while inner pairs and non-nested depth-1 pairs remain `「…」` (`<i>…</i>`).
+String _recoverNestedCornerQuotePairs(String input) {
+  final stack = <({int openIdx, int depth, bool hasChild})>[];
+  final convertToDialogue = <int>{};
+  var maxDepth = 0;
+
+  for (var i = 0; i < input.length; i++) {
+    final ch = input[i];
+    if (ch == inlineItalicWireOpen) {
+      final depth = stack.length + 1;
+      if (depth > 2) return input;
+      if (depth > maxDepth) maxDepth = depth;
+      if (stack.isNotEmpty) {
+        final parent = stack.removeLast();
+        stack.add((
+          openIdx: parent.openIdx,
+          depth: parent.depth,
+          hasChild: true,
+        ));
+      }
+      stack.add((openIdx: i, depth: depth, hasChild: false));
+    } else if (ch == inlineItalicWireClose) {
+      if (stack.isEmpty) return input;
+      final top = stack.removeLast();
+      if (top.depth == 1 && top.hasChild) {
+        convertToDialogue.add(top.openIdx);
+        convertToDialogue.add(i);
+      }
+    }
+  }
+
+  if (stack.isNotEmpty || maxDepth != 2 || convertToDialogue.isEmpty) {
+    return input;
+  }
+
+  final out = StringBuffer();
+  for (var i = 0; i < input.length; i++) {
+    if (convertToDialogue.contains(i)) {
+      out.write(input[i] == inlineItalicWireOpen ? '\u201C' : '\u201D');
+    } else {
+      out.write(input[i]);
+    }
+  }
+  return out.toString();
 }
 
 ({String text, bool valid, bool sawItalic, bool sawBold})

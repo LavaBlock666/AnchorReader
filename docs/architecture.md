@@ -14,7 +14,7 @@ flowchart TB
   end
 
   subgraph Data["数据与服务层 (lib/data + lib/core)"]
-    Repo["lib/data/repositories (9 个仓库)"]
+    Repo["lib/data/repositories (10 个仓库)"]
     Svc["lib/data/services ({translation, epub, dictionary, system})"]
     DB["lib/core/db (Drift SQLite v13, 14 张表)"]
     CoreW["lib/core/widgets (SmoothScrollBehavior 等通用组件)"]
@@ -63,7 +63,7 @@ flowchart TB
 | 目录 | 职责与核心文件 | 典型用法 |
 |---|---|---|
 | `lib/data/models/` | `shelf_book.dart`（书架视图聚合模型） | 书架列表与仓库映射 |
-| `lib/data/repositories/` | `book_repository.dart`、`glossary_repository.dart`、`translation_repository.dart`、`reader_annotation_repository.dart`、`note_repository.dart`、`word_favorites_repository.dart`、`worldbook_repository.dart`、`translation_preferences_repository.dart`、`book_edit_overlay_store.dart` | 封装 Drift CRUD 与 JSON 持久化 |
+| `lib/data/repositories/` | `book_repository.dart`、`glossary_repository.dart`、`translation_repository.dart`、`reader_annotation_repository.dart`、`note_repository.dart`、`word_favorites_repository.dart`、`worldbook_repository.dart`、`translation_preferences_repository.dart`、`post_replace_repository.dart`、`book_edit_overlay_store.dart` | 封装 Drift CRUD 与 JSON 持久化 |
 | `lib/data/services/translation/` | `llama_translation_engine.dart`（`llamadart` 加载/Vulkan 回退 CPU）、`model_manager.dart`、`model_benchmark_service.dart`、`translation_queue.dart`、`translation_service.dart`（按句规划、缓存、KV 前缀、调试环形缓冲、滚动让步） | 阅读页翻译与设置页基准测试 |
 | `lib/data/services/epub/` | `book_import_service.dart`、`epub_parser_service.dart`、`epub_document_cache.dart`（L1/L2 缓存）、`epub_patch_exporter.dart` | 导入 EPUB、解析章节、导出修订 EPUB |
 | `lib/data/services/dictionary/` | `dictionary_service.dart`（内置/自定义 SQLite `.db` 管理与后台 Isolate 校验）、`lookup_token_rules_store.dart` | 查词与自定义词典导入/恢复 |
@@ -77,7 +77,7 @@ flowchart TB
 | `lib/domain/reader/navigation/` | `reading_locator.dart`、`book_quick_jump.dart`、`book_search.dart`（双向最近命中）、`reader_annotations.dart`、`bookmark_target.dart`、`annotation_remap.dart`（高亮/书签重映射）、`scroll_chapter_progress.dart`、`scroll_jitter_filter.dart`、`scroll_stability.dart` |
 | `lib/domain/reader/interaction/` | `reader_interaction.dart`、`reader_tap_hit.dart`、`text_selection_range.dart`、`lookup_menu.dart`、`lookup_token_rules.dart`、`non_paragraph_lookup.dart` |
 | `lib/domain/reader/translation/` | `auto_translate_scope.dart`、`translation_block_style.dart`、`translation_remap.dart`、`translation_rich_text.dart`（局部标签 + 术语高亮 + 启发式兜底）、`translation_typography.dart` |
-| `lib/domain/translation/` | `prompt_builder.dart`、`prompt_template.dart`、`prompt_budget.dart`、`inline_format_tags.dart`（`「」`/`『』` 与反相斜体折叠）、`sentence_splitter.dart`（DP 均衡拆句 + 固定术语隔离）、`translation_postprocessor.dart`、`translation_cache_key.dart`、`translation_debug_log.dart`（内存 50 条环形缓冲）、`translation_options_config.dart`、`model_runtime_config.dart`、`translation_preference.dart`、`worldbook_config.dart`、`translation_style.dart`、`translation_result.dart`、`page_text_splitter.dart` |
+| `lib/domain/translation/` | `prompt_builder.dart`、`prompt_template.dart`（含 `{{tasks}}` 与默认模板等价渲染）、`prompt_budget.dart`、`inline_format_tags.dart`（`「」`/`『』`、反相斜体、词内术语保护与嵌套引号还原）、`sentence_splitter.dart`（DP 均衡拆句 + 固定术语隔离）、`translation_postprocessor.dart`（尾字叠字与整句外层引号护栏）、`post_replace_rules.dart`（无损单遍最长优先译文替换与排除词保护）、`translation_cache_key.dart`、`translation_debug_log.dart`（内存 50 条环形缓冲）、`translation_options_config.dart`、`model_runtime_config.dart`、`translation_preference.dart`、`worldbook_config.dart`、`translation_style.dart`（通用译风预设）、`translation_result.dart`、`page_text_splitter.dart` |
 | `lib/domain/glossary/` | `glossary_term.dart`、`term_type.dart`、`term_matcher.dart`、`punctuation_normalizer.dart`、`glossary_codec.dart`、`glossary_xlsx_codec.dart`（双表 XLSX 编解码） |
 | `lib/domain/library/` | `shelf_sort.dart`（4 维排序与 `filterShelfBooksByTitle` 纯书名多词 AND 搜索） |
 | `lib/domain/notes/` | `unified_note.dart`（`UnifiedNote` 领域模型） |
@@ -88,9 +88,9 @@ flowchart TB
 |---|---|
 | `lib/features/library/` | `library_page.dart`（2 行紧凑顶栏、纯书名多词 AND 搜索、合集、重置视图、懒挂载 Keep-Alive Tab 动画）、`book_cover_picker_sheet.dart` |
 | `lib/features/reader/` | `canvas_reader_page.dart`、`chapter_paginator.dart`、`book_search_drawer.dart`、`paragraph_editor_page.dart`、`selection_action_bar.dart`、`image_preview_page.dart` |
-| `lib/features/glossary/` | `glossary_page.dart`（术语/世界书/偏好三合一）、`glossary_term_editor_dialog.dart`、`glossary_settings_page.dart`、`worldbook_tab_panel.dart`、`translation_preferences_tab_panel.dart` |
+| `lib/features/glossary/` | `glossary_page.dart`（术语库/世界书/译文替换三合一）、`glossary_term_editor_dialog.dart`、`glossary_settings_page.dart`、`worldbook_tab_panel.dart`、`post_replace_tab_panel.dart`、`translation_preferences_tab_panel.dart`（高级模式「自定义附加要求」复用） |
 | `lib/features/favorites/` | `word_favorites_page.dart`、`unified_notes_view.dart`、`word_detail_page.dart`、`word_note_page.dart`、`lookup_menu_settings_page.dart` |
-| `lib/features/settings/` | `settings_page.dart`（4 分栏：**阅读 / 排版 / 翻译 / 高级**，延迟挂载淡入动画）、`reader_settings_widgets.dart`、`typography_controls.dart`、`font_picker_widgets.dart`、`prompt_template_editor_page.dart`、`translation_debug_log_page.dart`、`model_benchmark_page.dart`、`lookup_token_rules_editor_page.dart`、`custom_theme_editor_page.dart` |
+| `lib/features/settings/` | `settings_page.dart`（4 分栏：**阅读 / 排版 / 翻译 / 高级**，延迟挂载淡入动画 + 翻译渐进式分层）、`reader_settings_widgets.dart`、`typography_controls.dart`、`font_picker_widgets.dart`、`prompt_template_editor_page.dart`、`translation_debug_log_page.dart`、`lookup_token_rules_editor_page.dart`、`custom_theme_editor_page.dart` |
 | `lib/features/translation/` | `translation_sheet.dart`（译文块详情与单句重译弹层） |
 
 ---

@@ -596,6 +596,7 @@ class TranslationService {
               inlines: blockInlines,
               sliceStart: slice.start,
               sliceEnd: slice.end,
+              matchedTerms: sentMatches,
             )
           : (
               taggedText: slice.text,
@@ -897,6 +898,7 @@ class TranslationService {
       expectBoldTags: plan.hasBoldTags,
       invertItalic: plan.invertItalic,
       quotePosition: plan.quotePosition,
+      sourceText: plan.slice.text,
     );
     final warnings = <String>[
       ...processed.warnings,
@@ -1134,6 +1136,7 @@ class TranslationService {
                 inlines: inlines,
                 sliceStart: slice.start,
                 sliceEnd: slice.end,
+                matchedTerms: sentMatches,
               )
             : (
                 taggedText: slice.text,
@@ -1550,6 +1553,7 @@ class TranslationService {
           expectBoldTags: plan.hasBoldTags,
           invertItalic: plan.invertItalic,
           quotePosition: plan.quotePosition,
+          sourceText: plan.slice.text,
         );
         final sentWarnings = <String>[
           ...processed.warnings,

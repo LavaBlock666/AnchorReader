@@ -55,10 +55,12 @@
 
 - **末尾动态属性列**：从第 12 列起按 `属性1名称` / `属性1值`、`属性2名称` / `属性2值`… 成对存放，写入 `GlossaryTerm.attributes`。
 
-### 2.2 Sheet 2：`世界书与翻译偏好`
+### 2.2 Sheet 2：`世界书与译文替换`（兼容读取旧版 `世界书与翻译偏好`）
 表头：`类别` | `范围` | `是否启用` | `内容`
 - `类别` 为 `世界书`（`worldbook`）：`范围` 支持 `本合集`/`本书`，并记录 `enabledForBook`（停用时工作台不强制覆盖当前世界书）。
-- `类别` 为 `翻译偏好`（`preference`）：`范围` 支持 `全局`/`本合集`/`本书`，仅启用的条目注入 Prompt。
+- `类别` 为 `译文替换`（`post_replace`）：`范围` 支持 `本合集`/`本书`，`内容` 为 `原词 => 替换词`（导入同时兼容第 5 列独立替换词及 `->`/`→` 分隔符）。
+- `类别` 为 `替换排除词`（`post_replace_exclude`）：`范围` 支持 `本合集`/`本书`，`内容` 为 `|` 分隔的英文/源文排除词。
+- `类别` 为 `翻译偏好`（`preference`）：向后兼容读取旧版导出的偏好条目；CSV 中通过 `#SETTING,post_replace,...` 与 `#SETTING,post_replace_exclude,...` 同步支持。
 
 ---
 
@@ -69,23 +71,34 @@
 ### 3.1 默认 Prompt 拼装顺序（`promptVersion = 'p0.2-v5'`）
 无默认 system prompt，全部作为单条 user message 发送：
 1. `【背景信息】`（世界书 ≤ `1000` 字符，固定放最顶部以复用 KV Prefix Cache）
-2. `前文参考：`（滑动上下文已统一为**仅原文** `sourceOnly` / 关闭 `off`，默认 2 句，上限 3 句 / `400` 字符；`source_and_target` 旧配置自动迁移为 `sourceOnly`）
+2. `前文参考：`（滑动上下文已统一为**仅原文** `sourceOnly` / 关闭 `off`，默认 2 句，可调上限 **`6` 句 / `800` 字符**；`source_and_target` 旧配置自动迁移为 `sourceOnly`）
 3. `参考下面的翻译：`（`fixed` 固定术语）
-4. `译法建议（仅供参考，请结合语境灵活判断，不必生硬套用）：`（`guidance` 建议条目）
+4. `参考译法（按语境灵活选择）：`（`guidance` 建议条目，`PromptBuilder.guidanceHeader`）
 5. `【待翻译文本】`
-6. `【翻译任务】`（风格、偏好、格式分隔符说明与输出约束）
+6. `【翻译任务】`（`{{tasks}}` 占位符统一生成带序号官方结构；`defaultPromptTemplate` 与留空内置路径 **100% 等价**；自定义模板同时省略 `{{tasks}}` 与 `{{style}}` 时自动追加 `tagClause` 保护格式指令）
 
-### 3.2 默认采样参数（`Hy-MT3-1.8B-Q8_0.gguf`）
-- `temp = 0.0`（可调 `0.0–1.0`）、`topP = 0.6`、`topK = 20`、`penalty = 1.05`、`stopSequences = ['<｜hy_place▁holder▁no▁2｜>']`。
+### 3.2 默认采样参数与选项迁移（`Hy-MT3-1.8B-Q8_0.gguf`）
+- `temp = 0.0`（可调 `0.0–1.0`，高级模式展示分段警示）、`topP = 0.6`、`topK = 20`、`penalty = 1.05`、`stopSequences = ['<｜hy_place▁holder▁no▁2｜>']`。
+- `TranslationOptionsConfig` 当前写入 `schemaVersion = 2`：`injectTermAttributes` 与 `injectTermNotes` 默认均为 `false`，读取无 `schemaVersion` 的旧版 v1 JSON 时自动迁移为 `false`。
+- `TranslationStyle` 提供 4 档通用 1.8B 安全译风预设：`通用小说`（`literary`，默认空指令）/ `轻快口语`（`colloquial`）/ `严肃文学`（`formal`）/ `贴近原文`（`literal`），不含全局代词覆盖规则。
 
 ### 3.3 句内格式标记协议（`inlineTagWireVersion = 'corner_v1'`）
 - **模型传输层（wire format）**：斜体 **`「…」`**、粗体 **`『…』`**（各 1 token/符号，实测保留率 4/4，可无歧义嵌套为 `『「…」』`）。
 - **规范存储与渲染层（canonical format）**：校验通过后统一归一化为 `<i>…</i>` / `<b>…</b>`，保持 SQLite 缓存与富文本渲染 100% 兼容。
 - **碰撞保护**：原文若已含 `「`/`」` 则跳过斜体注入，若已含 `『`/`』` 则跳过粗体注入。
+- **词内斜体术语保护（`#18`）**：当匹配术语库词条内仅部分字符带斜体/粗体时，不向词内插入 `「」`/`『』`（保持完整复合词命中术语库）；PC 工作台同步使用 `stripIntraWordWireMarkersForMatchedTerms`。
+- **嵌套角括号还原（`#8`）**：当原文含双引号且输出出现平衡两层 `「…「…」…」` 时，外层还原为中文对话引号 `“…”`，内层保留解码为 `<i>…</i>`。
+- **尾字叠字与整句引号护栏（`#21` / `#6`）**：`TranslationPostprocessor` 对 `<(i|b)>([^<>]+?)(了|着|过)</\1>\3` 去重，并对整句被单对对话引号包裹且输出完全丢失引号/角括号的译文补回外层 `“…”`。
 - **反相斜体折叠（`invertItalic = true`）**：当整句绝大多数为斜体、仅少数词语还原为正体时，改用单对 `「…」` 包裹少数正体词送模，后处理反相还原为 `<i>…</i>正体词<i>…</i>`；若模型丢失/损坏标记，保守回退为整句 `<i>…</i>`。
 - **单句防回刷**：`buildTranslationRichLayout` 在单句存在显式 `<i>` 区间时，禁止启发式子句规则将 `italic` 重新覆盖到正体词上。
 
-### 3.4 译文排版非缓存配置与翻译缓存指纹
+### 3.4 译文后处理替换（无损即时生效）
+源码：[post_replace_rules.dart](../lib/domain/translation/post_replace_rules.dart)、[post_replace_repository.dart](../lib/data/repositories/post_replace_repository.dart)。
+- **持久化**：按 `post_replace.collection.<id>` / `post_replace.book.<id>` 存于 `AppSettings`（零 DB 迁移）。
+- **语义**：不改写原始 `Translations` 缓存、不进入翻译缓存键；阅读显示与长按复制前统一调用 `applyPostReplaceRules`，本书规则覆盖合集同名 `from`。
+- **安全护栏**：单遍最长 `from` 优先交替正则（不级联二次替换）、仅作用于 `<i>`/`<b>` 标签之外纯文本、整句英文排除词（ASCII 按 `\b` 单词边界大小写不敏感匹配）命中时跳过整句替换。
+
+### 3.5 译文排版非缓存配置与翻译缓存指纹
 - **非缓存显示选项**：`TranslationTypographyConfig.serifUprightBold`（默认 `true` = 字重 `600`，`false` = `400`，仅在「字体区别」+ 衬线译文字体时生效）、`sentenceInterleaveDisplay`、`retranslateSingleSentence`、`temperature` 均**不进入**翻译缓存键。
 - **缓存键组成**：`TranslationCacheKey` 综合 `bookId`、`sourceHash`、`glossaryFingerprint`、`promptVersion`、`modelId`、`styleId`。  
   `blockFingerprintRaw` 包含 `split`、`merge`、`tags`、`worldbook`、`preferences`、`template`、`ctxEnabled`、`ctxMode`、`ctxN`、`ctxSeed`、`invertItalicMask`（若有）、各句 `prompt.fingerprint`（含 `inlineTagWire: 'corner_v1'` 当句含标记时）。
@@ -118,6 +131,6 @@
 源码：[tool/playground/playground_core.dart](../tool/playground/playground_core.dart)、[tool/inference_playground.dart](../tool/inference_playground.dart)。
 
 - **导入 App 调试 JSON**：直接粘贴 App「翻译调试 → 复制 JSON」输出（`TranslationDebugRecord`），自动还原 `sourceText`、`taggedSourceText`、`promptUser`、`contextEntries`、`styleId` 与采样参数。
-- **导出 App 兼容配置 JSON**：`schema: 'anchor_reader_playground_export_v1'`，含 `modelRuntimeConfig`、`translationOptionsConfig`、`sampling`、`customPromptTemplate`、`worldbook`、`preferences`、`glossary`。
+- **导出 App 兼容配置 JSON**：`schema: 'anchor_reader_playground_export_v1'`，含 `modelRuntimeConfig`、`translationOptionsConfig`、`sampling`、`customPromptTemplate`、`worldbook`、`preferences`、`glossary`；会话与 `.xlsx` 导入同时同步 `postReplace` 无损替换规则与排除词，预览与运行链路对齐 App `#18` / `#8` / `#6` / `#21` 护栏。
 - **保存评估对比结果 JSON**：`type: 'playground_eval_results_v2'`，保存于 `.gitignore` 排除的 `tool/playground_local/`；**不转储完整术语库与完整 Prompt**，仅保留紧凑 `summary`（含 `glossaryCount`、模型/采样/风格/世界书/偏好/模板）与每轮 `items`（`context`、`source`、`wireSource`［若不同］、`matchedFixedTerms`/`matchedGuidanceTerms`、`output`、`rawOutput`［若不同］、`expected`、`reviewNote`、`warnings`/`repairs`、`baselineOutput`、`metrics`）。加载接口同时兼容 `v1`、`v2` 与完整会话配置 JSON。
 - **输入标注简写转换（`InputMarkupConfig`）**：默认开启 `*...*` → `「...」`、`**...**` → `『...』`、`***...***` → `『「...」』`，支持用户自定义任意起止符或预设（Markdown/HTML/方括号/`~`/`#`）。

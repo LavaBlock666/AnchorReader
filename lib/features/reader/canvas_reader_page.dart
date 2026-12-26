@@ -27,7 +27,9 @@ import '../../data/services/dictionary/lookup_token_rules_store.dart';
 import '../../data/services/system/system_status_service.dart';
 import '../../data/services/translation/translation_service.dart';
 import '../../data/repositories/glossary_repository.dart';
+import '../../data/repositories/post_replace_repository.dart';
 import '../../data/repositories/word_favorites_repository.dart';
+import '../glossary/translation_preferences_tab_panel.dart';
 import '../favorites/word_note_page.dart';
 import '../settings/custom_theme_editor_page.dart';
 import '../settings/font_picker_widgets.dart';
@@ -61,6 +63,7 @@ import '../../domain/reader/interaction/reader_tap_hit.dart';
 import '../../domain/reader/interaction/lookup_menu.dart';
 import '../../domain/reader/interaction/lookup_token_rules.dart';
 import '../../domain/translation/model_runtime_config.dart';
+import '../../domain/translation/post_replace_rules.dart';
 import '../../domain/translation/prompt_builder.dart';
 import '../../domain/translation/sentence_splitter.dart';
 import '../../domain/translation/translation_options_config.dart';
@@ -99,6 +102,7 @@ class CanvasReaderPage extends StatefulWidget {
     required this.dictionaryService,
     required this.favoritesRepository,
     required this.glossaryRepository,
+    this.postReplaceRepository,
     this.annotationRepository,
     this.tokenRulesStore,
     this.customFontService,
@@ -112,6 +116,7 @@ class CanvasReaderPage extends StatefulWidget {
   final DictionaryService dictionaryService;
   final WordFavoritesRepository favoritesRepository;
   final GlossaryRepository glossaryRepository;
+  final PostReplaceRepository? postReplaceRepository;
   final ReaderAnnotationRepository? annotationRepository;
   final LookupTokenRulesStore? tokenRulesStore;
   final CustomFontService? customFontService;
@@ -195,11 +200,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   TranslationOptionsConfig _translationOptions =
       TranslationOptionsConfig.defaults;
   List<GlossaryTerm> _bookGlossaryTerms = const <GlossaryTerm>[];
+  PostReplaceBundle _postReplaceBundle = PostReplaceBundle.empty;
   int _glossaryVersion = 0;
   final TranslationRenderCache _translationRenderCache =
       TranslationRenderCache();
   StreamSubscription<ReaderPreferences>? _prefsSub;
   StreamSubscription<List<GlossaryTerm>>? _glossarySub;
+  StreamSubscription<PostReplaceBundle>? _postReplaceSub;
   String _doubleTapAction = 'translate';
   StatusBarMode _statusBarMode = StatusBarMode.native;
   TopInfoPlacement _topInfoPlacement = TopInfoPlacement.pageTop;
@@ -481,6 +488,18 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         }
       });
     });
+    _postReplaceSub = widget.postReplaceRepository
+        ?.watchForBook(
+          widget.book.id,
+          collectionId: widget.book.collectionId,
+        )
+        .listen((bundle) {
+      if (!mounted) return;
+      _translationRenderCache.clearRichLayouts();
+      setState(() {
+        _postReplaceBundle = bundle;
+      });
+    });
   }
 
   void _onScrollPositionsChanged() {
@@ -540,6 +559,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _highlightsSub?.cancel();
     _bookmarksSub?.cancel();
     _glossarySub?.cancel();
+    _postReplaceSub?.cancel();
     _searchDebounce?.cancel();
     _searchBarFocusNode.dispose();
     _systemStatusTimer?.cancel();
@@ -5414,6 +5434,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                           ],
                           if (settingsSection == 2)
                             ReaderTranslationSettingsSection(
+                              advancedMode: _advancedMode,
                               translationMode: _translationMode,
                               onTranslationModeChanged: (_) {
                                 _toggleTranslationMode();
@@ -5553,6 +5574,28 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                               onOpenWorldbook: () async {
                                 if (!context.mounted) return;
                                 await _openGlossary(initialTab: 1);
+                              },
+                              onOpenCustomPreferences: () async {
+                                if (!context.mounted) return;
+                                await _withToolbarPinned(
+                                  () => Navigator.of(this.context).push<void>(
+                                    MaterialPageRoute<void>(
+                                      builder: (routeCtx) => Scaffold(
+                                        appBar: AppBar(
+                                          title: const Text('自定义附加要求'),
+                                        ),
+                                        body: TranslationPreferencesTabPanel(
+                                          bookId: widget.book.id,
+                                          bookTitle: widget.book.title,
+                                          collectionId:
+                                              widget.book.collectionId,
+                                          collectionName:
+                                              widget.book.collectionName,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
                               },
                               onClearBookCache: () async {
                                 await widget.translationService
@@ -8906,9 +8949,27 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final indentEm = (compact || isNonFirstSentence)
         ? 0.0
         : _translationIndentEm(sourceBlock: sourceBlock);
+    final effectiveSourceText = sourceBlock == null
+        ? ''
+        : (sourceSliceStart != null && sourceSliceEnd != null)
+            ? sourceBlock.text.substring(
+                sourceSliceStart.clamp(0, sourceBlock.text.length),
+                sourceSliceEnd.clamp(
+                  sourceSliceStart.clamp(0, sourceBlock.text.length),
+                  sourceBlock.text.length,
+                ),
+              )
+            : sourceBlock.text;
+    final displayText = _postReplaceBundle.isEmpty
+        ? text
+        : applyPostReplaceRules(
+            translated: text,
+            sourceText: effectiveSourceText,
+            bundle: _postReplaceBundle,
+          );
     final layout = _translationRenderCache.resolveRichLayout(
       blockKey: translationKey,
-      rawTranslationText: text,
+      rawTranslationText: displayText,
       sourceBlock: sourceBlock,
       activeTerms: _bookGlossaryTerms,
       glossaryVersion: _glossaryVersion,

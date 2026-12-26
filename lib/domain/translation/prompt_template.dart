@@ -1,16 +1,16 @@
 /// Supported template placeholders exposed to users and validated in UI/domain.
 const List<String> promptTemplatePlaceholders = <String>[
   '{{worldbook}}',
+  '{{context}}',
   '{{glossary}}',
   '{{guidance}}',
-  '{{context}}',
+  '{{source}}',
+  '{{tasks}}',
   '{{preferences}}',
   '{{style}}',
-  '{{source}}',
 ];
 
-const String defaultPromptTemplate = '''【背景信息】
-{{worldbook}}
+const String defaultPromptTemplate = '''{{worldbook}}
 
 {{context}}
 
@@ -21,10 +21,7 @@ const String defaultPromptTemplate = '''【背景信息】
 【待翻译文本】
 {{source}}
 
-【翻译任务】
-{{style}}
-{{preferences}}
-将【待翻译文本】翻译为中文，注意只需要输出翻译后的结果，不要额外解释。''';
+{{tasks}}''';
 
 class PromptTemplateValidation {
   const PromptTemplateValidation({
@@ -77,19 +74,25 @@ String renderPromptTemplate({
 }) {
   final effectiveTemplate = template.trim();
   final src = sourceText.trim();
+  final bg = backgroundBlock.trim();
+  final ctx = contextBlock.trim();
+  final gl = glossaryBlock.trim();
+  final gd = guidanceBlock.trim();
+  final tag = tagClause.trim();
+  final tasks = [
+    for (final item in taskItems)
+      if (item.trim().isNotEmpty) item.trim(),
+    if (tag.isNotEmpty) tag,
+  ];
+  final taskList = <String>[
+    ...tasks,
+    '将【待翻译文本】翻译为中文，注意只需要输出翻译后的结果，不要额外解释。',
+  ];
+  final renderedTaskBlock = '【翻译任务】\n${[
+    for (var i = 0; i < taskList.length; i++) '${i + 1}、${taskList[i]}',
+  ].join('\n')}';
 
   if (effectiveTemplate.isEmpty) {
-    final bg = backgroundBlock.trim();
-    final ctx = contextBlock.trim();
-    final gl = glossaryBlock.trim();
-    final gd = guidanceBlock.trim();
-    final tag = tagClause.trim();
-    final tasks = [
-      for (final item in taskItems)
-        if (item.trim().isNotEmpty) item.trim(),
-      if (tag.isNotEmpty) tag,
-    ];
-
     // Static prefix (worldbook) stays at the very top for llamadart KV-cache
     // prefix reuse, while 【翻译任务】 sits right AFTER 【待翻译文本】 matching
     // the official Hy-MT3 Personalization template for strongest adherence.
@@ -101,32 +104,26 @@ String renderPromptTemplate({
       ].join('\n');
     }
 
-    final taskList = <String>[
-      ...tasks,
-      '将【待翻译文本】翻译为中文，注意只需要输出翻译后的结果，不要额外解释。',
-    ];
-    final taskBlock = '【翻译任务】\n${[
-      for (var i = 0; i < taskList.length; i++) '${i + 1}、${taskList[i]}',
-    ].join('\n')}';
-
     return [
       if (bg.isNotEmpty) bg,
       if (ctx.isNotEmpty) ctx,
       if (gl.isNotEmpty) gl,
       if (gd.isNotEmpty) gd,
       '【待翻译文本】\n$src',
-      taskBlock,
+      renderedTaskBlock,
     ].join('\n\n');
   }
 
+  final hasTasksPlaceholder = effectiveTemplate.contains('{{tasks}}');
+  final hasStylePlaceholder = effectiveTemplate.contains('{{style}}');
   final normalizedStyle = styleInstruction.trim();
-  final combinedStyle = [
-    if (normalizedStyle.isNotEmpty) normalizedStyle,
-    if (tagClause.trim().isNotEmpty) tagClause.trim(),
-  ].join(' ');
+  final combinedStyle = hasTasksPlaceholder
+      ? normalizedStyle
+      : [
+          if (normalizedStyle.isNotEmpty) normalizedStyle,
+          if (tag.isNotEmpty) tag,
+        ].join(' ');
 
-  final gd = guidanceBlock.trim();
-  final gl = glossaryBlock.trim();
   final hasGuidancePlaceholder = effectiveTemplate.contains('{{guidance}}');
   final hasGlossaryPlaceholder = effectiveTemplate.contains('{{glossary}}');
 
@@ -138,14 +135,23 @@ String renderPromptTemplate({
           ? '$gd\n\n$src'
           : src;
 
-  final rendered = effectiveTemplate
-      .replaceAll('{{worldbook}}', worldbookBlock.trim())
+  final effectiveWorldbook = bg.isNotEmpty ? bg : worldbookBlock.trim();
+
+  var rendered = effectiveTemplate
+      .replaceAll('{{worldbook}}', effectiveWorldbook)
       .replaceAll('{{glossary}}', effectiveGlossary)
       .replaceAll('{{guidance}}', gd)
-      .replaceAll('{{context}}', contextBlock.trim())
+      .replaceAll('{{context}}', ctx)
       .replaceAll('{{preferences}}', preferencesBlock.trim())
       .replaceAll('{{style}}', combinedStyle)
+      .replaceAll('{{tasks}}', renderedTaskBlock)
       .replaceAll('{{source}}', effectiveSource);
+
+  // Safeguard: never silently drop inline format marker instructions if a
+  // custom template omitted both `{{tasks}}` and `{{style}}`.
+  if (tag.isNotEmpty && !hasTasksPlaceholder && !hasStylePlaceholder) {
+    rendered = '$rendered\n$tag';
+  }
 
   final cleanedLines = <String>[
     for (final line in rendered.replaceAll('\r\n', '\n').split('\n'))

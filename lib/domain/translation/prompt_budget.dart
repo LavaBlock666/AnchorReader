@@ -7,7 +7,7 @@ class PromptBudget {
 
   static const int worldbookMaxChars = 1000;
   static const int contextMaxChars = 2000;
-  static const int slidingContextMaxChars = 400;
+  static const int slidingContextMaxChars = 800;
   static const int maxTerms = 10;
   static const int defaultMaxTerms = 12;
   static const int minMaxTerms = 5;

@@ -14,7 +14,6 @@ import '../../domain/reader/typography/reader_preferences.dart';
 import '../../domain/reader/translation/translation_block_style.dart';
 import '../../domain/reader/translation/translation_typography.dart';
 import '../../domain/translation/model_runtime_config.dart';
-import '../../domain/translation/sentence_splitter.dart';
 import '../../domain/translation/translation_options_config.dart';
 import '../../domain/translation/translation_style.dart';
 import '../../domain/reader/typography/typography_settings.dart';
@@ -690,8 +689,10 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
     this.lookupMenuConfig,
     this.onLookupMenuConfigChanged,
     this.onOpenWorldbook,
+    this.onOpenCustomPreferences,
     this.onClearBookCache,
     this.activeModelKey = TranslationOptionsConfig.defaultModelKey,
+    this.advancedMode = false,
     this.showModeAndRange = true,
     this.showDisplayAndFormat = true,
   });
@@ -723,8 +724,10 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
   final LookupMenuConfig? lookupMenuConfig;
   final ValueChanged<LookupMenuConfig>? onLookupMenuConfigChanged;
   final VoidCallback? onOpenWorldbook;
+  final VoidCallback? onOpenCustomPreferences;
   final VoidCallback? onClearBookCache;
   final String activeModelKey;
+  final bool advancedMode;
   final bool showModeAndRange;
   final bool showDisplayAndFormat;
 
@@ -736,7 +739,6 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
 class _ReaderTranslationSettingsSectionState
     extends State<ReaderTranslationSettingsSection> {
   late int _draftQueueSize;
-  late int _draftMaxTerms;
   late int _draftContextSentences;
   late double _draftTemperature;
   late double _draftFontSizeScale;
@@ -748,10 +750,6 @@ class _ReaderTranslationSettingsSectionState
     _draftQueueSize = widget.translationQueueSize.clamp(
       ReaderPreferences.minTranslationQueueSize,
       ReaderPreferences.maxTranslationQueueSize,
-    );
-    _draftMaxTerms = widget.translationOptions.maxTermsPerSentence.clamp(
-      TranslationOptionsConfig.minMaxTermsPerSentence,
-      TranslationOptionsConfig.maxMaxTermsPerSentence,
     );
     _draftContextSentences =
         widget.translationOptions.slidingContextSentences.clamp(
@@ -775,10 +773,6 @@ class _ReaderTranslationSettingsSectionState
       );
     }
     if (oldWidget.translationOptions != widget.translationOptions) {
-      _draftMaxTerms = widget.translationOptions.maxTermsPerSentence.clamp(
-        TranslationOptionsConfig.minMaxTermsPerSentence,
-        TranslationOptionsConfig.maxMaxTermsPerSentence,
-      );
       _draftContextSentences =
           widget.translationOptions.slidingContextSentences.clamp(
             TranslationOptionsConfig.minSlidingContextSentences,
@@ -878,35 +872,8 @@ class _ReaderTranslationSettingsSectionState
               widget.onDoubleTapActionChanged(value ? 'translate' : 'lookup'),
         ),
         if (widget.onTranslationOptionsChanged != null) ...[
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('按句拆分与渐进翻译'),
-            subtitle: const Text('长段逐句推理与实时显示，突破整段术语数量限制'),
-            value: widget.translationOptions.sentenceSplitEnabled,
-            onChanged: (value) => widget.onTranslationOptionsChanged!(
-              widget.translationOptions.copyWith(sentenceSplitEnabled: value),
-            ),
-          ),
-          if (widget.translationOptions.sentenceSplitEnabled) ...[
-            const SizedBox(height: 4),
-            const Text('分句合并力度'),
-            const SizedBox(height: 6),
-            CompactOptionRow<SentenceMergeMode>(
-              items: [
-                for (final mode in SentenceMergeMode.values)
-                  CompactOptionItem<SentenceMergeMode>(
-                    value: mode,
-                    label: mode.label,
-                  ),
-              ],
-              selectedValue: widget.translationOptions.sentenceMergeMode,
-              onSelected: (mode) => widget.onTranslationOptionsChanged!(
-                widget.translationOptions.copyWith(sentenceMergeMode: mode),
-              ),
-            ),
-          ],
           const SizedBox(height: 10),
-          const Text('翻译风格'),
+          const Text('译风预设'),
           const SizedBox(height: 6),
           CompactOptionRow<String>(
             items: [
@@ -921,30 +888,16 @@ class _ReaderTranslationSettingsSectionState
               widget.translationOptions.copyWith(translationStyleId: styleId),
             ),
           ),
-          const SizedBox(height: 10),
-          Text(
-            '翻译温度：${_draftTemperature.toStringAsFixed(1)}（${_draftTemperature <= 0.05 ? '稳定确定' : '灵活润色'}）',
-          ),
-          Slider(
-            value: _draftTemperature.clamp(
-              TranslationOptionsConfig.minTemperature,
-              TranslationOptionsConfig.maxTemperature,
+          if (widget.translationOptions.translationStyle.instruction
+              .isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              widget.translationOptions.translationStyle.instruction,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
             ),
-            min: TranslationOptionsConfig.minTemperature,
-            max: TranslationOptionsConfig.maxTemperature,
-            divisions: 10,
-            onChanged: (value) => setState(
-              () => _draftTemperature =
-                  TranslationOptionsConfig.snapTemperature(value),
-            ),
-            onChangeEnd: (value) {
-              final snapped = TranslationOptionsConfig.snapTemperature(value);
-              setState(() => _draftTemperature = snapped);
-              widget.onTranslationOptionsChanged!(
-                widget.translationOptions.copyWith(temperature: snapped),
-              );
-            },
-          ),
+          ],
         ],
         ],
         if (widget.showDisplayAndFormat) ...[
@@ -1359,52 +1312,57 @@ class _ReaderTranslationSettingsSectionState
             ),
         ],
         if (widget.showModeAndRange &&
-            (widget.onTranslationOptionsChanged != null ||
-                widget.onOpenWorldbook != null)) ...[
-          const SettingsSectionHeader('上下文与世界书'),
-          if (widget.onTranslationOptionsChanged != null) ...[
-            Text('单句术语上限：$_draftMaxTerms 条'),
+            (widget.onOpenWorldbook != null ||
+                (widget.advancedMode &&
+                    (widget.onTranslationOptionsChanged != null ||
+                        widget.onOpenCustomPreferences != null)))) ...[
+          SettingsSectionHeader(widget.advancedMode ? '高级翻译与上下文' : '术语与世界书'),
+          if (widget.onOpenWorldbook != null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('术语库、世界书与译文替换'),
+              subtitle: const Text('配置专名映射、本书背景设定及无损后处理替换'),
+              trailing: const Icon(Icons.auto_stories_outlined),
+              onTap: widget.onOpenWorldbook,
+            ),
+          if (widget.advancedMode &&
+              widget.onTranslationOptionsChanged != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Temperature（采样温度）：${_draftTemperature.toStringAsFixed(1)}',
+            ),
+            Text(
+              '0.0 最稳（推荐）· 0.1–0.3 略自然 · >0.4 小模型易丢标点/幻觉',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: _draftTemperature > 0.35
+                        ? Theme.of(context).colorScheme.error
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
             Slider(
-              value: _draftMaxTerms.toDouble(),
-              min: TranslationOptionsConfig.minMaxTermsPerSentence.toDouble(),
-              max: TranslationOptionsConfig.maxMaxTermsPerSentence.toDouble(),
-              divisions: TranslationOptionsConfig.maxMaxTermsPerSentence -
-                  TranslationOptionsConfig.minMaxTermsPerSentence,
-              onChanged: (value) =>
-                  setState(() => _draftMaxTerms = value.round()),
+              value: _draftTemperature.clamp(
+                TranslationOptionsConfig.minTemperature,
+                TranslationOptionsConfig.maxTemperature,
+              ),
+              min: TranslationOptionsConfig.minTemperature,
+              max: TranslationOptionsConfig.maxTemperature,
+              divisions: 10,
+              onChanged: (value) => setState(
+                () => _draftTemperature =
+                    TranslationOptionsConfig.snapTemperature(value),
+              ),
               onChangeEnd: (value) {
-                final next = value.round().clamp(
-                  TranslationOptionsConfig.minMaxTermsPerSentence,
-                  TranslationOptionsConfig.maxMaxTermsPerSentence,
-                );
-                setState(() => _draftMaxTerms = next);
+                final snapped = TranslationOptionsConfig.snapTemperature(value);
+                setState(() => _draftTemperature = snapped);
                 widget.onTranslationOptionsChanged!(
-                  widget.translationOptions.copyWith(maxTermsPerSentence: next),
+                  widget.translationOptions.copyWith(temperature: snapped),
                 );
               },
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('注入术语属性'),
-              subtitle: const Text('将术语性别、种族等可见属性注入提示词以约束代词'),
-              value: widget.translationOptions.injectTermAttributes,
-              onChanged: (value) => widget.onTranslationOptionsChanged!(
-                widget.translationOptions.copyWith(injectTermAttributes: value),
-              ),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('注入术语备注'),
-              subtitle: const Text('附加术语备注辅助消歧（单条截断至 40 字以内）'),
-              value: widget.translationOptions.injectTermNotes,
-              onChanged: (value) => widget.onTranslationOptionsChanged!(
-                widget.translationOptions.copyWith(injectTermNotes: value),
-              ),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
               title: const Text('滑动上下文'),
-              subtitle: const Text('注入前几句原文辅助指代与连贯，避免上文错译污染'),
+              subtitle: const Text('仅注入前几句原文辅助指代，上限 800 字符'),
               value: widget.translationOptions.slidingContextEnabled,
               onChanged: (value) => widget.onTranslationOptionsChanged!(
                 widget.translationOptions.copyWith(
@@ -1413,7 +1371,7 @@ class _ReaderTranslationSettingsSectionState
               ),
             ),
             if (widget.translationOptions.slidingContextEnabled) ...[
-              Text('注入前文句数：$_draftContextSentences 句'),
+              Text('注入前文句数：$_draftContextSentences 句（默认 2）'),
               Slider(
                 value: _draftContextSentences.toDouble(),
                 min: TranslationOptionsConfig.minSlidingContextSentences
@@ -1438,16 +1396,6 @@ class _ReaderTranslationSettingsSectionState
                 },
               ),
             ],
-          ],
-          if (widget.onOpenWorldbook != null)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('编辑本书 / 合集世界书'),
-              subtitle: const Text('配置时代、视角与人物关系背景设定'),
-              trailing: const Icon(Icons.auto_stories_outlined),
-              onTap: widget.onOpenWorldbook,
-            ),
-          if (widget.onTranslationOptionsChanged != null)
             ListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('自定义 Prompt 模板'),
@@ -1456,11 +1404,20 @@ class _ReaderTranslationSettingsSectionState
                         .promptTemplateForModel(widget.activeModelKey)
                         .trim()
                         .isEmpty
-                    ? '当前模型（${widget.activeModelKey}）：默认模板'
-                    : '当前模型（${widget.activeModelKey}）：已启用自定义模板',
+                    ? '当前使用：内置官方模板（推荐）'
+                    : '当前使用：自定义模板（${widget.activeModelKey}）',
               ),
               trailing: const Icon(Icons.chevron_right_rounded),
               onTap: _openPromptTemplateEditor,
+            ),
+          ],
+          if (widget.advancedMode && widget.onOpenCustomPreferences != null)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('自定义附加要求'),
+              subtitle: const Text('仅建议在换用更大 GGUF 模型时按需添加'),
+              trailing: const Icon(Icons.tune_rounded),
+              onTap: widget.onOpenCustomPreferences,
             ),
         ],
         if (widget.performancePreset != null &&

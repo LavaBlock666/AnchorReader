@@ -28,7 +28,6 @@ import '../favorites/lookup_menu_settings_page.dart';
 import 'custom_theme_editor_page.dart';
 import 'font_picker_widgets.dart';
 import 'lookup_token_rules_editor_page.dart';
-import 'model_benchmark_page.dart';
 import 'prompt_template_editor_page.dart';
 import 'reader_settings_widgets.dart';
 import 'translation_debug_log_page.dart';
@@ -511,6 +510,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
       children: [
         ReaderTranslationSettingsSection(
           showDisplayAndFormat: false,
+          advancedMode: prefs.advancedMode,
           translationMode: prefs.translationMode,
           onTranslationModeChanged: repo.setGlobalTranslationMode,
           translationQueueSize: prefs.translationQueueSize,
@@ -555,6 +555,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
         ),
         _ModelRuntimeSection(
           config: prefs.modelRuntimeConfig,
+          advancedMode: prefs.advancedMode,
           onChanged: (next) => repo.setModelRuntimeConfig(next),
           onPresetSelected: (preset) =>
               repo.applyModelPerformancePreset(preset),
@@ -675,18 +676,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                               ),
                               if (prefs.advancedMode) ...[
                                 OutlinedButton.icon(
-                                  onPressed: !status.exists
-                                      ? null
-                                      : () => Navigator.of(context).push(
-                                            MaterialPageRoute<void>(
-                                              builder: (_) =>
-                                                  const ModelBenchmarkPage(),
-                                            ),
-                                          ),
-                                  icon: const Icon(Icons.speed_rounded),
-                                  label: const Text('运行基准测试'),
-                                ),
-                                OutlinedButton.icon(
                                   onPressed: () => Navigator.of(context).push(
                                     MaterialPageRoute<void>(
                                       builder: (_) => TranslationDebugLogPage(
@@ -721,26 +710,28 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        _Section(
-          title: '注入预算（硬限制）',
-          children: [
-            const _KeyValueRow('世界书上限', '≤ 1000 字符'),
-            _KeyValueRow(
-              '滑动上下文',
-              prefs.translationOptions.slidingContextEnabled
-                  ? '仅原文 · ≤ 400 字符（${prefs.translationOptions.slidingContextSentences} 句）'
-                  : '已关闭',
-            ),
-            _KeyValueRow(
-              '单句术语上限',
-              '≤ ${prefs.translationOptions.maxTermsPerSentence} 条',
-            ),
-            const _KeyValueRow('单条术语', '≤ 220 字符'),
-            const SizedBox(height: 8),
-            const Text('按需注入世界书、匹配术语与前文参考；世界书固定置于提示词顶部以复用本地 KV Prefix Cache。'),
-          ],
-        ),
+        if (prefs.advancedMode) ...[
+          const SizedBox(height: 16),
+          _Section(
+            title: '注入预算（硬限制）',
+            children: [
+              const _KeyValueRow('世界书上限', '≤ 1000 字符'),
+              _KeyValueRow(
+                '滑动上下文',
+                prefs.translationOptions.slidingContextEnabled
+                    ? '仅原文 · ≤ 800 字符（${prefs.translationOptions.slidingContextSentences} 句）'
+                    : '已关闭',
+              ),
+              _KeyValueRow(
+                '单句术语上限',
+                '≤ ${prefs.translationOptions.maxTermsPerSentence} 条（内置默认）',
+              ),
+              const _KeyValueRow('单条术语', '≤ 220 字符'),
+              const SizedBox(height: 8),
+              const Text('按需注入世界书、匹配术语与前文参考；世界书固定置于提示词顶部以复用本地 KV Prefix Cache。'),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -1200,46 +1191,22 @@ class _KeyValueRow extends StatelessWidget {
   }
 }
 
-class _ModelRuntimeSection extends StatefulWidget {
+class _ModelRuntimeSection extends StatelessWidget {
   const _ModelRuntimeSection({
     required this.config,
+    required this.advancedMode,
     required this.onChanged,
     required this.onPresetSelected,
   });
 
   final ModelRuntimeConfig config;
+  final bool advancedMode;
   final ValueChanged<ModelRuntimeConfig> onChanged;
   final ValueChanged<TranslationPerformancePreset> onPresetSelected;
 
   @override
-  State<_ModelRuntimeSection> createState() => _ModelRuntimeSectionState();
-}
-
-class _ModelRuntimeSectionState extends State<_ModelRuntimeSection> {
-  late int _draftThreads;
-  late int _draftCooldownMs;
-
-  @override
-  void initState() {
-    super.initState();
-    _draftThreads = widget.config.threads;
-    _draftCooldownMs = widget.config.cooldownMs;
-  }
-
-  @override
-  void didUpdateWidget(_ModelRuntimeSection oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.config.threads != widget.config.threads) {
-      _draftThreads = widget.config.threads;
-    }
-    if (oldWidget.config.cooldownMs != widget.config.cooldownMs) {
-      _draftCooldownMs = widget.config.cooldownMs;
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final cfg = widget.config;
+    final cfg = config;
     final theme = Theme.of(context);
     return _Section(
       title: '模型与温控',
@@ -1275,126 +1242,50 @@ class _ModelRuntimeSectionState extends State<_ModelRuntimeSection> {
             ),
           ],
           selectedValue: cfg.preset,
-          onSelected: widget.onPresetSelected,
+          onSelected: onPresetSelected,
         ),
         const SizedBox(height: 8),
         Text(
-          '线程：${cfg.threads} · Context：${cfg.contextSize} · Batch：${cfg.batchSize} · 冷却：${cfg.cooldownMs} ms',
+          'Context：${cfg.contextSize} · FlashAttention：${cfg.effectiveFlashAttention ? '开' : '关'} · KV：${cfg.kvCacheQuantized ? 'Q8_0' : 'F16'}',
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
-        const SizedBox(height: 8),
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          childrenPadding: const EdgeInsets.only(bottom: 8),
-          title: const Text('自定义推理参数'),
-          subtitle: const Text('调整线程数、上下文长度、Batch、冷却与硬件加速（变更加载参数将在下次推理重建引擎）'),
-          children: [
-            Text('推理线程数：$_draftThreads'),
-            Slider(
-              value: _draftThreads.toDouble(),
-              min: ModelRuntimeConfig.minThreads.toDouble(),
-              max: ModelRuntimeConfig.maxThreads.toDouble(),
-              divisions:
-                  ModelRuntimeConfig.maxThreads - ModelRuntimeConfig.minThreads,
-              onChanged: (v) => setState(() => _draftThreads = v.round()),
-              onChangeEnd: (v) => widget.onChanged(
-                cfg.copyWith(
-                  preset: TranslationPerformancePreset.custom,
-                  threads: v.round(),
-                ),
+        if (advancedMode) ...[
+          const Divider(height: 20),
+          const Text('上下文长度（Context Size）'),
+          const SizedBox(height: 6),
+          CompactOptionRow<int>(
+            items: [
+              for (final size in ModelRuntimeConfig.contextChoices)
+                CompactOptionItem(value: size, label: '$size'),
+            ],
+            selectedValue: cfg.contextSize,
+            onSelected: (size) => onChanged(
+              cfg.copyWith(
+                preset: TranslationPerformancePreset.custom,
+                contextSize: size,
               ),
             ),
-            const Text('上下文长度（Context Size）'),
-            const SizedBox(height: 6),
-            CompactOptionRow<int>(
-              items: [
-                for (final size in ModelRuntimeConfig.contextChoices)
-                  CompactOptionItem(value: size, label: '$size'),
-              ],
-              selectedValue: cfg.contextSize,
-              onSelected: (size) => widget.onChanged(
-                cfg.copyWith(
-                  preset: TranslationPerformancePreset.custom,
-                  contextSize: size,
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            const Text('Batch 大小'),
-            const SizedBox(height: 6),
-            CompactOptionRow<int>(
-              items: [
-                for (final size in ModelRuntimeConfig.batchChoices)
-                  CompactOptionItem(value: size, label: '$size'),
-              ],
-              selectedValue: cfg.batchSize,
-              onSelected: (size) => widget.onChanged(
-                cfg.copyWith(
-                  preset: TranslationPerformancePreset.custom,
-                  batchSize: size,
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Text('句间冷却时间：$_draftCooldownMs ms'),
-            Slider(
-              value: _draftCooldownMs.toDouble(),
-              min: ModelRuntimeConfig.minCooldownMs.toDouble(),
-              max: ModelRuntimeConfig.maxCooldownMs.toDouble(),
-              divisions: 20,
-              onChanged: (v) =>
-                  setState(() => _draftCooldownMs = ((v / 50).round() * 50)),
-              onChangeEnd: (v) => widget.onChanged(
-                cfg.copyWith(
-                  preset: TranslationPerformancePreset.custom,
-                  cooldownMs: ((v / 50).round() * 50),
-                ),
-              ),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('FlashAttention'),
-              subtitle: const Text('提升注意力计算效率，Q8_0 KV 量化依赖此项'),
-              value: cfg.effectiveFlashAttention,
-              onChanged: (v) => widget.onChanged(
-                cfg.copyWith(
-                  flashAttention: v,
-                  kvCacheQuantized: v ? cfg.kvCacheQuantized : false,
-                ),
-              ),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('KV Cache 量化 (Q8_0)'),
-              subtitle: const Text('节省约一半 KV 内存，需开启 FlashAttention'),
-              value: cfg.kvCacheQuantized,
-              onChanged: (v) => widget.onChanged(
-                cfg.copyWith(
-                  kvCacheQuantized: v,
-                  flashAttention: v ? true : cfg.flashAttention,
-                ),
-              ),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('实验性 Vulkan GPU 卸载'),
-              subtitle: const Text('仅部分驱动支持；高通等不兼容设备将自动回退 CPU'),
-              value: cfg.experimentalVulkanGpu,
-              onChanged: (v) =>
-                  widget.onChanged(cfg.copyWith(experimentalVulkanGpu: v)),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('过热保护'),
-              subtitle: const Text('轻度升温加倍冷却，严重过热暂停自动预译（仍可手动翻译）'),
-              value: cfg.thermalProtection,
-              onChanged: (v) =>
-                  widget.onChanged(cfg.copyWith(thermalProtection: v)),
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 6),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('实验性 Vulkan GPU 卸载'),
+            subtitle: const Text('仅部分驱动支持；高通等不兼容设备将自动回退 CPU'),
+            value: cfg.experimentalVulkanGpu,
+            onChanged: (v) =>
+                onChanged(cfg.copyWith(experimentalVulkanGpu: v)),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('过热保护'),
+            subtitle: const Text('轻度升温加倍冷却，严重过热暂停自动预译（仍可手动翻译）'),
+            value: cfg.thermalProtection,
+            onChanged: (v) =>
+                onChanged(cfg.copyWith(thermalProtection: v)),
+          ),
+        ],
         const Divider(height: 20),
         const Text('模型加载时机'),
         const SizedBox(height: 6),
@@ -1404,7 +1295,7 @@ class _ModelRuntimeSectionState extends State<_ModelRuntimeSection> {
               CompactOptionItem(value: p, label: p.label),
           ],
           selectedValue: cfg.loadPolicy,
-          onSelected: (p) => widget.onChanged(cfg.copyWith(loadPolicy: p)),
+          onSelected: (p) => onChanged(cfg.copyWith(loadPolicy: p)),
         ),
         const SizedBox(height: 12),
         const Text('退出阅读页内存策略'),
@@ -1415,7 +1306,7 @@ class _ModelRuntimeSectionState extends State<_ModelRuntimeSection> {
               CompactOptionItem(value: p, label: p.label),
           ],
           selectedValue: cfg.unloadPolicy,
-          onSelected: (p) => widget.onChanged(cfg.copyWith(unloadPolicy: p)),
+          onSelected: (p) => onChanged(cfg.copyWith(unloadPolicy: p)),
         ),
       ],
     );

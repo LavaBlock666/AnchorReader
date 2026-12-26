@@ -9,9 +9,9 @@ import 'glossary_term.dart';
 
 const int _maxXlsxColumns = 256;
 
-/// 将 [terms]（及可选 `#SETTING` / [extras] 世界书与翻译偏好）编码为双工作表
+/// 将 [terms]（及可选 `#SETTING` / [extras] 世界书与译文替换）编码为双工作表
 /// OOXML `.xlsx` 工作簿（Sheet 1：`术语表`，中文表头与中文布尔/范围/模式值；
-/// Sheet 2：`世界书与翻译偏好`），兼容 Excel/WPS/Google Sheets。
+/// Sheet 2：`世界书与译文替换`），兼容 Excel/WPS/Google Sheets。
 Uint8List encodeGlossaryXlsx(
   List<GlossaryTerm> terms, {
   GlossaryBookSettingsSnapshot? settings,
@@ -27,7 +27,7 @@ Uint8List encodeGlossaryXlsx(
   return _buildXlsxWorkbook(
     sheets: <({String name, List<List<String>> rows})>[
       (name: '术语表', rows: termRows),
-      (name: '世界书与翻译偏好', rows: extraRows),
+      (name: '世界书与译文替换', rows: extraRows),
     ],
   );
 }
@@ -51,7 +51,7 @@ Uint8List encodeGlossaryXlsxTemplate({
   return _buildXlsxWorkbook(
     sheets: <({String name, List<List<String>> rows})>[
       (name: '术语表', rows: termRows),
-      (name: '世界书与翻译偏好', rows: extraRows),
+      (name: '世界书与译文替换', rows: extraRows),
     ],
   );
 }

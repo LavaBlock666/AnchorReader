@@ -483,7 +483,7 @@ class _GlossaryTermEditorSheetState extends State<_GlossaryTermEditorSheet> {
                         decoration: _outlinedFieldDecoration(
                           context,
                           label: '译法建议',
-                          hintText: '如“偏向译为冷哼或嗤笑，视语境与语气灵活处理”',
+                          hintText: '尽量简短且不用斜杠，如：作名词译“甲”，作动词译“乙”；或按语境 A 译“甲”，按语境 B 译“乙”，勿译“丙”',
                           alignLabelWithHint: true,
                         ),
                       )

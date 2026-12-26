@@ -148,6 +148,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage>
             dictionaryService: ref.read(dictionaryServiceProvider),
             favoritesRepository: ref.read(wordFavoritesRepositoryProvider),
             glossaryRepository: ref.read(glossaryRepositoryProvider),
+            postReplaceRepository: ref.read(postReplaceRepositoryProvider),
             annotationRepository: ref.read(readerAnnotationRepositoryProvider),
             tokenRulesStore: ref.read(lookupTokenRulesStoreProvider),
             customFontService: ref.read(customFontServiceProvider),

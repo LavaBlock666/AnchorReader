@@ -953,21 +953,21 @@ void main() {
 
       expect(find.text('译文块按句展开'), findsOneWidget);
       expect(find.text('句内局部格式保留'), findsOneWidget);
-      expect(find.text('上下文与世界书'), findsOneWidget);
-      expect(find.text('按句拆分与渐进翻译'), findsOneWidget);
-      expect(find.text('单句术语上限：12 条'), findsOneWidget);
-      expect(find.text('注入术语属性'), findsOneWidget);
-      expect(find.text('注入术语备注'), findsOneWidget);
+      expect(find.text('译风预设'), findsOneWidget);
+      expect(find.text('按句拆分与渐进翻译'), findsNothing);
+      expect(find.textContaining('单句术语上限'), findsNothing);
+      expect(find.text('注入术语属性'), findsNothing);
+      expect(find.text('注入术语备注'), findsNothing);
 
       await tester.ensureVisible(find.text('译文块按句展开'));
       await tester.tap(find.text('译文块按句展开'));
       await tester.pumpAndSettle();
       expect(latest.sentenceInterleaveDisplay, isTrue);
 
-      await tester.ensureVisible(find.text('注入术语备注'));
-      await tester.tap(find.text('注入术语备注'));
+      await tester.ensureVisible(find.text('句内局部格式保留'));
+      await tester.tap(find.text('句内局部格式保留'));
       await tester.pumpAndSettle();
-      expect(latest.injectTermNotes, isTrue);
+      expect(latest.preserveInlineFormatTags, isFalse);
     });
   });
 }

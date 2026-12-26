@@ -218,7 +218,7 @@ void main() {
         '{"worldbookMaxChars": 5000, "slidingContextSentences": 99, "temperature": 2.5}',
       );
       expect(clamped.worldbookMaxChars, fixedWorldbookMaxChars);
-      expect(clamped.slidingContextSentences, 3);
+      expect(clamped.slidingContextSentences, 6);
       expect(clamped.temperature, 1.0);
     });
 
@@ -293,20 +293,20 @@ void main() {
       expect(withTemplate.report.usedCustomTemplate, isTrue);
       expect(
         withTemplate.user,
-        '【设定】\n背景设定：\n第一人称叙事\n【正文】\nWinterfell grew cold.',
+        '【设定】\n【背景信息】\n第一人称叙事\n【正文】\nWinterfell grew cold.',
       );
       expect(withTemplate.fingerprint, isNot(withWorldbookAndCtx.fingerprint));
 
-      // Sliding context respects 400-char cap.
+      // Sliding context respects 800-char cap.
       final cappedCtx = builder.build(
         sourceText: 'Next.',
         matches: const [],
         contextEntries: [
-          ContextSentenceEntry(source: 'A' * 150, target: '译' * 100),
-          ContextSentenceEntry(source: 'B' * 150, target: '句' * 100),
+          ContextSentenceEntry(source: 'A' * 300, target: '译' * 200),
+          ContextSentenceEntry(source: 'B' * 300, target: '句' * 200),
         ],
       );
-      expect(cappedCtx.report.contextChars, lessThanOrEqualTo(400));
+      expect(cappedCtx.report.contextChars, lessThanOrEqualTo(800));
       expect(cappedCtx.report.truncated, isTrue);
     });
 
@@ -560,21 +560,52 @@ void main() {
 
       expect(find.text('模式与范围'), findsOneWidget);
       expect(find.text('显示与格式'), findsOneWidget);
-      expect(find.text('上下文与世界书'), findsOneWidget);
+      expect(find.text('术语与世界书'), findsOneWidget);
       expect(find.text('模型与温控'), findsOneWidget);
-      expect(find.text('注入前文句数：2 句'), findsOneWidget);
-      expect(find.text('分句合并力度'), findsOneWidget);
-      expect(find.text('翻译风格'), findsOneWidget);
-      expect(find.textContaining('翻译温度：0.0'), findsOneWidget);
+      expect(find.text('译风预设'), findsOneWidget);
+      expect(find.text('分句合并力度'), findsNothing);
+      expect(find.text('注入术语属性'), findsNothing);
+      expect(find.textContaining('单句术语上限'), findsNothing);
+      expect(find.textContaining('Temperature'), findsNothing);
       expect(find.textContaining('世界书字数上限'), findsNothing);
       expect(find.text('译文首行缩进'), findsNothing);
       for (final style in TranslationStyle.all) {
         expect(find.text(style.label), findsOneWidget);
       }
 
-      await tester.tap(find.text('编辑本书 / 合集世界书'));
+      await tester.tap(find.text('术语库、世界书与译文替换'));
       await tester.pumpAndSettle();
       expect(worldbookTapped, isTrue);
+
+      // Re-pump with advancedMode: true to verify advanced translation knobs.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.light().copyWith(extensions: [AnchorColors.light]),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ReaderTranslationSettingsSection(
+                advancedMode: true,
+                translationMode: true,
+                onTranslationModeChanged: (_) {},
+                hideTranslations: false,
+                onHideTranslationsChanged: (_) {},
+                doubleTapAction: 'translate',
+                onDoubleTapActionChanged: (_) {},
+                performancePreset: TranslationPerformancePreset.balanced,
+                onPerformancePresetChanged: (_) {},
+                translationOptions: latestOptions,
+                onTranslationOptionsChanged: (next) => latestOptions = next,
+                onOpenWorldbook: () => worldbookTapped = true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('高级翻译与上下文'), findsOneWidget);
+      expect(find.textContaining('Temperature（采样温度）：0.0'), findsOneWidget);
+      expect(find.text('注入前文句数：2 句（默认 2）'), findsOneWidget);
+      expect(find.text('自定义 Prompt 模板'), findsOneWidget);
 
       await tester.tap(find.text('滑动上下文'));
       await tester.pumpAndSettle();
@@ -640,11 +671,9 @@ void main() {
       await tester.pumpAndSettle();
 
       final yMode = tester.getTopLeft(find.text('模式与范围')).dy;
-      final yContext = tester.getTopLeft(find.text('上下文与世界书')).dy;
       final yThermal = tester.getTopLeft(find.text('模型与温控')).dy;
 
-      expect(yMode, lessThan(yContext));
-      expect(yContext, lessThan(yThermal));
+      expect(yMode, lessThan(yThermal));
 
       await tester.tap(find.text('高级'));
       await tester.pumpAndSettle();

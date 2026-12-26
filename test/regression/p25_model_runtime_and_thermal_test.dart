@@ -404,19 +404,23 @@ void main() {
       expect(find.text('低温省电'), findsOneWidget);
       expect(find.text('均衡'), findsOneWidget);
       expect(find.text('性能优先'), findsOneWidget);
-      expect(find.text('自定义推理参数'), findsOneWidget);
+      expect(find.text('自定义推理参数'), findsNothing);
 
       expect(find.text('本地模型'), findsOneWidget);
       expect(find.text('检查中…'), findsNothing);
       expect(find.text('未找到'), findsNothing);
       expect(find.text('导入 GGUF 模型'), findsOneWidget);
       expect(find.text('运行基准测试'), findsNothing);
+      expect(find.text('实验性 Vulkan GPU 卸载'), findsNothing);
 
       currentPrefs = currentPrefs.copyWith(advancedMode: true);
       prefsController.add(currentPrefs);
       await tester.pumpAndSettle();
 
-      expect(find.text('运行基准测试'), findsOneWidget);
+      expect(find.text('运行基准测试'), findsNothing);
+      expect(find.text('翻译调试记录'), findsOneWidget);
+      expect(find.text('实验性 Vulkan GPU 卸载'), findsOneWidget);
+      expect(find.text('上下文长度（Context Size）'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

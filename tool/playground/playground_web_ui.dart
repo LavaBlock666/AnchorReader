@@ -354,7 +354,7 @@ String buildPlaygroundHtml() {
               <button type="button" id="btnClearTemplate">清空</button>
             </span>
           </span>
-          <textarea id="optTemplate" rows="6" placeholder="可用占位符：{{worldbook}} {{context}} {{glossary}} {{guidance}} {{preferences}} {{style}} {{source}}"></textarea>
+          <textarea id="optTemplate" rows="6" placeholder="可用占位符：{{worldbook}} {{context}} {{glossary}} {{guidance}} {{source}} {{tasks}} {{preferences}} {{style}}"></textarea>
         </label>
         <label class="field" id="rawPromptWrap" style="display:none">Raw Prompt 内容
           <textarea id="rawPromptText" rows="7"></textarea>
@@ -372,6 +372,13 @@ String buildPlaygroundHtml() {
         <div class="chips" id="prefChips"></div>
         <label class="field">当前生效偏好（每行一条）
           <textarea id="preferences" rows="4"></textarea>
+        </label>
+        <div class="muted" style="margin-top:6px">译文后处理替换（无损即时生效，每行格式：<code>原词 =&gt; 替换词</code>）</div>
+        <label class="field">原文排除词（选填，用 | 或逗号分隔，命中整句跳过替换）
+          <input id="postReplaceExcludes" type="text" placeholder="例如：human|man|woman" />
+        </label>
+        <label class="field">替换规则（原词 =&gt; 替换词）
+          <textarea id="postReplaceRules" rows="4" placeholder="其他人 =&gt; 其他同伴&#10;每个人 =&gt; 每个成员"></textarea>
         </label>
       </div>
     </details>
@@ -527,7 +534,7 @@ let state = {
   translationOptions: {
     sentenceSplitEnabled: true, sentenceMergeMode: 'balanced',
     sentenceInterleaveDisplay: false, retranslateSingleSentence: false,
-    maxTermsPerSentence: 12, injectTermAttributes: true, injectTermNotes: false,
+    maxTermsPerSentence: 12, injectTermAttributes: false, injectTermNotes: false,
     preserveInlineFormatTags: true, slidingContextMode: 'source_only',
     slidingContextEnabled: true, slidingContextSentences: 2,
     translationStyleId: 'literary', temperature: 0.0,
@@ -539,11 +546,12 @@ let state = {
   },
   worldbook: '',
   preferences: [],
+  postReplace: { collection: { rules: [], excludeSourceWords: [] }, book: { rules: [], excludeSourceWords: [] } },
   contextEntries: [],
   glossary: [],
   rawPromptMode: false,
   rawPromptText: '',
-  contextMaxChars: 400,
+  contextMaxChars: 800,
   inputMarkup: {
     enabled: true,
     italicOpen: '*', italicClose: '*',
@@ -643,7 +651,7 @@ function collectFromUi() {
     customPromptTemplate: tpl,
     modelPromptTemplates: map,
   };
-  state.contextMaxChars = Number(el('optCtxMaxChars').value) || 400;
+  state.contextMaxChars = Number(el('optCtxMaxChars').value) || 800;
   state.inputMarkup = {
     enabled: el('imEnabled').checked,
     italicOpen: el('imItalicOpen').value,
@@ -655,6 +663,24 @@ function collectFromUi() {
   state.rawPromptText = el('rawPromptText').value;
   state.worldbook = el('worldbook').value;
   state.preferences = el('preferences').value.split('\\n').map(s => s.trim()).filter(Boolean);
+  const prExcludes = el('postReplaceExcludes').value.split(/[|｜,，;\\n]/).map(s => s.trim()).filter(Boolean);
+  const prRules = el('postReplaceRules').value.split('\\n').map((line, i) => {
+    const clean = line.trim();
+    if (!clean) return null;
+    for (const sep of ['=>', '->', '→']) {
+      const idx = clean.indexOf(sep);
+      if (idx > 0) {
+        const from = clean.slice(0, idx).trim();
+        const to = clean.slice(idx + sep.length).trim();
+        if (from) return { id: 'pg_pr_' + i, from, to, enabled: true, scope: 'book', updatedAt: 0 };
+      }
+    }
+    return null;
+  }).filter(Boolean);
+  state.postReplace = {
+    collection: (state.postReplace && state.postReplace.collection) || { rules: [], excludeSourceWords: [] },
+    book: { rules: prRules, excludeSourceWords: prExcludes },
+  };
   syncActiveCaseFromEditor();
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
 }
@@ -725,8 +751,8 @@ function applyStateToUi() {
   el('optMaxTerms').value = String(state.translationOptions.maxTermsPerSentence || 12);
   el('optCtxMode').value = state.translationOptions.slidingContextMode === 'off' ? 'off' : 'source_only';
   el('optCtxSentences').value = String(state.translationOptions.slidingContextSentences || 2);
-  el('optCtxMaxChars').value = String(state.contextMaxChars || 400);
-  el('optAttrs').checked = state.translationOptions.injectTermAttributes !== false;
+  el('optCtxMaxChars').value = String(state.contextMaxChars || 800);
+  el('optAttrs').checked = state.translationOptions.injectTermAttributes === true;
   el('optNotes').checked = !!state.translationOptions.injectTermNotes;
   el('optTemplate').value = state.translationOptions.customPromptTemplate || '';
   el('rawPromptMode').checked = !!state.rawPromptMode;
@@ -735,6 +761,10 @@ function applyStateToUi() {
 
   el('worldbook').value = state.worldbook || '';
   el('preferences').value = (state.preferences || []).join('\\n');
+  const prBook = (state.postReplace && state.postReplace.book) || { rules: [], excludeSourceWords: [] };
+  const prCol = (state.postReplace && state.postReplace.collection) || { rules: [], excludeSourceWords: [] };
+  el('postReplaceExcludes').value = [...(prCol.excludeSourceWords || []), ...(prBook.excludeSourceWords || [])].join('|');
+  el('postReplaceRules').value = [...(prCol.rules || []), ...(prBook.rules || [])].map(r => r.from + ' => ' + (r.to ?? '')).join('\\n');
 
   const im = state.inputMarkup || { enabled: true, italicOpen: '*', italicClose: '*', boldOpen: '**', boldClose: '**' };
   el('imEnabled').checked = im.enabled !== false;
@@ -1191,6 +1221,9 @@ async function init() {
           state.worldbook = r.worldbook;
         }
         if ((r.preferences || []).length) state.preferences = r.preferences;
+        if (r.postReplace && ((r.postReplace.book && (r.postReplace.book.rules.length || r.postReplace.book.excludeSourceWords.length)) || (r.postReplace.collection && (r.postReplace.collection.rules.length || r.postReplace.collection.excludeSourceWords.length)))) {
+          state.postReplace = r.postReplace;
+        }
       }
       applyStateToUi();
       collectFromUi();

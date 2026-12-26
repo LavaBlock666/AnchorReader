@@ -59,6 +59,7 @@ class TranslationPostprocessor {
     bool expectBoldTags = false,
     bool invertItalic = false,
     QuoteContinuationPosition quotePosition = QuoteContinuationPosition.none,
+    String sourceText = '',
   }) {
     var text = _clean(translated);
     final repairs = <TermRepair>[];
@@ -118,11 +119,15 @@ class TranslationPostprocessor {
       expectItalic: expectItalicTags,
       expectBold: expectBoldTags,
       invertItalic: invertItalic,
+      sourceText: sourceText,
     );
     text = _cleanChineseInlineSpacing(tagCheck.text);
+    text = _repairTrailingDuplicateAspectParticle(text);
 
     if (quotePosition != QuoteContinuationPosition.none) {
       text = _stripSpuriousContinuationQuotes(text, quotePosition);
+    } else {
+      text = _restoreWholeSentenceOuterQuote(text, sourceText);
     }
 
     text = _stripLeakedTermAttributes(text, matchedTerms);
@@ -138,6 +143,54 @@ class TranslationPostprocessor {
     }
 
     return (text: text, repairs: repairs, warnings: warnings);
+  }
+
+  /// `#21` narrow guardrail: fixes duplicated aspect particles right after
+  /// closing inline tags (e.g. `<i>失败了</i>了` -> `<i>失败了</i>`).
+  static final RegExp _dupAspectParticleRe = RegExp(
+    r'<(i|b)>([^<>]+?)(了|着|过)</\1>\3',
+  );
+
+  String _repairTrailingDuplicateAspectParticle(String text) {
+    if (!text.contains('</')) return text;
+    return text.replaceAllMapped(
+      _dupAspectParticleRe,
+      (m) => '<${m.group(1)}>${m.group(2)}${m.group(3)}</${m.group(1)}>',
+    );
+  }
+
+  /// `#6` conservative whole-sentence outer quote recovery: only triggers when
+  /// the entire source sentence is wrapped in one single pair of dialogue quotes
+  /// (no internal quotes) and the model dropped every quote/wire marker.
+  String _restoreWholeSentenceOuterQuote(String text, String sourceText) {
+    final trimmedText = text.trim();
+    if (trimmedText.isEmpty || sourceText.trim().isEmpty) return text;
+    if (RegExp(r'["\u201C\u201D「」『』]').hasMatch(trimmedText)) {
+      return text;
+    }
+    final cleanSrc = stripInlineFormatTags(stripWireInlineMarkers(sourceText))
+        .trim();
+    if (cleanSrc.length < 3) return text;
+    final startsQuote =
+        cleanSrc.startsWith('\u201C') || cleanSrc.startsWith('"');
+    final endsQuote = cleanSrc.endsWith('\u201D') || cleanSrc.endsWith('"');
+    if (!startsQuote || !endsQuote) return text;
+    final inner = cleanSrc.substring(1, cleanSrc.length - 1);
+    if (inner.trim().isEmpty || RegExp(r'["\u201C\u201D]').hasMatch(inner)) {
+      return text;
+    }
+    var body = trimmedText;
+    final lastSrcChar = inner.trimRight()[inner.trimRight().length - 1];
+    final hasEndPunct = RegExp(r'[。！？…—.!?;；，,]$').hasMatch(body);
+    if (!hasEndPunct) {
+      body = switch (lastSrcChar) {
+        '.' => '$body。',
+        '!' => '$body！',
+        '?' => '$body？',
+        _ => body,
+      };
+    }
+    return '\u201C$body\u201D';
   }
 
   static const Set<String> _knownAttrLabels = <String>{
@@ -389,13 +442,13 @@ class TranslationPostprocessor {
         continue;
       }
       if (RegExp(
-        r'^(?:背景设定|前文参考|词汇表|术语表|参考下面的翻译|译法建议|参考术语|GLOSSARY|SOURCE|PASSAGE|来源|原文|译文|【背景信息】|【翻译要求】|【格式要求】|【翻译任务】|【待翻译文本】)[:：]?$',
+        r'^(?:背景设定|前文参考|词汇表|术语表|参考下面的翻译|译法建议|参考译法|参考术语|GLOSSARY|SOURCE|PASSAGE|来源|原文|译文|【背景信息】|【翻译要求】|【格式要求】|【翻译任务】|【待翻译文本】)[:：]?$',
         caseSensitive: false,
       ).hasMatch(trimmed)) {
         continue;
       }
       if (RegExp(
-        r'^(?:背景设定|前文参考|参考术语|参考下面的翻译|译法建议（仅供参考|【背景信息】|【翻译要求】|【格式要求】|【翻译任务】|【待翻译文本】)[:：]?',
+        r'^(?:背景设定|前文参考|参考术语|参考下面的翻译|译法建议（仅供参考|参考译法（按语境|【背景信息】|【翻译要求】|【格式要求】|【翻译任务】|【待翻译文本】)[:：]?',
         caseSensitive: false,
       ).hasMatch(trimmed)) {
         continue;

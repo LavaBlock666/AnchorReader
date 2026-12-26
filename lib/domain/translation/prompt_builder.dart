@@ -44,6 +44,7 @@ class PromptBuildResult {
 /// entries are included, under the hard caps in [PromptBudget].
 class PromptBuilder {
   static const String promptVersion = 'p0.2-v5';
+  static const String guidanceHeader = '参考译法（按语境灵活选择）：';
 
   static String _collapseSingleLine(String raw) =>
       raw.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -276,7 +277,7 @@ class PromptBuilder {
           : '参考下面的翻译：\n${fixedLines.join('\n')}';
       final guidanceBlock = guidanceLines.isEmpty
           ? ''
-          : '译法建议（仅供参考，请结合语境灵活判断，不必生硬套用）：\n${guidanceLines.join('\n')}';
+          : '$guidanceHeader\n${guidanceLines.join('\n')}';
       final contextBlock = currentContextLines.isEmpty
           ? ''
           : '前文参考：\n${currentContextLines.join('\n')}';

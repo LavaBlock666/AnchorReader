@@ -10,6 +10,7 @@ import '../../app/providers.dart';
 import '../../core/widgets/app_segmented_button.dart';
 import '../../core/widgets/app_toast.dart';
 import '../../data/repositories/glossary_repository.dart';
+import '../../data/repositories/post_replace_repository.dart';
 import '../../data/repositories/translation_preferences_repository.dart';
 import '../../data/repositories/worldbook_repository.dart';
 import '../../domain/glossary/glossary_codec.dart';
@@ -17,11 +18,12 @@ import '../../domain/glossary/glossary_term.dart';
 import '../../domain/glossary/glossary_view_filter.dart';
 import '../../domain/glossary/glossary_xlsx_codec.dart';
 import '../../domain/glossary/term_type.dart';
+import '../../domain/translation/post_replace_rules.dart';
 import '../../domain/translation/translation_preference.dart';
 import '../../domain/translation/worldbook_config.dart';
 import 'glossary_settings_page.dart';
 import 'glossary_term_editor_dialog.dart';
-import 'translation_preferences_tab_panel.dart';
+import 'post_replace_tab_panel.dart';
 import 'worldbook_tab_panel.dart';
 
 class GlossaryPage extends ConsumerStatefulWidget {
@@ -838,6 +840,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage>
     final repository = ref.read(glossaryRepositoryProvider);
     final worldbookRepo = ref.read(worldbookRepositoryProvider);
     final prefsRepo = ref.read(translationPreferencesRepositoryProvider);
+    final postReplaceRepo = ref.read(postReplaceRepositoryProvider);
     final defaults = await repository.getDefaults(bookId: widget.bookId);
     final col = _effectiveCollection();
     if (!mounted) return;
@@ -853,6 +856,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage>
         repository: repository,
         worldbookRepository: worldbookRepo,
         preferencesRepository: prefsRepo,
+        postReplaceRepository: postReplaceRepo,
         defaults: defaults,
       ),
     );
@@ -860,7 +864,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage>
     final summary = outcome.summary;
     final extraNote = [
       if (outcome.settingsApplied) '类型与选项设置',
-      if (outcome.extrasApplied) '世界书/翻译偏好',
+      if (outcome.extrasApplied) '世界书/译文替换',
     ].join('、');
     if (summary == null && extraNote.isNotEmpty) {
       showAppToast(context, '已导入$extraNote');
@@ -886,6 +890,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage>
     final repository = ref.read(glossaryRepositoryProvider);
     final worldbookRepo = ref.read(worldbookRepositoryProvider);
     final prefsRepo = ref.read(translationPreferencesRepositoryProvider);
+    final postReplaceRepo = ref.read(postReplaceRepositoryProvider);
     final col = _effectiveCollection();
     await showDialog<void>(
       context: context,
@@ -897,6 +902,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage>
         repository: repository,
         worldbookRepository: worldbookRepo,
         preferencesRepository: prefsRepo,
+        postReplaceRepository: postReplaceRepo,
       ),
     );
   }
@@ -970,7 +976,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage>
                   tabs: const [
                     Tab(text: '术语库'),
                     Tab(text: '世界书'),
-                    Tab(text: '翻译偏好'),
+                    Tab(text: '译文替换'),
                   ],
                 ),
                 actions: [
@@ -1022,8 +1028,8 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage>
                     ),
                   ] else if (activeTab == 2) ...[
                     IconButton(
-                      tooltip: '新增翻译偏好',
-                      onPressed: () => showTranslationPreferenceEditorDialog(
+                      tooltip: '新增译文替换',
+                      onPressed: () => showPostReplaceRuleEditorDialog(
                         context,
                         ref,
                         bookId: widget.bookId,
@@ -1148,7 +1154,7 @@ class _GlossaryPageState extends ConsumerState<GlossaryPage>
                 maxChars: fixedWorldbookMaxChars,
               ),
             ),
-            TranslationPreferencesTabPanel(
+            PostReplaceTabPanel(
               bookId: widget.bookId,
               bookTitle: widget.bookTitle,
               collectionId: collectionId,
@@ -1732,6 +1738,7 @@ class _ImportGlossaryDialog extends StatefulWidget {
     required this.repository,
     required this.worldbookRepository,
     required this.preferencesRepository,
+    required this.postReplaceRepository,
     required this.defaults,
   });
 
@@ -1740,6 +1747,7 @@ class _ImportGlossaryDialog extends StatefulWidget {
   final GlossaryRepository repository;
   final WorldbookRepository worldbookRepository;
   final TranslationPreferencesRepository preferencesRepository;
+  final PostReplaceRepository postReplaceRepository;
   final GlossaryDefaults defaults;
 
   @override
@@ -1888,6 +1896,55 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
           }
         }
       }
+    }
+
+    if (extras.collectionExcludeSourceWords.isNotEmpty) {
+      final scope = widget.collectionId != null
+          ? PostReplaceScope.collection
+          : PostReplaceScope.book;
+      final current = await widget.postReplaceRepository.loadForBook(
+        widget.bookId,
+        collectionId: widget.collectionId,
+      );
+      final existing = scope == PostReplaceScope.collection
+          ? current.collection.excludeSourceWords
+          : current.book.excludeSourceWords;
+      await widget.postReplaceRepository.setExcludeSourceWords(
+        scope: scope,
+        words: <String>[...existing, ...extras.collectionExcludeSourceWords],
+        bookId: widget.bookId,
+        collectionId: widget.collectionId,
+      );
+    }
+    if (extras.bookExcludeSourceWords.isNotEmpty) {
+      final current = await widget.postReplaceRepository.loadForBook(
+        widget.bookId,
+        collectionId: widget.collectionId,
+      );
+      await widget.postReplaceRepository.setExcludeSourceWords(
+        scope: PostReplaceScope.book,
+        words: <String>[
+          ...current.book.excludeSourceWords,
+          ...extras.bookExcludeSourceWords,
+        ],
+        bookId: widget.bookId,
+        collectionId: widget.collectionId,
+      );
+    }
+    for (final rule in extras.postReplaceRules) {
+      final effectiveScope =
+          (rule.scope == PostReplaceScope.collection &&
+                  widget.collectionId == null)
+              ? PostReplaceScope.book
+              : rule.scope;
+      await widget.postReplaceRepository.upsertRule(
+        scope: effectiveScope,
+        from: rule.from,
+        to: rule.to,
+        enabled: rule.enabled,
+        bookId: widget.bookId,
+        collectionId: widget.collectionId,
+      );
     }
   }
 
@@ -2060,9 +2117,9 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
                   value: _applyExtras,
                   onChanged: (value) =>
                       setState(() => _applyExtras = value ?? true),
-                  title: const Text('同时导入世界书与翻译偏好'),
+                  title: const Text('同时导入世界书与译文替换'),
                   subtitle: Text(
-                    '覆盖本书/本合集世界书并追加新翻译偏好条目',
+                    '覆盖本书/本合集世界书并导入译文替换规则（兼容旧版偏好）',
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
@@ -2143,6 +2200,7 @@ class _ExportGlossaryDialog extends StatefulWidget {
     required this.repository,
     required this.worldbookRepository,
     required this.preferencesRepository,
+    required this.postReplaceRepository,
   });
 
   final String bookId;
@@ -2152,6 +2210,7 @@ class _ExportGlossaryDialog extends StatefulWidget {
   final GlossaryRepository repository;
   final WorldbookRepository worldbookRepository;
   final TranslationPreferencesRepository preferencesRepository;
+  final PostReplaceRepository postReplaceRepository;
 
   @override
   State<_ExportGlossaryDialog> createState() => _ExportGlossaryDialogState();
@@ -2196,9 +2255,19 @@ class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
           text: item.text,
         ),
     ];
+    final postReplace = await widget.postReplaceRepository.loadForBook(
+      widget.bookId,
+      collectionId: widget.collectionId,
+    );
     final extras = GlossaryExtrasSnapshot(
       worldbook: wb,
       preferences: prefRecords,
+      postReplaceRules: <PostReplaceRule>[
+        ...postReplace.collection.rules,
+        ...postReplace.book.rules,
+      ],
+      collectionExcludeSourceWords: postReplace.collection.excludeSourceWords,
+      bookExcludeSourceWords: postReplace.book.excludeSourceWords,
     );
     return (
       settings: settings,
@@ -2304,7 +2373,7 @@ class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
           children: [
             Text(
               hasTerms
-                  ? '共 ${widget.terms.length} 条术语（XLSX 采用中文表头并附「世界书与翻译偏好」工作表）'
+                  ? '共 ${widget.terms.length} 条术语（XLSX 采用中文表头并附「世界书与译文替换」工作表）'
                   : '当前暂无术语，可先保存中文双表 XLSX 模板按格式填写后导入',
               style: theme.textTheme.bodyMedium,
             ),
@@ -2315,9 +2384,9 @@ class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
               onChanged: _saving
                   ? null
                   : (v) => setState(() => _includeExtras = v ?? true),
-              title: const Text('同时导出世界书与翻译偏好'),
+              title: const Text('同时导出世界书与译文替换'),
               subtitle: Text(
-                '含本书/合集世界书与全局/合集/本书翻译偏好',
+                '含本书/合集世界书、译文替换规则及排除词',
                 style: theme.textTheme.bodySmall,
               ),
             ),

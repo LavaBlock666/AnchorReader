@@ -94,20 +94,23 @@ class _PromptTemplateEditorPageState extends State<PromptTemplateEditorPage> {
     final theme = Theme.of(context);
     final raw = _controller.text;
     final validation = validatePromptTemplate(raw);
-    final effectiveForPreview =
-        raw.trim() == defaultPromptTemplate.trim() ? '' : raw;
+    final isCustom = raw.trim().isNotEmpty &&
+        raw.trim() != defaultPromptTemplate.trim();
+    final effectiveForPreview = isCustom ? raw : '';
     final preview = validation.isValid
         ? renderPromptTemplate(
             template: effectiveForPreview,
             worldbookBlock: '背景设定：\n第一人称视角；角色之间称谓克制。',
             glossaryBlock: '参考下面的翻译：\nWinterfell 翻译成 临冬城',
-            contextBlock: '前文参考：\nHe opened the gate. —— 他推开了大门。',
-            preferencesBlock: '人物对话自然口语化，英文习语尽量意译',
-            backgroundBlock:
-                '【背景信息】\n第一人称视角；角色之间称谓克制。\n\n前文参考：\nHe opened the gate. —— 他推开了大门。',
-            taskItems: const ['人物对话自然口语化，英文习语尽量意译'],
+            guidanceBlock: '参考译法（按语境灵活选择）：\nwatch：作名词译“怀表”，作动词译“注视”',
+            contextBlock: '前文参考：\nHe opened the gate.',
+            preferencesBlock: '人物对话自然口语化',
+            backgroundBlock: '【背景信息】\n第一人称视角；角色之间称谓克制。',
+            taskItems: const ['人物对话自然口语化'],
             styleInstruction: TranslationStyle.literary.instruction,
             sourceText: 'Winterfell stood quiet beneath the snow.',
+            tagClause:
+                '原文中的「」为格式分隔符，你必须在译文中保留等量的分隔符，绝对不可遗漏、转义或翻译该符号，并注意分隔符的位置。',
           )
         : '';
 
@@ -131,9 +134,28 @@ class _PromptTemplateEditorPageState extends State<PromptTemplateEditorPage> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: isCustom
+                  ? theme.colorScheme.tertiaryContainer.withValues(alpha: 0.45)
+                  : theme.colorScheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: theme.colorScheme.outlineVariant),
+            ),
+            child: Text(
+              isCustom
+                  ? '当前使用：自定义模板（可随时点击右上角「恢复默认」）'
+                  : '当前使用：内置官方模板（推荐，填入默认内容与留空结果 100% 等价）',
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
           Text(
             widget.modelName != null && widget.modelName!.trim().isNotEmpty
-                ? '当前模型：${widget.modelName}（按模型独立保存，默认使用当前官方结构化模板；点击标签可插入占位符）'
+                ? '当前模型：${widget.modelName}（按模型独立保存）。深度调优提示词建议先在 PC 推理工作台验证后再贴入；点击标签可插入占位符。'
                 : '点击下方标签插入占位符；建议保留 {{worldbook}} 在顶部以最大化本地 KV Prefix Cache 复用。',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
