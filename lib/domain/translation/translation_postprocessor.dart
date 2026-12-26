@@ -127,7 +127,7 @@ class TranslationPostprocessor {
     if (quotePosition != QuoteContinuationPosition.none) {
       text = _stripSpuriousContinuationQuotes(text, quotePosition);
     } else {
-      text = _restoreWholeSentenceOuterQuote(text, sourceText);
+      text = _restoreDroppedOuterDialogueQuotes(text, sourceText);
     }
 
     text = _stripLeakedTermAttributes(text, matchedTerms);
@@ -159,10 +159,16 @@ class TranslationPostprocessor {
     );
   }
 
-  /// `#6` conservative whole-sentence outer quote recovery: only triggers when
-  /// the entire source sentence is wrapped in one single pair of dialogue quotes
-  /// (no internal quotes) and the model dropped every quote/wire marker.
-  String _restoreWholeSentenceOuterQuote(String text, String sourceText) {
+  /// `#6` / `#16` conservative dialogue quote recovery:
+  /// - Only fires when the translated output contains ZERO quote/wire markers.
+  /// - Case A (whole-sentence): entire source is wrapped in one single pair of
+  ///   dialogue quotes (no internal quotes) -> wraps entire output in `“…”`.
+  /// - Case B (leading-dialogue + narration): source starts with one complete
+  ///   quoted sentence followed by whitespace + uppercase unquoted narration
+  ///   (no further quotes anywhere), and output splits cleanly at the first
+  ///   Chinese sentence terminator (`。`/`！`/`？`) into 2+ non-empty sentences
+  ///   -> wraps the first sentence in `“…”`.
+  String _restoreDroppedOuterDialogueQuotes(String text, String sourceText) {
     final trimmedText = text.trim();
     if (trimmedText.isEmpty || sourceText.trim().isEmpty) return text;
     if (RegExp(r'["\u201C\u201D「」『』]').hasMatch(trimmedText)) {
@@ -173,24 +179,52 @@ class TranslationPostprocessor {
     if (cleanSrc.length < 3) return text;
     final startsQuote =
         cleanSrc.startsWith('\u201C') || cleanSrc.startsWith('"');
-    final endsQuote = cleanSrc.endsWith('\u201D') || cleanSrc.endsWith('"');
-    if (!startsQuote || !endsQuote) return text;
-    final inner = cleanSrc.substring(1, cleanSrc.length - 1);
-    if (inner.trim().isEmpty || RegExp(r'["\u201C\u201D]').hasMatch(inner)) {
+    if (!startsQuote) return text;
+    final openChar = cleanSrc[0];
+    final closeChar = openChar == '\u201C' ? '\u201D' : '"';
+    final endsQuote = cleanSrc.endsWith(closeChar);
+
+    if (endsQuote) {
+      final inner = cleanSrc.substring(1, cleanSrc.length - 1);
+      if (inner.trim().isEmpty || RegExp(r'["\u201C\u201D]').hasMatch(inner)) {
+        return text;
+      }
+      var body = trimmedText;
+      final lastSrcChar = inner.trimRight()[inner.trimRight().length - 1];
+      final hasEndPunct = RegExp(r'[。！？…—.!?;；，,]$').hasMatch(body);
+      if (!hasEndPunct) {
+        body = switch (lastSrcChar) {
+          '.' => '$body。',
+          '!' => '$body！',
+          '?' => '$body？',
+          _ => body,
+        };
+      }
+      return '\u201C$body\u201D';
+    }
+
+    // Case B: Leading quoted sentence followed by unquoted narration sentence.
+    final closeIdx = cleanSrc.indexOf(closeChar, 1);
+    if (closeIdx <= 1 || closeIdx + 1 >= cleanSrc.length) return text;
+    final srcDialogue = cleanSrc.substring(1, closeIdx);
+    final srcAfter = cleanSrc.substring(closeIdx + 1);
+    if (RegExp(r'["\u201C\u201D]').hasMatch(srcDialogue) ||
+        RegExp(r'["\u201C\u201D]').hasMatch(srcAfter)) {
       return text;
     }
-    var body = trimmedText;
-    final lastSrcChar = inner.trimRight()[inner.trimRight().length - 1];
-    final hasEndPunct = RegExp(r'[。！？…—.!?;；，,]$').hasMatch(body);
-    if (!hasEndPunct) {
-      body = switch (lastSrcChar) {
-        '.' => '$body。',
-        '!' => '$body！',
-        '?' => '$body？',
-        _ => body,
-      };
+    // Require complete sentence punctuation before close quote AND whitespace
+    // followed by uppercase letter (excludes attribution like `“Hi,” he said.`).
+    if (!RegExp(r'[.!?…—]$').hasMatch(srcDialogue.trimRight()) ||
+        !RegExp(r'^\s+[A-Z]').hasMatch(srcAfter)) {
+      return text;
     }
-    return '\u201C$body\u201D';
+    final firstEnd = RegExp(r'[。！？]').firstMatch(trimmedText);
+    if (firstEnd == null) return text;
+    final splitAt = firstEnd.end;
+    final firstPart = trimmedText.substring(0, splitAt).trim();
+    final restPart = trimmedText.substring(splitAt).trim();
+    if (firstPart.isEmpty || restPart.isEmpty) return text;
+    return '\u201C$firstPart\u201D$restPart';
   }
 
   static const Set<String> _knownAttrLabels = <String>{

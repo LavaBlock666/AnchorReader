@@ -111,7 +111,7 @@ void main() {
       expect(res.text, '但他<i>失败了</i>，她<i>走着</i>。');
     });
 
-    test('#6 restores whole-sentence outer Chinese quotes only when entire source is quoted', () {
+    test('#6 / #16 restores dropped dialogue quotes for whole-sentence and leading-dialogue+narration only', () {
       final post = TranslationPostprocessor();
       final restored = post.apply(
         translated: '尽快',
@@ -121,14 +121,32 @@ void main() {
       );
       expect(restored.text, '“尽快。”');
 
-      // Partial quoted dialogue with narration must NOT be wrapped.
-      final partial = post.apply(
-        translated: '但你不能假装下去。她转身离开。',
+      // Leading complete quoted sentence followed by uppercase unquoted narration.
+      final leadingDialogue = post.apply(
+        translated: '但你不能一直装下去。她转身离开。',
         matchedTerms: const [],
         variantsByTerm: const {},
         sourceText: '“But you cannot pretend.” She turned away.',
       );
-      expect(partial.text, '但你不能假装下去。她转身离开。');
+      expect(leadingDialogue.text, '“但你不能一直装下去。”她转身离开。');
+
+      // Attribution after comma (`“Hi,” he said.`) must NOT be wrapped.
+      final attribution = post.apply(
+        translated: '嗨，他说道。',
+        matchedTerms: const [],
+        variantsByTerm: const {},
+        sourceText: '“Hi,” he said.',
+      );
+      expect(attribution.text, '嗨，他说道。');
+
+      // Narration-first or already-quoted text must remain untouched.
+      final alreadyQuoted = post.apply(
+        translated: '“嗨。”他转身离开。',
+        matchedTerms: const [],
+        variantsByTerm: const {},
+        sourceText: '“Hi.” He turned away.',
+      );
+      expect(alreadyQuoted.text, '“嗨。”他转身离开。');
     });
   });
 
