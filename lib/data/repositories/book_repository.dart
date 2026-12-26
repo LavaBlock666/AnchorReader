@@ -70,6 +70,7 @@ class BookRepository {
   static const _themeKey = ReaderPreferences.themeKey;
   static const _customThemeKey = ReaderPreferences.customThemeKey;
   static const _uiFontKey = ReaderPreferences.uiFontKey;
+  static const _uiFontScaleKey = ReaderPreferences.uiFontScaleKey;
   static const _translationBlockStyleKey =
       ReaderPreferences.translationBlockStyleKey;
   static const _translationTypographyKey =
@@ -826,6 +827,148 @@ class BookRepository {
         _uiFontKey,
         fontId.trim().isEmpty ? AppFontCatalog.systemId : fontId.trim(),
       );
+
+  Future<double> getUiFontScale() async {
+    final raw = await _db.setting(_uiFontScaleKey);
+    final parsed = double.tryParse(raw ?? '');
+    return (parsed ?? ReaderPreferences.defaultUiFontScale)
+        .clamp(
+          ReaderPreferences.minUiFontScale,
+          ReaderPreferences.maxUiFontScale,
+        )
+        .toDouble();
+  }
+
+  Future<void> setUiFontScale(double value) {
+    final clamped = value
+        .clamp(
+          ReaderPreferences.minUiFontScale,
+          ReaderPreferences.maxUiFontScale,
+        )
+        .toDouble();
+    return _db.setSetting(_uiFontScaleKey, clamped.toStringAsFixed(2));
+  }
+
+  /// 恢复「阅读」页签全部默认设置，保留用户导入的字体与自定义主题配色。
+  Future<void> resetReadingSettings() async {
+    final currentTypo = await getTypography();
+    final currentTrTypo = await getTranslationTypography();
+    await _db.transaction(() async {
+      await _db.setSetting(_themeKey, defaultThemeId);
+      await _db.setSetting(_uiFontKey, AppFontCatalog.systemId);
+      await _db.setSetting(
+        _uiFontScaleKey,
+        ReaderPreferences.defaultUiFontScale.toStringAsFixed(2),
+      );
+      await _db.setSetting(_fontSizeKey, defaultFontSize.toStringAsFixed(1));
+      await _db.setSetting(
+        _typographyKey,
+        currentTypo
+            .copyWith(
+              fontId: TypographySettings.defaults.fontId,
+              fontWeight: TypographySettings.defaults.fontWeight,
+            )
+            .encode(),
+      );
+      await _db.setSetting(
+        _translationTypographyKey,
+        currentTrTypo
+            .copyWith(fontId: TranslationTypographyConfig.defaults.fontId)
+            .encode(),
+      );
+      await _db.setSetting(_brightnessKey, '-1.00');
+      await _db.setSetting(_showTopKey, '1');
+      await _db.setSetting(_showBottomKey, '1');
+      await _db.setSetting(_statusBarModeKey, StatusBarMode.native.id);
+      await _db.setSetting(_topInfoPlacementKey, TopInfoPlacement.pageTop.id);
+      await _db.setSetting(_bottomInfoLayoutKey, BottomInfoLayout.centered.id);
+      await _db.setSetting(_scrollInfoModeKey, ScrollInfoMode.hidden.id);
+      await _db.setSetting(_defaultHighlightColorKey, HighlightColor.amber.id);
+      await _db.setSetting(_flowKey, 'paginated');
+      await _db.setSetting(_volumePagingKey, '1');
+      await _db.setSetting(_edgePagingKey, '1');
+      await _db.setSetting(_edgeLeftNextKey, '0');
+      await _db.setSetting(_toolbarHideKey, '3.0');
+      await _db.setSetting(_quickLookupKey, '1');
+      await _db.setSetting(_suppressShortLinksKey, '1');
+    });
+  }
+
+  /// 恢复「排版」页签全部默认设置，保留字体选择（属于「阅读」页签）。
+  Future<void> resetTypographySettings() async {
+    final currentTypo = await getTypography();
+    final currentTrTypo = await getTranslationTypography();
+    final currentOptions = await getTranslationOptions();
+    await _db.transaction(() async {
+      await _db.setSetting(
+        _typographyKey,
+        TypographySettings.defaults
+            .copyWith(
+              fontId: currentTypo.fontId,
+              fontWeight: currentTypo.fontWeight,
+            )
+            .encode(),
+      );
+      await _db.setSetting(_keepTogetherKey, '1');
+      await _db.setSetting(
+        _translationBlockStyleKey,
+        TranslationBlockStyle.quote.id,
+      );
+      await _db.setSetting(
+        _translationTypographyKey,
+        TranslationTypographyConfig.defaults
+            .copyWith(fontId: currentTrTypo.fontId)
+            .encode(),
+      );
+      await _db.setSetting(
+        _translationOptionsKey,
+        currentOptions
+            .copyWith(
+              sentenceInterleaveDisplay:
+                  TranslationOptionsConfig.defaults.sentenceInterleaveDisplay,
+              retranslateSingleSentence:
+                  TranslationOptionsConfig.defaults.retranslateSingleSentence,
+              preserveInlineFormatTags:
+                  TranslationOptionsConfig.defaults.preserveInlineFormatTags,
+            )
+            .encode(),
+      );
+    });
+  }
+
+  /// 恢复「翻译」页签全部默认设置，保留用户模型文件、术语库、世界书、自定义模板与排版选项。
+  Future<void> resetTranslationSettings() async {
+    final currentOptions = await getTranslationOptions();
+    await _db.transaction(() async {
+      await _db.setSetting(_translationModeKey, '0');
+      await _db.setSetting(_hideTranslationsKey, '0');
+      await _db.setSetting(_doubleTapKey, 'translate');
+      await _db.setSetting(
+        _translationQueueSizeKey,
+        ReaderPreferences.defaultTranslationQueueSize.toString(),
+      );
+      await _db.setSetting(
+        _modelRuntimeConfigKey,
+        ModelRuntimeConfig.defaults.encode(),
+      );
+      await _db.setSetting(
+        _translationOptionsKey,
+        TranslationOptionsConfig.defaults
+            .copyWith(
+              customPromptTemplate: currentOptions.customPromptTemplate,
+              modelPromptTemplates: currentOptions.modelPromptTemplates,
+              modelFamilyOverrides: currentOptions.modelFamilyOverrides,
+              sentenceInterleaveDisplay:
+                  currentOptions.sentenceInterleaveDisplay,
+              retranslateSingleSentence:
+                  currentOptions.retranslateSingleSentence,
+              preserveInlineFormatTags:
+                  currentOptions.preserveInlineFormatTags,
+            )
+            .encode(),
+      );
+    });
+  }
 
   Future<CustomThemeConfig> getCustomTheme() async =>
       CustomThemeConfig.parse(await _db.setting(_customThemeKey));

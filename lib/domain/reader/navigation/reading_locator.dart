@@ -218,6 +218,8 @@ ReadingLocator captureVisiblePagedLocator({
   required String Function(EpubBlock) displayTextFor,
   required FontWeight boldFontWeight,
   List<FontVariation>? boldFontVariations,
+  double translationHorizontalOverhead = 30.0,
+  double translationVerticalOverhead = 30.0,
 }) {
   if (page.entries.isEmpty) {
     return ReadingLocator(
@@ -237,9 +239,11 @@ ReadingLocator captureVisiblePagedLocator({
       y += ChapterPaginator.measureTextHeight(
             entry.text,
             translationStyle,
-            (pageWidth - 30).clamp(40.0, pageWidth).toDouble(),
+            (pageWidth - translationHorizontalOverhead)
+                .clamp(40.0, pageWidth)
+                .toDouble(),
           ) +
-          30;
+          translationVerticalOverhead;
       continue;
     }
 

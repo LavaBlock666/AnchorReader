@@ -23,6 +23,7 @@ class AnchorReaderApp extends ConsumerWidget {
     });
     final preset = ref.watch(activeThemePresetProvider);
     final uiFontFamily = ref.watch(activeUiFontFamilyProvider);
+    final uiFontScale = ref.watch(activeUiFontScaleProvider);
     final colors = AnchorColors.fromPreset(preset);
     final theme = buildAnchorTheme(colors: colors, fontFamily: uiFontFamily);
     return NotificationListener<ScrollNotification>(
@@ -50,6 +51,15 @@ class AnchorReaderApp extends ConsumerWidget {
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         theme: theme,
         themeAnimationDuration: const Duration(milliseconds: 160),
+        builder: (context, child) {
+          final media = MediaQuery.of(context);
+          return MediaQuery(
+            data: media.copyWith(
+              textScaler: TextScaler.linear(uiFontScale),
+            ),
+            child: child ?? const SizedBox.shrink(),
+          );
+        },
         home: LibraryPage(seedSample: seedSample),
       ),
     );

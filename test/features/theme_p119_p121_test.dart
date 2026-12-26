@@ -10,6 +10,7 @@ import 'package:anchor_reader/data/models/shelf_book.dart';
 import 'package:anchor_reader/data/repositories/book_repository.dart';
 import 'package:anchor_reader/domain/reader/typography/reader_preferences.dart';
 import 'package:anchor_reader/domain/reader/translation/translation_block_style.dart';
+import 'package:anchor_reader/domain/reader/translation/translation_typography.dart';
 import 'package:anchor_reader/domain/reader/typography/typography_settings.dart';
 import 'package:anchor_reader/domain/theme/app_theme_config.dart';
 import 'package:anchor_reader/domain/translation/translation_cache_key.dart';
@@ -313,16 +314,13 @@ void main() {
                       toolbarHideSeconds: 3,
                       onToolbarHideSecondsChanged: (_) {},
                     ),
-                    ReaderTranslationSettingsSection(
-                      translationMode: false,
-                      onTranslationModeChanged: (_) {},
-                      hideTranslations: false,
-                      onHideTranslationsChanged: (_) {},
-                      doubleTapAction: 'translate',
-                      onDoubleTapActionChanged: (_) {},
+                    ReaderTranslationStyleSection(
                       translationBlockStyle: selectedBlockStyle,
                       onTranslationBlockStyleChanged: (style) =>
                           setState(() => selectedBlockStyle = style),
+                      translationTypography:
+                          TranslationTypographyConfig.defaults,
+                      onTranslationTypographyChanged: (_) {},
                     ),
                   ],
                 ),
@@ -342,7 +340,7 @@ void main() {
       expect(editCustomTapped, 1);
 
       expect(find.text('译文样式'), findsOneWidget);
-      expect(find.text('译文样式预览：叫我以实玛利，风轻声吹过。'), findsOneWidget);
+      expect(find.text('译文预览：正体叙述，叫我以实玛利，斜体强调或内心独白。'), findsOneWidget);
       for (final style in TranslationBlockStyle.values) {
         expect(find.text(style.label), findsOneWidget);
       }

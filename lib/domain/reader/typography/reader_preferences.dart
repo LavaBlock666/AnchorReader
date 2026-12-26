@@ -18,6 +18,7 @@ class ReaderPreferences {
     this.themeId = defaultThemeId,
     this.customTheme = CustomThemeConfig.defaults,
     this.uiFontId = AppFontCatalog.systemId,
+    this.uiFontScale = defaultUiFontScale,
     this.customFonts = const <CustomFontEntry>[],
     this.translationBlockStyle = TranslationBlockStyle.quote,
     this.translationTypography = TranslationTypographyConfig.defaults,
@@ -54,6 +55,9 @@ class ReaderPreferences {
   });
 
   static const defaults = ReaderPreferences();
+  static const defaultUiFontScale = 1.0;
+  static const minUiFontScale = 0.85;
+  static const maxUiFontScale = 1.25;
   static const defaultTranslationQueueSize = 4;
   static const minTranslationQueueSize = 1;
   static const maxTranslationQueueSize = 12;
@@ -61,6 +65,7 @@ class ReaderPreferences {
   static const themeKey = 'reader.theme';
   static const customThemeKey = 'reader.custom_theme.v1';
   static const uiFontKey = 'reader.ui_font';
+  static const uiFontScaleKey = 'reader.ui_font_scale';
   static const customFontsKey = 'reader.custom_fonts.v1';
   static const translationBlockStyleKey = 'reader.translation_block_style';
   static const translationTypographyKey = 'reader.translation_typography.v1';
@@ -95,6 +100,7 @@ class ReaderPreferences {
   final String themeId;
   final CustomThemeConfig customTheme;
   final String uiFontId;
+  final double uiFontScale;
   final List<CustomFontEntry> customFonts;
   final TranslationBlockStyle translationBlockStyle;
   final TranslationTypographyConfig translationTypography;
@@ -127,6 +133,10 @@ class ReaderPreferences {
   final LookupMenuConfig lookupMenus;
 
   factory ReaderPreferences.fromSettingsMap(Map<String, String> map) {
+    final uiFontScale = (double.tryParse(map[uiFontScaleKey] ?? '') ??
+            defaultUiFontScale)
+        .clamp(minUiFontScale, maxUiFontScale)
+        .toDouble();
     final fontSize = (double.tryParse(map[fontSizeKey] ?? '') ?? 18.0)
         .clamp(16.0, 40.0)
         .toDouble();
@@ -160,6 +170,7 @@ class ReaderPreferences {
         map[uiFontKey],
         fallback: AppFontCatalog.systemId,
       ),
+      uiFontScale: uiFontScale,
       customFonts: CustomFontEntry.decodeList(map[customFontsKey]),
       translationBlockStyle: TranslationBlockStyle.fromId(
         map[translationBlockStyleKey],
@@ -204,6 +215,7 @@ class ReaderPreferences {
     String? themeId,
     CustomThemeConfig? customTheme,
     String? uiFontId,
+    double? uiFontScale,
     List<CustomFontEntry>? customFonts,
     TranslationBlockStyle? translationBlockStyle,
     TranslationTypographyConfig? translationTypography,
@@ -239,6 +251,9 @@ class ReaderPreferences {
       themeId: themeId == null ? this.themeId : normalizeThemeId(themeId),
       customTheme: customTheme ?? this.customTheme,
       uiFontId: uiFontId ?? this.uiFontId,
+      uiFontScale: (uiFontScale ?? this.uiFontScale)
+          .clamp(minUiFontScale, maxUiFontScale)
+          .toDouble(),
       customFonts: customFonts ?? this.customFonts,
       translationBlockStyle:
           translationBlockStyle ?? this.translationBlockStyle,
@@ -291,6 +306,7 @@ class ReaderPreferences {
         other.themeId == themeId &&
         other.customTheme == customTheme &&
         other.uiFontId == uiFontId &&
+        other.uiFontScale == uiFontScale &&
         listEquals(other.customFonts, customFonts) &&
         other.translationBlockStyle == translationBlockStyle &&
         other.translationTypography == translationTypography &&
@@ -328,6 +344,7 @@ class ReaderPreferences {
         themeId,
         customTheme,
         uiFontId,
+        uiFontScale,
         Object.hashAll(customFonts),
         translationBlockStyle,
         translationTypography,

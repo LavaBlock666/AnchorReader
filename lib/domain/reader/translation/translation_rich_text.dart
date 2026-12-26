@@ -904,11 +904,13 @@ List<SentenceInterleaveItem>? resolveSentenceInterleaveItems({
   List<GlossaryTerm> activeTerms = const <GlossaryTerm>[],
   int maxTermsPerChunk = SentenceSplitter.defaultSafeTermsPerChunk,
   List<EpubInline>? sourceInlines,
+  bool preserveInlineFormatTags = true,
 }) {
   final fixedOccs = activeTerms.isEmpty
       ? const <({int start, int end, String termId})>[]
       : fixedTermOccurrencesForText(sourceText, activeTerms);
-  final styleSpans = (sourceInlines != null &&
+  final styleSpans = (preserveInlineFormatTags &&
+          sourceInlines != null &&
           sourceInlines.isNotEmpty &&
           sourceInlines.map((r) => r.text).join() == sourceText)
       ? buildStyleSpansFromInlines(sourceInlines)
@@ -1228,6 +1230,7 @@ class TranslationRenderCache {
     List<GlossaryTerm> activeTerms = const <GlossaryTerm>[],
     int maxTermsPerChunk = SentenceSplitter.defaultSafeTermsPerChunk,
     List<EpubInline>? sourceInlines,
+    bool preserveInlineFormatTags = true,
     int glossaryVersion = 0,
   }) {
     final targetsSig = sentenceTargets == null
@@ -1235,7 +1238,7 @@ class TranslationRenderCache {
         : '${sentenceTargets.length}:${sentenceTargets.join('\u0001').hashCode}';
     final inlinesSig = sourceInlines == null ? 0 : identityHashCode(sourceInlines);
     final key =
-        '$blockKey|$streaming|${mergeMode.id}|$maxTermsPerChunk|$inlinesSig|$glossaryVersion|${sourceText.hashCode}|${fullTranslation.hashCode}|$targetsSig';
+        '$blockKey|$streaming|${mergeMode.id}|$maxTermsPerChunk|$preserveInlineFormatTags|$inlinesSig|$glossaryVersion|${sourceText.hashCode}|${fullTranslation.hashCode}|$targetsSig';
     if (_interleaveCache.containsKey(key)) {
       final hit = _interleaveCache.remove(key);
       _interleaveCache[key] = hit;
@@ -1250,6 +1253,7 @@ class TranslationRenderCache {
       activeTerms: activeTerms,
       maxTermsPerChunk: maxTermsPerChunk,
       sourceInlines: sourceInlines,
+      preserveInlineFormatTags: preserveInlineFormatTags,
     );
     _interleaveCache[key] = computed;
     while (_interleaveCache.length > maxInterleaveEntries) {

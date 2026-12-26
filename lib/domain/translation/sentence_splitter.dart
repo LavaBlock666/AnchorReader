@@ -75,6 +75,17 @@ class SentenceSplitter {
   static int effectiveSafeTermLimit(int maxTermsPerSentence) =>
       math.min(defaultSafeTermsPerChunk, math.max(1, maxTermsPerSentence));
 
+  /// Splits [text] into individual fine-grained sentences without merging,
+  /// intended for strict N-sentence sliding context counting.
+  static List<SentenceSlice> splitFineSentences(String text) {
+    if (text.trim().isEmpty) return const <SentenceSlice>[];
+    return split(
+      text,
+      mergeMode: SentenceMergeMode.fine,
+      minFragmentChars: 0,
+    );
+  }
+
   static const List<String> _abbreviations = <String>[
     'mr.',
     'mrs.',

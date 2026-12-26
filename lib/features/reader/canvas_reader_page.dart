@@ -163,6 +163,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _advancedMode = false;
   bool _translationDebugButton = false;
   bool _settingsSheetOpen = false;
+  VoidCallback? _settingsSheetSetState;
   ModelRuntimeConfig _modelRuntimeConfig = ModelRuntimeConfig.defaults;
   bool _paragraphRepairEnabled = false;
   int _paragraphRepairMergedCount = 0;
@@ -192,6 +193,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   String _themeId = defaultThemeId;
   CustomThemeConfig _customTheme = CustomThemeConfig.defaults;
   String _uiFontId = AppFontCatalog.systemId;
+  double _uiFontScale = ReaderPreferences.defaultUiFontScale;
   List<CustomFontEntry> _customFonts = const <CustomFontEntry>[];
   AnchorColors? _cachedReaderColors;
   String? _cachedReaderUiFontFamily;
@@ -391,6 +393,24 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           prefs.themeId != _themeId || prefs.customTheme != _customTheme;
       final fontChanged = prefs.uiFontId != _uiFontId ||
           !listEquals(prefs.customFonts, _customFonts);
+      final uiFontScaleChanged = prefs.uiFontScale != _uiFontScale;
+      final fontSizeChanged = prefs.fontSize != _fontSize;
+      final typographyChanged = prefs.typography != _typography;
+      final flowChanged = prefs.verticalScroll != _verticalScroll;
+      final keepTogetherChanged =
+          prefs.keepTranslationTogether != _keepTogether;
+      final volumePagingChanged = prefs.volumePaging != _volumePaging;
+      final edgePagingChanged = prefs.edgePaging != _edgePaging;
+      final edgeLeftNextChanged = prefs.edgeLeftNext != _edgeLeftNext;
+      final toolbarHideChanged = prefs.toolbarHideSeconds != _toolbarHideSeconds;
+      final quickLookupChanged = prefs.quickLookup != _quickLookup;
+      final brightnessChanged = prefs.brightness != _brightness;
+      final translationModeChanged = prefs.translationMode != _translationMode;
+      final hideTranslationsChanged =
+          prefs.hideTranslations != _hideTranslations;
+      final doubleTapChanged = prefs.doubleTapAction != _doubleTapAction;
+      final queueSizeChanged =
+          prefs.translationQueueSize != _translationQueueSize;
       final trFontOrItalicChanged =
           prefs.translationTypography.fontId != _translationTypography.fontId ||
               prefs.translationTypography.italicMode !=
@@ -411,6 +431,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   _translationOptions.sentenceMergeMode);
       if (!themeChanged &&
           !fontChanged &&
+          !uiFontScaleChanged &&
+          !fontSizeChanged &&
+          !typographyChanged &&
+          !flowChanged &&
+          !keepTogetherChanged &&
+          !volumePagingChanged &&
+          !edgePagingChanged &&
+          !edgeLeftNextChanged &&
+          !toolbarHideChanged &&
+          !quickLookupChanged &&
+          !brightnessChanged &&
+          !translationModeChanged &&
+          !hideTranslationsChanged &&
+          !doubleTapChanged &&
+          !queueSizeChanged &&
           prefs.translationBlockStyle == _translationBlockStyle &&
           prefs.translationTypography == _translationTypography &&
           !statusChanged &&
@@ -438,11 +473,33 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           prefs.translationTypography.inheritSourceFormat,
         );
       }
+      final bodyFontMetaChanged =
+          prefs.typography.fontId != _typography.fontId ||
+              prefs.typography.fontWeight != _typography.fontWeight;
+      if (flowChanged) {
+        _pendingLocator = _settingsAnchorLocator ?? _captureLocator();
+        _pendingScrollOriginFraction = 0.0;
+      }
       setState(() {
         _themeId = prefs.themeId;
         _customTheme = prefs.customTheme;
         _uiFontId = prefs.uiFontId;
+        _uiFontScale = prefs.uiFontScale;
         _customFonts = prefs.customFonts;
+        _fontSize = prefs.fontSize;
+        _typography = prefs.typography;
+        _verticalScroll = prefs.verticalScroll;
+        _keepTogether = prefs.keepTranslationTogether;
+        _volumePaging = prefs.volumePaging;
+        _edgePaging = prefs.edgePaging;
+        _edgeLeftNext = prefs.edgeLeftNext;
+        _toolbarHideSeconds = prefs.toolbarHideSeconds;
+        _quickLookup = prefs.quickLookup;
+        _brightness = prefs.brightness;
+        _translationMode = prefs.translationMode;
+        _hideTranslations = prefs.hideTranslations;
+        _doubleTapAction = prefs.doubleTapAction;
+        _translationQueueSize = prefs.translationQueueSize;
         _translationBlockStyle = prefs.translationBlockStyle;
         _translationTypography = prefs.translationTypography;
         _statusBarMode = prefs.statusBarMode;
@@ -456,17 +513,61 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _modelRuntimeConfig = prefs.modelRuntimeConfig;
         _translationOptions = prefs.translationOptions;
         _lookupMenus = prefs.lookupMenus;
-        if ((interleaveChanged || fontChanged || trFontOrItalicChanged) &&
+        if ((interleaveChanged ||
+                fontChanged ||
+                fontSizeChanged ||
+                typographyChanged ||
+                keepTogetherChanged ||
+                hideTranslationsChanged ||
+                flowChanged ||
+                trFontOrItalicChanged) &&
             !_verticalScroll) {
           _pagingRevision = -1;
         }
       });
+      if (bodyFontMetaChanged) {
+        _scheduleSelectionBarRefresh();
+      }
       if (themeChanged) {
         _syncPersistentHighlights();
       }
       if (statusChanged) {
         _applySystemUiMode();
       }
+      if (volumePagingChanged || flowChanged) {
+        _syncVolumeKeys();
+      }
+      if (toolbarHideChanged) {
+        _resetToolbarTimer();
+      }
+      if (brightnessChanged) {
+        if (prefs.brightness < 0) {
+          unawaited(_restoreBrightness());
+        } else {
+          unawaited(_setBrightness(prefs.brightness));
+        }
+      }
+      if (queueSizeChanged || runtimeChanged) {
+        _pruneDistantTranslationTasks();
+        if (_translationMode && !_isAutoTranslationSuppressed) {
+          _scheduleQueueRefill();
+        }
+      }
+      if (typographyChanged &&
+          prefs.typography.hyphenation &&
+          _hyphenator == null) {
+        _ensureHyphenatorLoaded();
+      }
+      if (translationModeChanged) {
+        _pruneDistantTranslationTasks();
+        if (!_translationMode) {
+          _cancelAutoBusyIndicators();
+          widget.translationService.cancelPending(abortActive: false);
+        } else if (!_isAutoTranslationSuppressed) {
+          _scheduleQueueRefill();
+        }
+      }
+      _settingsSheetSetState?.call();
     });
     _highlightsSub = widget.annotationRepository
         ?.watchHighlightsForBook(widget.book.id)
@@ -1486,6 +1587,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       displayTextFor: _displayTextForBlock,
       boldFontWeight: _typography.effectiveBoldFontWeight,
       boldFontVariations: _typography.effectiveBoldFontVariations,
+      translationHorizontalOverhead:
+          _translationTypography.pagedHorizontalOverhead,
+      translationVerticalOverhead:
+          _translationTypography.pagedVerticalOverhead,
     );
   }
 
@@ -3041,9 +3146,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final chapter = doc.chapters[chapterIndex];
     final collectedReversed = <ContextSentenceEntry>[];
     var scannedBlocks = 0;
+    final maxScanBlocks = math.max(6, maxSentences * 2);
 
     for (var idx = blockIndex - 1;
-        idx >= 0 && collectedReversed.length < maxSentences && scannedBlocks < 3;
+        idx >= 0 &&
+            collectedReversed.length < maxSentences &&
+            scannedBlocks < maxScanBlocks;
         idx--) {
       final prevBlock = chapter.blocks[idx];
       if (!isAutoTranslatableBlock(prevBlock)) continue;
@@ -3051,29 +3159,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (sourceText.isEmpty) continue;
       scannedBlocks++;
 
-      final safeTermCap = SentenceSplitter.effectiveSafeTermLimit(
-        _translationOptions.maxTermsPerSentence,
-      );
-      final fixedOccs = fixedTermOccurrencesForText(sourceText, _bookGlossaryTerms);
-      final styleSpans = (_translationOptions.preserveInlineFormatTags &&
-              prevBlock.inlines.isNotEmpty &&
-              prevBlock.inlines.map((r) => r.text).join() == sourceText)
-          ? buildStyleSpansFromInlines(prevBlock.inlines)
-          : const <({int start, int end, bool italic, bool bold})>[];
-      final slices = SentenceSplitter.split(
-        sourceText,
-        mergeMode: _translationOptions.sentenceMergeMode,
-        fixedTermOccurrences: fixedOccs,
-        maxTermsPerChunk: safeTermCap,
-        styleSpans: styleSpans,
-      );
+      final slices = SentenceSplitter.splitFineSentences(sourceText);
 
-      if (slices.length > 1) {
+      if (slices.isNotEmpty) {
         for (var s = slices.length - 1;
             s >= 0 && collectedReversed.length < maxSentences;
             s--) {
+          final sentence = slices[s].text.trim();
+          if (sentence.isEmpty) continue;
           collectedReversed.add(
-            ContextSentenceEntry(source: slices[s].text),
+            ContextSentenceEntry(source: sentence),
           );
         }
       } else {
@@ -4077,10 +4172,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _streamingProgress.clear();
     widget.translationService.cancelPending(abortActive: false);
     final locator = _settingsAnchorLocator ?? _captureLocator();
+    _settingsAnchorLocator = null;
     _pendingLocator = locator;
-    _pendingScrollOriginFraction =
-        _settingsAnchorLocator != null ? _settingsScrollOriginFraction() : 0.0;
-    _chapterIndex = locator.chapter;
+    _pendingScrollOriginFraction = 0.0;
+    final doc = _doc;
+    _chapterIndex = (doc != null && doc.chapters.isNotEmpty)
+        ? locator.chapter.clamp(0, doc.chapters.length - 1)
+        : locator.chapter;
     _activeScrollBookmarkTarget.value = null;
     setState(() {
       _closeHighlightMenu(notify: false);
@@ -4933,6 +5031,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         _quickLookup = prefs.quickLookup;
         _customTheme = prefs.customTheme;
         _uiFontId = prefs.uiFontId;
+        _uiFontScale = prefs.uiFontScale;
         _customFonts = prefs.customFonts;
         _translationBlockStyle = prefs.translationBlockStyle;
         _statusBarMode = prefs.statusBarMode;
@@ -5499,6 +5598,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         showDragHandle: true,
         builder: (context) => StatefulBuilder(
           builder: (context, setSheetState) {
+            _settingsSheetSetState = () => setSheetState(() {});
             return SizedBox(
               height: MediaQuery.sizeOf(context).height * _settingsSheetHeightRatio,
               child: SafeArea(
@@ -5513,7 +5613,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                       child: ListView(
                         padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
                         children: [
-                          if (settingsSection == 0)
+                          if (settingsSection == 0) ...[
                             ReaderReadingSettingsSection(
                               themeId: _themeId,
                               onThemeChanged: (id) async {
@@ -5533,6 +5633,25 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                 });
                                 setSheetState(() {});
                                 await widget.repository.setUiFontId(fontId);
+                              },
+                              uiFontScale: _uiFontScale,
+                              onUiFontScaleChanged: (scale) async {
+                                setState(() => _uiFontScale = scale);
+                                setSheetState(() {});
+                                await widget.repository.setUiFontScale(scale);
+                              },
+                              translationFontId: _translationTypography.fontId,
+                              onTranslationFontIdChanged: (fontId) async {
+                                final next = _translationTypography.copyWith(
+                                  fontId: fontId,
+                                );
+                                setState(() {
+                                  _translationTypography = next;
+                                  if (!_verticalScroll) _pagingRevision = -1;
+                                });
+                                setSheetState(() {});
+                                await widget.repository
+                                    .setTranslationTypography(next);
                               },
                               customFonts: _customFonts,
                               onManageCustomFonts: widget.customFontService == null
@@ -5679,6 +5798,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                     .setDefaultHighlightColor(color);
                               },
                             ),
+                            SettingsResetFooterButton(
+                              sectionTitle: '阅读',
+                              description:
+                                  '将主题、字体与字号、界面字体大小、亮度、信息栏、高亮默认色及翻页操作恢复默认；保留已导入字体与自定义主题配色。',
+                              onResetConfirmed: () async {
+                                await widget.repository.resetReadingSettings();
+                                setSheetState(() {});
+                              },
+                            ),
+                          ],
                           if (settingsSection == 1) ...[
                             TypographyControls(
                               settings: _typography,
@@ -5694,6 +5823,73 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                 await widget.repository
                                     .setKeepTranslationTogether(value);
                               },
+                            ),
+                            const SizedBox(height: 8),
+                            ReaderTranslationStyleSection(
+                              translationBlockStyle: _translationBlockStyle,
+                              onTranslationBlockStyleChanged: (style) async {
+                                setState(() => _translationBlockStyle = style);
+                                setSheetState(() {});
+                                await widget.repository
+                                    .setTranslationBlockStyle(style);
+                              },
+                              translationTypography: _translationTypography,
+                              onTranslationTypographyChanged: (config) async {
+                                final layoutChanged =
+                                    config.fontId !=
+                                            _translationTypography.fontId ||
+                                        config.italicMode !=
+                                            _translationTypography.italicMode;
+                                setState(() {
+                                  _translationTypography = config;
+                                  if (layoutChanged && !_verticalScroll) {
+                                    _pagingRevision = -1;
+                                  }
+                                });
+                                setSheetState(() {});
+                                widget.translationService
+                                    .updateInheritSourceFormat(
+                                      config.inheritSourceFormat,
+                                    );
+                                await widget.repository
+                                    .setTranslationTypography(config);
+                              },
+                              translationOptions: _translationOptions,
+                              onTranslationOptionsChanged: (options) async {
+                                final interleaveChanged =
+                                    options.sentenceInterleaveDisplay !=
+                                            _translationOptions
+                                                .sentenceInterleaveDisplay ||
+                                        (options.sentenceInterleaveDisplay &&
+                                            options.sentenceMergeMode !=
+                                                _translationOptions
+                                                    .sentenceMergeMode);
+                                setState(() => _translationOptions = options);
+                                setSheetState(() {});
+                                widget.translationService
+                                    .updateOptionsConfig(options);
+                                await widget.repository
+                                    .setTranslationOptions(options);
+                                if (interleaveChanged && !_verticalScroll) {
+                                  final doc = _doc;
+                                  if (doc != null && mounted) {
+                                    await _repaginateCurrentChapter(
+                                      doc,
+                                      Theme.of(this.context),
+                                    );
+                                  }
+                                }
+                              },
+                              bodyFontSize: _fontSize,
+                              bodyFontFamily: _readerFontFamily,
+                              bodyFontId: _typography.fontId,
+                              uiFontId: _uiFontId,
+                              customFonts: _customFonts,
+                              bodyIndentEm: _typography.firstLineIndentMode ==
+                                      FirstLineIndentMode.custom
+                                  ? _typography.firstLineIndentEm
+                                  : _typography.firstLineIndentFallbackEm,
+                              advancedMode: _advancedMode,
                             ),
                             if (_advancedMode) ...[
                               const SettingsSectionHeader('高级排版修复（仅本书）'),
@@ -5760,9 +5956,20 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                   },
                                 ),
                             ],
+                            SettingsResetFooterButton(
+                              sectionTitle: '排版',
+                              description:
+                                  '将段落与页面布局、译文样式与斜体设置、按句展开及句内格式保留恢复默认；保留字体选择（位于「阅读」）。',
+                              onResetConfirmed: () async {
+                                await widget.repository
+                                    .resetTypographySettings();
+                                setSheetState(() {});
+                              },
+                            ),
                           ],
-                          if (settingsSection == 2)
+                          if (settingsSection == 2) ...[
                             ReaderTranslationSettingsSection(
+                              showDisplayAndFormat: false,
                               advancedMode: _advancedMode,
                               translationMode: _translationMode,
                               onTranslationModeChanged: (_) {
@@ -5794,6 +6001,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                     .applyModelPerformancePreset(preset);
                                 _pruneDistantTranslationTasks();
                                 if (_translationMode) _scheduleQueueRefill();
+                              },
+                              modelRuntimeConfig: _modelRuntimeConfig,
+                              onModelRuntimeConfigChanged: (next) async {
+                                setState(() => _modelRuntimeConfig = next);
+                                setSheetState(() {});
+                                widget.translationService
+                                    .updateRuntimeConfig(next);
+                                await widget.repository
+                                    .setModelRuntimeConfig(next);
                               },
                               hideTranslations: _hideTranslations,
                               onHideTranslationsChanged: (value) async {
@@ -5943,6 +6159,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                 }
                               },
                             ),
+                            SettingsResetFooterButton(
+                              sectionTitle: '翻译',
+                              description:
+                                  '将翻译队列、段落合并策略、译风、采样温度、上下文与模型温控参数恢复默认；保留本地模型、术语库、世界书、自定义模板及排版选项。',
+                              onResetConfirmed: () async {
+                                await widget.repository
+                                    .resetTranslationSettings();
+                                setSheetState(() {});
+                              },
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -5954,6 +6181,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         ),
       ));
     } finally {
+      _settingsSheetSetState = null;
       _settingsSheetOpen = false;
       _syncAutoTranslationPause();
       if (_verticalScroll) {
@@ -7446,7 +7674,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 left: hMargins.left,
                 right: hMargins.right,
               ),
-              child: ScrollablePositionedList.builder(
+              child: MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: TextScaler.noScaling,
+                ),
+                child: ScrollablePositionedList.builder(
                 itemCount: _totalBlocks + 1,
                 addSemanticIndexes: false,
                 initialScrollIndex: jump ?? 0,
@@ -7492,6 +7724,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   ),
                 );
               },
+            ),
             ),
             ),
           );
@@ -8595,8 +8828,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   Widget _buildPaged(EpubDocument doc, ThemeData theme) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final leftMargin = _typography.marginLeft;
-        final rightMargin = _typography.marginRight;
+        final hMargins = _effectiveHorizontalMargins(constraints.maxWidth);
+        final leftMargin = hMargins.left;
+        final rightMargin = hMargins.right;
         final width = constraints.maxWidth - leftMargin - rightMargin;
         final topInset = _pagedTopInset(context);
         final bottomInset = _pagedBottomInset(context);
@@ -8608,10 +8842,17 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           width.round(),
           height.round(),
           _keepTogether,
+          _hideTranslations,
+          _translationMode,
+          _uiFontId,
+          _customFonts.length,
+          _glossaryVersion,
           _typography.hashCode,
           _translationTypography.hashCode,
           _translationOptions.sentenceInterleaveDisplay,
           _translationOptions.sentenceMergeMode,
+          _translationOptions.maxTermsPerSentence,
+          _translationOptions.preserveInlineFormatTags,
           _typography.hyphenation && _hyphenator != null,
           doc.chapters.length,
           identityHashCode(_scrollProgressIndex),
@@ -8625,24 +8866,35 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           _charsPerPage = 1200;
           _prefetching.clear();
           final pending = _pendingLocator;
-          if (pending != null && pending.chapter == _chapterIndex) {
+          if (pending != null && doc.chapters.isNotEmpty) {
+            final targetChapter =
+                pending.chapter.clamp(0, doc.chapters.length - 1);
+            _chapterIndex = targetChapter;
+            final normalizedPending = pending.copyWith(chapter: targetChapter);
             final tailCut = _scrollProgressIndex?.trailingHeaderCarryoverStart(
               doc,
               _chapterIndex,
               _chapterStart,
             );
             if (tailCut != null &&
-                pending.block >= tailCut &&
+                normalizedPending.block >= tailCut &&
                 _chapterIndex + 1 < doc.chapters.length) {
               _chapterIndex += 1;
               _ensureChapter(doc, theme, _chapterIndex);
               _pageIndex = 0;
             } else {
-              _pageIndex = _pageForLocator(pending);
+              final pages = _ensureChapter(doc, theme, _chapterIndex);
+              final maxPage =
+                  (pages == null || pages.isEmpty) ? 0 : pages.length - 1;
+              _pageIndex =
+                  _pageForLocator(normalizedPending).clamp(0, maxPage);
             }
             _pendingLocator = null;
           } else {
-            _ensureChapter(doc, theme, _chapterIndex);
+            final pages = _ensureChapter(doc, theme, _chapterIndex);
+            final maxPage =
+                (pages == null || pages.isEmpty) ? 0 : pages.length - 1;
+            _pageIndex = _pageIndex.clamp(0, maxPage);
           }
           _bookIndex = _globalIndex(_chapterIndex, _pageIndex);
           _createPageController(_bookIndex.clamp(0, _totalPages - 1));
@@ -8663,7 +8915,10 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             ),
           );
         } else {
-          _ensureChapter(doc, theme, _chapterIndex);
+          final pages = _ensureChapter(doc, theme, _chapterIndex);
+          final maxPage =
+              (pages == null || pages.isEmpty) ? 0 : pages.length - 1;
+          _pageIndex = _pageIndex.clamp(0, maxPage);
         }
         _currentChapterCount = _pageCache[_chapterIndex]?.length ?? 0;
         if (_totalPages <= 0) {
@@ -8693,7 +8948,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             }
             return false;
           },
-          child: PageView.builder(
+      child: MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.noScaling,
+        ),
+        child: PageView.builder(
           key: ValueKey(_pagingEpoch),
           controller: _pageController,
           itemCount: _totalPages,
@@ -8779,6 +9038,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             );
           },
           ),
+        ),
         );
       },
     );
@@ -9355,9 +9615,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       sentenceTranslations: sentenceTranslations,
       carryoverTranslations: carryoverTranslations,
       activeTerms: _bookGlossaryTerms,
-      textScaler: mounted
-          ? MediaQuery.textScalerOf(context)
-          : TextScaler.noScaling,
+      maxTermsPerChunk: SentenceSplitter.effectiveSafeTermLimit(
+        _translationOptions.maxTermsPerSentence,
+      ),
+      preserveInlineFormatTags: _translationOptions.preserveInlineFormatTags,
+      textScaler: TextScaler.noScaling,
     );
   }
 

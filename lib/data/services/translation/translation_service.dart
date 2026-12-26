@@ -577,11 +577,30 @@ class TranslationService {
         : 0;
     ContextSentenceEntry projectContext(ContextSentenceEntry entry) =>
         ContextSentenceEntry(source: entry.source);
+    void appendFineContextSentences(
+      List<ContextSentenceEntry> target,
+      String rawSource,
+    ) {
+      final trimmed = rawSource.trim();
+      if (trimmed.isEmpty) return;
+      final fine = SentenceSplitter.splitFineSentences(trimmed);
+      if (fine.isEmpty) {
+        target.add(ContextSentenceEntry(source: trimmed));
+        return;
+      }
+      for (final slice in fine) {
+        final s = slice.text.trim();
+        if (s.isNotEmpty) {
+          target.add(ContextSentenceEntry(source: s));
+        }
+      }
+    }
     final rawBlockSeed =
         precedingContextProvider?.call() ?? precedingContext;
-    final projectedSeed = [
-      for (final c in rawBlockSeed) projectContext(c),
-    ];
+    final projectedSeed = <ContextSentenceEntry>[];
+    for (final c in rawBlockSeed) {
+      appendFineContextSentences(projectedSeed, c.source);
+    }
     final blockSeedLimited = maxCtx > 0 && projectedSeed.length > maxCtx
         ? projectedSeed.sublist(projectedSeed.length - maxCtx)
         : projectedSeed;
@@ -723,16 +742,13 @@ class TranslationService {
     final plan = sentencePlans[sentenceIndex];
     final combinedPrior = <ContextSentenceEntry>[
       ...blockSeedLimited,
-      for (var j = 0; j < sentenceIndex; j++)
-        if (j < existingSentenceTargets.length &&
-            existingSentenceTargets[j].trim().isNotEmpty)
-          projectContext(
-            ContextSentenceEntry(
-              source: sentences[j].text,
-              target: existingSentenceTargets[j],
-            ),
-          ),
     ];
+    for (var j = 0; j < sentenceIndex; j++) {
+      if (j < existingSentenceTargets.length &&
+          existingSentenceTargets[j].trim().isNotEmpty) {
+        appendFineContextSentences(combinedPrior, sentences[j].text);
+      }
+    }
     final isQuoteContinuation =
         plan.quotePosition == QuoteContinuationPosition.middleInside ||
         plan.quotePosition == QuoteContinuationPosition.closesOpened;
@@ -1079,12 +1095,32 @@ class TranslationService {
         : 0;
     ContextSentenceEntry projectContext(ContextSentenceEntry entry) =>
         ContextSentenceEntry(source: entry.source);
+    void appendFineContextSentences(
+      List<ContextSentenceEntry> target,
+      String rawSource,
+    ) {
+      final trimmed = rawSource.trim();
+      if (trimmed.isEmpty) return;
+      final fine = SentenceSplitter.splitFineSentences(trimmed);
+      if (fine.isEmpty) {
+        target.add(ContextSentenceEntry(source: trimmed));
+        return;
+      }
+      for (final slice in fine) {
+        final s = slice.text.trim();
+        if (s.isNotEmpty) {
+          target.add(ContextSentenceEntry(source: s));
+        }
+      }
+    }
     final resolvedPreceding =
         precedingContextProvider?.call() ?? precedingContext;
-    final rollingContext = <ContextSentenceEntry>[
-      if (maxCtx > 0)
-        for (final c in resolvedPreceding) projectContext(c),
-    ];
+    final rollingContext = <ContextSentenceEntry>[];
+    if (maxCtx > 0) {
+      for (final c in resolvedPreceding) {
+        appendFineContextSentences(rollingContext, c.source);
+      }
+    }
     List<ContextSentenceEntry> currentContextSlice() {
       if (maxCtx <= 0 || rollingContext.isEmpty) {
         return const <ContextSentenceEntry>[];
@@ -1350,27 +1386,7 @@ class TranslationService {
               ) ??
               const <String>[];
           if (maxCtx > 0) {
-            if (decodedSents.length == sentences.length) {
-              for (var sIdx = 0; sIdx < sentences.length; sIdx++) {
-                rollingContext.add(
-                  projectContext(
-                    ContextSentenceEntry(
-                      source: sentences[sIdx].text,
-                      target: decodedSents[sIdx],
-                    ),
-                  ),
-                );
-              }
-            } else {
-              rollingContext.add(
-                projectContext(
-                  ContextSentenceEntry(
-                    source: source,
-                    target: cached.targetText,
-                  ),
-                ),
-              );
-            }
+            appendFineContextSentences(rollingContext, source);
           }
           results.add(
             TranslationBlockResult(
@@ -1690,7 +1706,7 @@ class TranslationService {
           quotePrevEntry = null;
         }
         if (maxCtx > 0) {
-          rollingContext.add(ctxEntry);
+          appendFineContextSentences(rollingContext, plan.slice.text);
         }
 
         if (onSentenceProgress != null) {

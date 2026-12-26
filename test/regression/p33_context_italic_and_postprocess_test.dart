@@ -270,6 +270,7 @@ void main() {
             body: StatefulBuilder(
               builder: (context, setState) => SingleChildScrollView(
                 child: ReaderTranslationSettingsSection(
+                  showDisplayAndFormat: true,
                   advancedMode: true,
                   translationMode: true,
                   onTranslationModeChanged: (_) {},
@@ -291,11 +292,12 @@ void main() {
 
       expect(find.text('滑动上下文'), findsOneWidget);
       expect(find.text('原文 + 译文'), findsNothing);
-      expect(find.textContaining('对照样张：'), findsOneWidget);
+      expect(find.textContaining('译文预览：'), findsOneWidget);
+      expect(find.textContaining('对照样张：'), findsNothing);
       expect(find.text('加粗衬线译文正体'), findsNothing);
 
-      await tester.ensureVisible(find.text('字体区别'));
-      await tester.tap(find.text('字体区别'));
+      await tester.ensureVisible(find.text('译文斜体样式以字体区别'));
+      await tester.tap(find.text('译文斜体样式以字体区别'));
       await tester.pumpAndSettle();
       expect(find.text('加粗衬线译文正体'), findsOneWidget);
       expect(find.textContaining('衬线译文正体字重：'), findsNothing);

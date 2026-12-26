@@ -346,14 +346,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('排版'));
       await tester.pumpAndSettle();
-      expect(find.text('正文字体'), findsAtLeastNWidgets(1));
+      expect(find.text('对齐方式'), findsOneWidget);
 
       // Switch back to 书架 then back to 设置 -> 排版 stays active (kept alive).
       await tester.tap(find.byIcon(Icons.library_books_outlined).first);
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.settings_outlined));
       await tester.pumpAndSettle();
-      expect(find.text('正文字体'), findsAtLeastNWidgets(1));
+      expect(find.text('对齐方式'), findsOneWidget);
     } finally {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();

@@ -935,6 +935,7 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               child: ReaderTranslationSettingsSection(
+                showDisplayAndFormat: true,
                 translationMode: true,
                 onTranslationModeChanged: (_) {},
                 hideTranslations: false,

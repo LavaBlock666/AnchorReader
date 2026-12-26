@@ -21,6 +21,7 @@ import 'package:anchor_reader/domain/glossary/glossary_term.dart';
 import 'package:anchor_reader/domain/glossary/glossary_view_filter.dart';
 import 'package:anchor_reader/domain/glossary/glossary_xlsx_codec.dart';
 import 'package:anchor_reader/domain/reader/typography/font_config.dart';
+import 'package:anchor_reader/domain/reader/translation/translation_block_style.dart';
 import 'package:anchor_reader/domain/reader/translation/translation_typography.dart';
 import 'package:anchor_reader/domain/reader/typography/typography_settings.dart';
 import 'package:anchor_reader/domain/translation/post_replace_rules.dart';
@@ -172,7 +173,7 @@ void main() {
       expect(service.effectivePreserveInlineFormatTags, isTrue);
     });
 
-    testWidgets('ReaderTranslationSettingsSection nests 句内局部格式保留 and 译文斜体样式 under 继承原文样式', (tester) async {
+    testWidgets('ReaderTranslationStyleSection nests 句内局部格式保留 and advanced italic switch under 继承原文样式', (tester) async {
       var typo = TranslationTypographyConfig.defaults;
       var opts = TranslationOptionsConfig.defaults;
 
@@ -182,13 +183,10 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               child: StatefulBuilder(
-                builder: (context, setState) => ReaderTranslationSettingsSection(
-                  translationMode: false,
-                  onTranslationModeChanged: (_) {},
-                  hideTranslations: false,
-                  onHideTranslationsChanged: (_) {},
-                  doubleTapAction: 'translate',
-                  onDoubleTapActionChanged: (_) {},
+                builder: (context, setState) => ReaderTranslationStyleSection(
+                  advancedMode: true,
+                  translationBlockStyle: TranslationBlockStyle.quote,
+                  onTranslationBlockStyleChanged: (_) {},
                   translationTypography: typo,
                   onTranslationTypographyChanged: (next) =>
                       setState(() => typo = next),
@@ -203,11 +201,10 @@ void main() {
       );
 
       expect(find.text('句内局部格式保留'), findsOneWidget);
-      expect(find.text('译文斜体样式'), findsOneWidget);
-      expect(find.text('字体区别'), findsOneWidget);
+      expect(find.text('译文斜体样式以字体区别'), findsOneWidget);
 
-      await tester.ensureVisible(find.text('字体区别'));
-      await tester.tap(find.text('字体区别'));
+      await tester.ensureVisible(find.text('译文斜体样式以字体区别'));
+      await tester.tap(find.text('译文斜体样式以字体区别'));
       await tester.pumpAndSettle();
       expect(typo.italicMode, TranslationItalicMode.fontSwitch);
 
@@ -216,7 +213,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(typo.inheritSourceFormat, isFalse);
       expect(find.text('句内局部格式保留'), findsNothing);
-      expect(find.text('译文斜体样式'), findsNothing);
+      expect(find.text('译文斜体样式以字体区别'), findsNothing);
     });
   });
 

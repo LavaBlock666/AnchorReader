@@ -14,7 +14,7 @@
 | `Collections` | `id` | 合集名、创建/更新时间 |
 | `Books` | `id` | `fileSha256` 唯一索引、`title`、`author`、`filePath`、`coverPath`、`collectionId`（`SET NULL`） |
 | `ReadingProgress` | `bookId` | `cfi`、`cfiEnd`、`progress`、`chapterTitle`（级联删除） |
-| `AppSettings` | `key` | 键值配置表（如 `reader.default_highlight_color`、`reader.translation_debug_button`、运行参数 JSON 等） |
+| `AppSettings` | `key` | 键值配置表（如 `reader.ui_font_scale`、`reader.default_highlight_color`、`reader.translation_debug_button`、运行参数 JSON 等） |
 | `GlossaryTerms` | `id` | `bookId`/`collectionId`（级联）、`source`、`target`、`type`、`mode`（`fixed`/`guidance`）、`groupName`、`note`、`priority`、`active`、`caseSensitive`、`attributes`（JSON 对象）、`sourceAliases`（JSON 数组） |
 | `TermVariants` | `id` | `termId`（级联）、`wrongText`、`hitCount`、`lastHitAt` |
 | `Translations` | `id` | `bookId`（级联）、`sourceHash`、`sourceText`、`targetText`、`sentenceTargets`（JSON）、`glossaryFingerprint`、`promptVersion`、`modelId`、`status`、`userEdited` |
@@ -72,7 +72,7 @@
 ### 3.1 默认 Prompt 拼装顺序（`promptVersion = 'p0.2-v5'`）
 无默认 system prompt，全部作为单条 user message 发送：
 1. `【背景信息】`（世界书 ≤ `1000` 字符，固定放最顶部以复用 KV Prefix Cache）
-2. `前文参考：`（滑动上下文已统一为**仅原文** `sourceOnly` / 关闭 `off`，默认 2 句，可调上限 **`6` 句 / `800` 字符**；`source_and_target` 旧配置自动迁移为 `sourceOnly`）
+2. `前文参考：`（滑动上下文已统一为**仅原文** `sourceOnly` / 关闭 `off`，默认 2 句，可调上限 **`6` 句 / `800` 字符**；`source_and_target` 旧配置自动迁移为 `sourceOnly`；**严格按 `SentenceSplitter.splitFineSentences` 独立句计数**，确保合并长块不放大注入句数）
 3. `参考下面的翻译：`（`fixed` 固定术语）
 4. `参考译法（按语境灵活选择）：`（`guidance` 建议条目，`PromptBuilder.guidanceHeader`）
 5. `【待翻译文本】`
@@ -109,8 +109,10 @@
   - `sakura`：Sakura 专用 `system` + `user` 与 `<think>` 剥离。
 - **上下文窗口**：`ModelRuntimeConfig.contextChoices` 扩展至 `[1024, 2048, 3072, 4096, 8192]`。
 
-### 3.6 译文排版非缓存配置与翻译缓存指纹
+### 3.6 译文排版非缓存配置、界面字体缩放与分栏重置契约
 - **非缓存显示选项**：`TranslationTypographyConfig.serifUprightBold`（默认 `true` = 字重 `600`，`false` = `400`，仅在「字体区别」+ 衬线译文字体时生效）、`sentenceInterleaveDisplay`、`retranslateSingleSentence`、`temperature` 均**不进入**翻译缓存键。
+- **界面字体缩放（`reader.ui_font_scale`）**：范围 `0.85–1.25`（步长 `0.05`，默认 `1.00`），通过 `MaterialApp.builder` 全局 `TextScaler.linear(uiFontScale)` 生效；阅读器滚动与翻页正文化布强制隔离为 `TextScaler.noScaling`，避免影响书籍排版与分页几何。
+- **分栏「恢复默认」资产保护契约**：`BookRepository.resetReadingSettings()` / `resetTypographySettings()` / `resetTranslationSettings()` 仅原子重置所属页签的全部字段——保留已导入字体列表（`customFonts`）、自定义主题配色（`customTheme`）、本地 GGUF 模型、术语库、世界书、自定义 Prompt 模板（`customPromptTemplate` / `modelPromptTemplates` / `modelFamilyOverrides`）及译文缓存；跨页签字段（如「阅读」中的字体选择与「排版」中的 `sentenceInterleaveDisplay` / `retranslateSingleSentence` / `preserveInlineFormatTags`）互不覆盖。
 - **缓存键组成**：`TranslationCacheKey` 综合 `bookId`、`sourceHash`、`glossaryFingerprint`、`promptVersion`、`modelId`、`styleId`。  
   `blockFingerprintRaw` 包含 `split`、`merge`、`splitAlgo: 'dp_v2'`、`safeTerms`（启用分句时）、`tags`、`worldbook`、`preferences`、`template`、`ctxEnabled`、`ctxMode`、`ctxN`、`ctxSeed`、`invertItalicMask` / `invertBoldMask` / `coupledBoldToItalicMask`（若有）、各句 `prompt.fingerprint`（含 `inlineTagWire: 'corner_v2'` 当句含标记时）。
 

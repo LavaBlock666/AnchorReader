@@ -272,15 +272,19 @@ void main() {
         expect(tester.takeException(), isNull, reason: 'overflow on tab $tab');
       }
 
-      // Ensure ghost disabled switch is not rendered in Tab 1 (排版).
+      // Ensure 句内局部格式保留 lives in Tab 1 (排版) under 继承原文样式, not Tab 2 (翻译).
       await tester.tap(find.text('排版').first);
       await tester.pumpAndSettle();
-      expect(find.text('句内局部格式保留'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.text('句内局部格式保留'),
+        300,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.text('句内局部格式保留'), findsOneWidget);
 
-      // Ensure real switch exists in Tab 2 (翻译).
       await tester.tap(find.text('翻译').first);
       await tester.pumpAndSettle();
-      expect(find.text('句内局部格式保留'), findsOneWidget);
+      expect(find.text('句内局部格式保留'), findsNothing);
 
       // 3. TranslationDebugLogPage (empty guard + populated expanded card)
       await tester.pumpWidget(

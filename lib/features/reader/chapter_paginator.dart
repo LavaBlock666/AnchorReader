@@ -103,6 +103,8 @@ class ChapterPaginator {
     Map<int, List<String>> sentenceTranslations = const <int, List<String>>{},
     Map<int, String> carryoverTranslations = const <int, String>{},
     List<GlossaryTerm> activeTerms = const <GlossaryTerm>[],
+    int maxTermsPerChunk = SentenceSplitter.defaultSafeTermsPerChunk,
+    bool preserveInlineFormatTags = true,
     TextScaler textScaler = TextScaler.noScaling,
   }) {
     if (width <= 40 || height <= 40) {
@@ -1031,7 +1033,9 @@ class ChapterPaginator {
               sentenceTargets: sentenceTranslations[index],
               mergeMode: sentenceMergeMode,
               activeTerms: activeTerms,
-              sourceInlines: block.inlines,
+              maxTermsPerChunk: maxTermsPerChunk,
+              sourceInlines: preserveInlineFormatTags ? block.inlines : null,
+              preserveInlineFormatTags: preserveInlineFormatTags,
             )
           : null;
 

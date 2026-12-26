@@ -541,6 +541,7 @@ void main() {
           home: Scaffold(
             body: SingleChildScrollView(
               child: ReaderTranslationSettingsSection(
+                showDisplayAndFormat: true,
                 translationMode: true,
                 onTranslationModeChanged: (_) {},
                 hideTranslations: false,
@@ -559,7 +560,8 @@ void main() {
       );
 
       expect(find.text('模式与范围'), findsOneWidget);
-      expect(find.text('显示与格式'), findsOneWidget);
+      expect(find.text('译文样式'), findsOneWidget);
+      expect(find.text('段落合并策略'), findsOneWidget);
       expect(find.text('术语与世界书'), findsOneWidget);
       expect(find.text('模型与温控'), findsOneWidget);
       expect(find.text('译风预设'), findsOneWidget);

@@ -90,7 +90,8 @@ flowchart TB
 | `lib/features/reader/` | `canvas_reader_page.dart`、`chapter_paginator.dart`、`book_search_drawer.dart`、`paragraph_editor_page.dart`、`selection_action_bar.dart`、`image_preview_page.dart` |
 | `lib/features/glossary/` | `glossary_page.dart`（术语库/世界书/译文替换三合一）、`glossary_term_editor_dialog.dart`、`glossary_settings_page.dart`、`worldbook_tab_panel.dart`、`post_replace_tab_panel.dart`、`translation_preferences_tab_panel.dart`（高级模式「自定义附加要求」复用） |
 | `lib/features/favorites/` | `word_favorites_page.dart`、`unified_notes_view.dart`、`word_detail_page.dart`、`word_note_page.dart`、`lookup_menu_settings_page.dart` |
-| `lib/features/settings/` | `settings_page.dart`（4 分栏：**阅读 / 排版 / 翻译 / 高级**，延迟挂载淡入动画 + 翻译渐进式分层）、`reader_settings_widgets.dart`、`typography_controls.dart`、`font_picker_widgets.dart`、`prompt_template_editor_page.dart`、`translation_debug_log_page.dart`、`lookup_token_rules_editor_page.dart`、`custom_theme_editor_page.dart` |
+| `lib/features/settings/` | `settings_page.dart`（4 分栏：**阅读 / 排版 / 翻译 / 高级**，前 3 栏与书内设置完全同步，底部统一带二次确认「恢复默认」）、`reader_settings_widgets.dart`（含统一 3 级字体与界面字体大小控件、`ReaderTranslationStyleSection`、`SettingsResetFooterButton`）、`typography_controls.dart`、`font_picker_widgets.dart`、`prompt_template_editor_page.dart`、`translation_debug_log_page.dart`、`lookup_token_rules_editor_page.dart`、`custom_theme_editor_page.dart` |
+| `android/app/src/main/res/` | 极简扁平几何应用图标（开卷书页 + 船锚负空间融合，`#FAF7F2` / `#1E3A4C` / `#C47A3A`）：遗留 `mipmap-{mdpi..xxxhdpi}/ic_launcher.png` 与自适应 `mipmap-anydpi-v26/ic_launcher.xml` + `ic_launcher_foreground.png` + `values/ic_launcher_background.xml` |
 | `lib/features/translation/` | `translation_sheet.dart`（译文块详情与单句重译弹层） |
 
 ---

@@ -154,15 +154,17 @@ void main() {
       expect(find.text('翻译'), findsOneWidget);
       expect(find.text('高级'), findsOneWidget);
 
-      // Tab 0 (阅读): theme, UI font, default highlight color; lazy-skips unvisited tabs.
+      // Tab 0 (阅读): theme, all 3 font pickers + UI font scale, default highlight color.
       expect(find.text('界面字体'), findsOneWidget);
+      expect(find.textContaining('界面字体大小：100%'), findsOneWidget);
+      expect(find.text('正文字体'), findsOneWidget);
+      expect(find.text('译文字体'), findsOneWidget);
       expect(find.text('默认高亮颜色'), findsOneWidget);
-      expect(find.text('正文字体'), findsNothing);
 
-      // Tab 1 (排版): body font, hyphenation, translation typography/italic.
+      // Tab 1 (排版): layout controls, hyphenation, merged translation style preview.
       await tester.tap(find.text('排版'));
       await tester.pumpAndSettle();
-      expect(find.text('正文字体'), findsAtLeastNWidgets(1));
+      expect(find.text('正文字体'), findsNothing);
       await tester.scrollUntilVisible(
         find.text('英文连字符'),
         300,
@@ -175,11 +177,13 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('译文样式'), findsOneWidget);
+      expect(find.textContaining('对照样张：'), findsNothing);
 
-      // Tab 2 (翻译): profile presets, model runtime, local model (advanced-gated budget/context hidden by default).
+      // Tab 2 (翻译): profile presets, merge strategy, model runtime, local model.
       await tester.tap(find.text('翻译'));
       await tester.pumpAndSettle();
       expect(find.text('译风预设'), findsOneWidget);
+      expect(find.text('段落合并策略'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('模型与温控'),
         300,

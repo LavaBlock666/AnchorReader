@@ -190,6 +190,12 @@ final activeUiFontFamilyProvider = Provider<String?>((ref) {
   return AppFontCatalog.resolveUiFontFamily(prefs.uiFontId, prefs.customFonts);
 });
 
+final activeUiFontScaleProvider = Provider<double>((ref) {
+  final fallback = ref.watch(initialReaderPreferencesProvider);
+  final prefs = ref.watch(readerPreferencesProvider).asData?.value ?? fallback;
+  return prefs.uiFontScale;
+});
+
 final unifiedNotesProvider = StreamProvider<List<UnifiedNote>>((ref) {
   return ref.watch(noteRepositoryProvider).watchAll();
 });

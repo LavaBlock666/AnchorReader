@@ -598,6 +598,7 @@ body.copyright_page_epub header + p::first-letter { font-size: inherit; font-wei
                     onChanged: (next) => latestTypography = next,
                   ),
                   ReaderTranslationSettingsSection(
+                    showDisplayAndFormat: true,
                     translationMode: true,
                     onTranslationModeChanged: (_) {},
                     hideTranslations: false,
@@ -616,7 +617,7 @@ body.copyright_page_epub header + p::first-letter { font-size: inherit; font-wei
       );
 
       expect(find.text('章首首字母样式'), findsOneWidget);
-      expect(find.text('显示与格式'), findsOneWidget);
+      expect(find.text('译文样式'), findsOneWidget);
       expect(find.text('模式与范围'), findsOneWidget);
       expect(find.text('继承原文样式'), findsOneWidget);
       expect(find.text('译文术语高亮'), findsOneWidget);

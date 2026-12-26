@@ -19,8 +19,6 @@ import '../../domain/notes/unified_note.dart';
 import '../../domain/reader/typography/font_config.dart';
 import '../../domain/reader/interaction/lookup_menu.dart';
 import '../../domain/reader/typography/reader_preferences.dart';
-import '../../domain/reader/translation/translation_block_style.dart';
-import '../../domain/reader/translation/translation_typography.dart';
 import '../../domain/reader/typography/typography_settings.dart';
 import '../../domain/theme/app_theme_config.dart';
 import '../../domain/translation/model_profile.dart';
@@ -456,13 +454,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
       children: [
         ReaderReadingSettingsSection(
-          showBodyFontControls: false,
+          showBodyFontControls: true,
           themeId: prefs.themeId,
           onThemeChanged: repo.setThemeId,
           customTheme: prefs.customTheme,
           onEditCustomTheme: () => _openCustomThemeEditor(prefs),
           uiFontId: prefs.uiFontId,
           onUiFontChanged: repo.setUiFontId,
+          uiFontScale: prefs.uiFontScale,
+          onUiFontScaleChanged: repo.setUiFontScale,
+          translationFontId: prefs.translationTypography.fontId,
+          onTranslationFontIdChanged: (fontId) => repo.setTranslationTypography(
+            prefs.translationTypography.copyWith(fontId: fontId),
+          ),
           customFonts: prefs.customFonts,
           onManageCustomFonts: () => showCustomFontManagerDialog(
             context,
@@ -499,6 +503,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
           defaultHighlightColor: prefs.defaultHighlightColor,
           onDefaultHighlightColorChanged: repo.setDefaultHighlightColor,
         ),
+        SettingsResetFooterButton(
+          sectionTitle: '阅读',
+          description: '将主题、字体与字号、界面字体大小、亮度、信息栏、高亮默认色及翻页操作恢复默认；保留已导入字体与自定义主题配色。',
+          onResetConfirmed: repo.resetReadingSettings,
+        ),
       ],
     );
   }
@@ -517,19 +526,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
       children: [
-        ReaderBodyFontSection(
-          showHeader: true,
-          uiFontId: prefs.uiFontId,
-          typography: prefs.typography,
-          onTypographyChanged: repo.setTypography,
-          fontSize: prefs.fontSize,
-          onFontSizeChanged: repo.setFontSize,
-          customFonts: prefs.customFonts,
-          onManageCustomFonts: () => showCustomFontManagerDialog(
-            context,
-            customFontService: ref.read(customFontServiceProvider),
-          ),
-        ),
         TypographyControls(
           settings: prefs.typography,
           verticalScroll: prefs.verticalScroll,
@@ -538,21 +534,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
           onKeepTranslationTogetherChanged: repo.setKeepTranslationTogether,
         ),
         const SizedBox(height: 8),
-        _TranslationTypographyCardSection(
+        ReaderTranslationStyleSection(
           translationBlockStyle: prefs.translationBlockStyle,
           onTranslationBlockStyleChanged: repo.setTranslationBlockStyle,
           translationTypography: prefs.translationTypography,
           onTranslationTypographyChanged: repo.setTranslationTypography,
+          translationOptions: prefs.translationOptions,
+          onTranslationOptionsChanged: repo.setTranslationOptions,
           bodyFontSize: prefs.fontSize,
           bodyFontFamily: bodyFontFamily,
           bodyFontId: prefs.typography.fontId,
           uiFontId: prefs.uiFontId,
           customFonts: prefs.customFonts,
           bodyIndentEm: bodyIndentEm,
-          onManageCustomFonts: () => showCustomFontManagerDialog(
-            context,
-            customFontService: ref.read(customFontServiceProvider),
-          ),
+          advancedMode: prefs.advancedMode,
+        ),
+        SettingsResetFooterButton(
+          sectionTitle: '排版',
+          description: '将段落与页面布局、译文样式与斜体设置、按句展开及句内格式保留恢复默认；保留字体选择（位于「阅读」）。',
+          onResetConfirmed: repo.resetTypographySettings,
         ),
       ],
     );
@@ -571,54 +571,31 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
           onTranslationModeChanged: repo.setGlobalTranslationMode,
           translationQueueSize: prefs.translationQueueSize,
           onTranslationQueueSizeChanged: repo.setTranslationQueueSize,
+          performancePreset: prefs.modelRuntimeConfig.preset,
+          onPerformancePresetChanged: repo.applyModelPerformancePreset,
+          modelRuntimeConfig: prefs.modelRuntimeConfig,
+          onModelRuntimeConfigChanged: repo.setModelRuntimeConfig,
           hideTranslations: prefs.hideTranslations,
           onHideTranslationsChanged: repo.setHideTranslations,
           doubleTapAction: prefs.doubleTapAction,
           onDoubleTapActionChanged: repo.setDoubleTapAction,
-          translationBlockStyle: prefs.translationBlockStyle,
-          onTranslationBlockStyleChanged: repo.setTranslationBlockStyle,
-          translationTypography: prefs.translationTypography,
-          onTranslationTypographyChanged: repo.setTranslationTypography,
           translationOptions: prefs.translationOptions,
           activeModelKey: _activeModelKey,
           onTranslationOptionsChanged: repo.setTranslationOptions,
-          bodyFontSize: prefs.fontSize,
-          bodyFontFamily: AppFontCatalog.resolveBodyFontFamily(
-            prefs.typography.fontId,
-            prefs.uiFontId,
-            prefs.customFonts,
-          ),
-          bodyFontId: prefs.typography.fontId,
-          uiFontId: prefs.uiFontId,
-          customFonts: prefs.customFonts,
-          onManageCustomFonts: () => showCustomFontManagerDialog(
-            context,
-            customFontService: ref.read(customFontServiceProvider),
-          ),
-          bodyIndentEm:
-              prefs.typography.firstLineIndentMode == FirstLineIndentMode.custom
-                  ? prefs.typography.firstLineIndentEm
-                  : prefs.typography.firstLineIndentFallbackEm,
         ),
         const SizedBox(height: 12),
-        Align(
-          alignment: Alignment.centerRight,
-          child: IconButton(
-            tooltip: '刷新模型状态',
-            onPressed: _refresh,
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-        ),
-        _ModelRuntimeSection(
+        _ModelLifecycleSection(
           config: prefs.modelRuntimeConfig,
-          advancedMode: prefs.advancedMode,
-          onChanged: (next) => repo.setModelRuntimeConfig(next),
-          onPresetSelected: (preset) =>
-              repo.applyModelPerformancePreset(preset),
+          onChanged: repo.setModelRuntimeConfig,
         ),
         const SizedBox(height: 16),
         _Section(
           title: '本地模型',
+          headerAction: IconButton(
+            tooltip: '刷新模型状态',
+            onPressed: _refresh,
+            icon: const Icon(Icons.refresh_rounded, size: 20),
+          ),
           children: [
             ValueListenableBuilder<LlamaEngineStatus>(
               valueListenable:
@@ -861,28 +838,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
             ),
           ],
         ),
-        if (prefs.advancedMode) ...[
-          const SizedBox(height: 16),
-          _Section(
-            title: '注入预算（硬限制）',
-            children: [
-              const _KeyValueRow('世界书上限', '≤ 1000 字符'),
-              _KeyValueRow(
-                '滑动上下文',
-                prefs.translationOptions.slidingContextEnabled
-                    ? '仅原文 · ≤ 800 字符（${prefs.translationOptions.slidingContextSentences} 句）'
-                    : '已关闭',
-              ),
-              _KeyValueRow(
-                '单句术语上限',
-                '≤ ${prefs.translationOptions.maxTermsPerSentence} 条（内置默认）',
-              ),
-              const _KeyValueRow('单条术语', '≤ 220 字符'),
-              const SizedBox(height: 8),
-              const Text('按需注入世界书、匹配术语与前文参考；世界书固定置于提示词顶部以复用本地 KV Prefix Cache。'),
-            ],
-          ),
-        ],
+        SettingsResetFooterButton(
+          sectionTitle: '翻译',
+          description: '将翻译队列、段落合并策略、译风、采样温度、上下文与模型温控参数恢复默认；保留本地模型、术语库、世界书、自定义模板及排版选项。',
+          onResetConfirmed: repo.resetTranslationSettings,
+        ),
       ],
     );
   }
@@ -1234,66 +1194,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   }
 }
 
-/// 排版分栏内的「译文排版与斜体区别」复用卡片，直接委托 [ReaderTranslationSettingsSection]
-/// 里的样式/字体/斜体控件以避免重复逻辑。
-class _TranslationTypographyCardSection extends StatelessWidget {
-  const _TranslationTypographyCardSection({
-    required this.translationBlockStyle,
-    required this.onTranslationBlockStyleChanged,
-    required this.translationTypography,
-    required this.onTranslationTypographyChanged,
-    required this.bodyFontSize,
-    required this.bodyFontFamily,
-    required this.bodyFontId,
-    required this.uiFontId,
-    required this.customFonts,
-    required this.bodyIndentEm,
-    required this.onManageCustomFonts,
-  });
-
-  final TranslationBlockStyle translationBlockStyle;
-  final ValueChanged<TranslationBlockStyle> onTranslationBlockStyleChanged;
-  final TranslationTypographyConfig translationTypography;
-  final ValueChanged<TranslationTypographyConfig> onTranslationTypographyChanged;
-  final double bodyFontSize;
-  final String? bodyFontFamily;
-  final String bodyFontId;
-  final String uiFontId;
-  final List<CustomFontEntry> customFonts;
-  final double bodyIndentEm;
-  final VoidCallback onManageCustomFonts;
-
-  @override
-  Widget build(BuildContext context) {
-    return ReaderTranslationSettingsSection(
-      showModeAndRange: false,
-      showDisplayAndFormat: true,
-      translationMode: false,
-      onTranslationModeChanged: (_) {},
-      hideTranslations: false,
-      onHideTranslationsChanged: (_) {},
-      doubleTapAction: 'translate',
-      onDoubleTapActionChanged: (_) {},
-      translationBlockStyle: translationBlockStyle,
-      onTranslationBlockStyleChanged: onTranslationBlockStyleChanged,
-      translationTypography: translationTypography,
-      onTranslationTypographyChanged: onTranslationTypographyChanged,
-      bodyFontSize: bodyFontSize,
-      bodyFontFamily: bodyFontFamily,
-      bodyFontId: bodyFontId,
-      uiFontId: uiFontId,
-      customFonts: customFonts,
-      onManageCustomFonts: onManageCustomFonts,
-      bodyIndentEm: bodyIndentEm,
-    );
-  }
-}
-
 class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.children});
+  const _Section({
+    required this.title,
+    required this.children,
+    this.headerAction,
+  });
 
   final String title;
   final List<Widget> children;
+  final Widget? headerAction;
 
   @override
   Widget build(BuildContext context) {
@@ -1303,7 +1213,14 @@ class _Section extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+                ),
+                ?headerAction,
+              ],
+            ),
             const SizedBox(height: 12),
             ...children,
           ],
@@ -1342,102 +1259,20 @@ class _KeyValueRow extends StatelessWidget {
   }
 }
 
-class _ModelRuntimeSection extends StatelessWidget {
-  const _ModelRuntimeSection({
+class _ModelLifecycleSection extends StatelessWidget {
+  const _ModelLifecycleSection({
     required this.config,
-    required this.advancedMode,
     required this.onChanged,
-    required this.onPresetSelected,
   });
 
   final ModelRuntimeConfig config;
-  final bool advancedMode;
   final ValueChanged<ModelRuntimeConfig> onChanged;
-  final ValueChanged<TranslationPerformancePreset> onPresetSelected;
 
   @override
   Widget build(BuildContext context) {
-    final cfg = config;
-    final theme = Theme.of(context);
     return _Section(
-      title: '模型与温控',
+      title: '模型生命周期',
       children: [
-        Row(
-          children: [
-            const Text('性能档位'),
-            if (cfg.preset == TranslationPerformancePreset.custom) ...[
-              const SizedBox(width: 8),
-              Text(
-                '当前为自定义参数',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ],
-        ),
-        const SizedBox(height: 6),
-        CompactOptionRow<TranslationPerformancePreset>(
-          items: const [
-            CompactOptionItem(
-              value: TranslationPerformancePreset.powerSaver,
-              label: '低温省电',
-            ),
-            CompactOptionItem(
-              value: TranslationPerformancePreset.balanced,
-              label: '均衡',
-            ),
-            CompactOptionItem(
-              value: TranslationPerformancePreset.performance,
-              label: '性能优先',
-            ),
-          ],
-          selectedValue: cfg.preset,
-          onSelected: onPresetSelected,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          'Context：${cfg.contextSize} · FlashAttention：${cfg.effectiveFlashAttention ? '开' : '关'} · KV：${cfg.kvCacheQuantized ? 'Q8_0' : 'F16'}',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-        if (advancedMode) ...[
-          const Divider(height: 20),
-          const Text('上下文长度（Context Size）'),
-          const SizedBox(height: 6),
-          CompactOptionRow<int>(
-            items: [
-              for (final size in ModelRuntimeConfig.contextChoices)
-                CompactOptionItem(value: size, label: '$size'),
-            ],
-            selectedValue: cfg.contextSize,
-            onSelected: (size) => onChanged(
-              cfg.copyWith(
-                preset: TranslationPerformancePreset.custom,
-                contextSize: size,
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('实验性 Vulkan GPU 卸载'),
-            subtitle: const Text('仅部分驱动支持；高通等不兼容设备将自动回退 CPU'),
-            value: cfg.experimentalVulkanGpu,
-            onChanged: (v) =>
-                onChanged(cfg.copyWith(experimentalVulkanGpu: v)),
-          ),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('过热保护'),
-            subtitle: const Text('轻度升温加倍冷却，严重过热暂停自动预译（仍可手动翻译）'),
-            value: cfg.thermalProtection,
-            onChanged: (v) =>
-                onChanged(cfg.copyWith(thermalProtection: v)),
-          ),
-        ],
-        const Divider(height: 20),
         const Text('模型加载时机'),
         const SizedBox(height: 6),
         CompactOptionRow<ModelLoadPolicy>(
@@ -1445,8 +1280,8 @@ class _ModelRuntimeSection extends StatelessWidget {
             for (final p in ModelLoadPolicy.values)
               CompactOptionItem(value: p, label: p.label),
           ],
-          selectedValue: cfg.loadPolicy,
-          onSelected: (p) => onChanged(cfg.copyWith(loadPolicy: p)),
+          selectedValue: config.loadPolicy,
+          onSelected: (p) => onChanged(config.copyWith(loadPolicy: p)),
         ),
         const SizedBox(height: 12),
         const Text('退出阅读页内存策略'),
@@ -1456,8 +1291,8 @@ class _ModelRuntimeSection extends StatelessWidget {
             for (final p in ModelUnloadPolicy.values)
               CompactOptionItem(value: p, label: p.label),
           ],
-          selectedValue: cfg.unloadPolicy,
-          onSelected: (p) => onChanged(cfg.copyWith(unloadPolicy: p)),
+          selectedValue: config.unloadPolicy,
+          onSelected: (p) => onChanged(config.copyWith(unloadPolicy: p)),
         ),
       ],
     );

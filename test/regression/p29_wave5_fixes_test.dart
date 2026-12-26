@@ -124,6 +124,7 @@ void main() {
             body: SingleChildScrollView(
               child: StatefulBuilder(
                 builder: (context, setState) => ReaderTranslationSettingsSection(
+                  showDisplayAndFormat: true,
                   translationMode: false,
                   onTranslationModeChanged: (_) {},
                   hideTranslations: false,

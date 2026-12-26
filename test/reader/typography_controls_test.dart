@@ -98,19 +98,8 @@ void main() {
       expect(compact.firstLineIndentEm, 2.0);
       expect(chip('紧凑').selected, isTrue);
 
-      await tester.ensureVisible(find.text('恢复默认'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('恢复默认'));
-      await tester.pump();
-
-      expect(
-        committed.last,
-        TypographySettings.defaults.copyWith(
-          fontFamily: ReaderFontFamily.serif,
-          fontWeight: 600,
-        ),
-      );
-      expect(keepTogetherCommits, [true]);
+      // Reset moved out to the bottom SettingsResetFooterButton on each tab.
+      expect(find.text('恢复默认'), findsNothing);
     },
   );
 
