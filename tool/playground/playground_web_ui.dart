@@ -377,8 +377,8 @@ String buildPlaygroundHtml() {
         <label class="field">原文排除词（选填，用 | 或逗号分隔，命中整句跳过替换）
           <input id="postReplaceExcludes" type="text" placeholder="例如：human|man|woman" />
         </label>
-        <label class="field">替换规则（原词 =&gt; 替换词）
-          <textarea id="postReplaceRules" rows="4" placeholder="其他人 =&gt; 其他同伴&#10;每个人 =&gt; 每个成员"></textarea>
+        <label class="field">替换规则（支持 <code>|</code> 合并多词，如：<code>其他人|别人 =&gt; 其他同伴</code>）
+          <textarea id="postReplaceRules" rows="4" placeholder="其他人|别人 =&gt; 其他同伴&#10;每个人 =&gt; 每个成员"></textarea>
         </label>
       </div>
     </details>

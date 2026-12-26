@@ -127,5 +127,50 @@ void main() {
       expect(decoded.rules, hasLength(2));
       expect(decoded.excludeSourceWords, ['human', 'man']);
     });
+
+    test('supports multi-source | syntax and SubjectReplacePack with explicit override', () {
+      const bundle = PostReplaceBundle(
+        book: PostReplaceScopeData(
+          subjectPack: SubjectReplacePack(
+            enabled: true,
+            noun: '狐',
+            classifier: '只',
+            disabledKeys: SubjectReplacePack.defaultDisabledKeys,
+          ),
+          rules: [
+            // Multi-source rule overrides pack's `别人` with custom wording.
+            PostReplaceRule(id: 'm1', from: '外人|别人', to: '异族'),
+          ],
+          excludeSourceWords: defaultHumanExcludeSourceWords,
+        ),
+      );
+
+      final out = applyPostReplaceRules(
+        translated: '其他人与外人、还有别人走了；每个人、没有人、所有人，而人们沉默。',
+        sourceText: 'The others and strangers walked; each, nobody, everyone, people.',
+        bundle: bundle,
+      );
+      // `people` is disabled by default -> wait, excludeSourceWords contains `people`!
+      expect(
+        out,
+        '其他人与外人、还有别人走了；每个人、没有人、所有人，而人们沉默。',
+      );
+
+      final outNoExclude = applyPostReplaceRules(
+        translated: '其他人与外人、还有别人走了；每个人、没有人、所有人，而人们沉默。',
+        sourceText: 'The others walked; each, nobody, everyone.',
+        bundle: bundle,
+      );
+      expect(
+        outNoExclude,
+        '其他狐与异族、还有异族走了；每只狐、没有狐、所有狐，而人们沉默。',
+      );
+
+      // JSON round-trip preserves subjectPack.
+      final rt = PostReplaceScopeData.decode(bundle.book.encode());
+      expect(rt.subjectPack?.noun, '狐');
+      expect(rt.subjectPack?.effectiveClassifier, '只');
+      expect(rt.subjectPack?.enabled, isTrue);
+    });
   });
 }

@@ -37,7 +37,20 @@ class PostReplaceRule {
   final PostReplaceScope scope;
   final int updatedAt;
 
-  bool get isSingleCharFrom => from.trim().characters.length == 1;
+  bool get isSingleCharFrom =>
+      fromTokens.any((token) => token.characters.length == 1);
+
+  /// Expands multi-source `|` syntax (e.g. `其他人|别人` -> `['其他人', '别人']`).
+  List<String> get fromTokens {
+    final out = <String>[];
+    final seen = <String>{};
+    for (final part in from.split(RegExp(r'[|｜]'))) {
+      final clean = part.trim();
+      if (clean.isEmpty) continue;
+      if (seen.add(clean)) out.add(clean);
+    }
+    return out;
+  }
 
   PostReplaceRule copyWith({
     String? id,
@@ -114,18 +127,169 @@ class PostReplaceRule {
   }
 }
 
+const List<String> defaultHumanExcludeSourceWords = <String>[
+  'human',
+  'humans',
+  'man',
+  'woman',
+  'person',
+  'people',
+];
+
+class SubjectReplaceSubItem {
+  const SubjectReplaceSubItem({
+    required this.key,
+    required this.label,
+    required this.from,
+    required this.to,
+    required this.enabled,
+  });
+
+  final String key;
+  final String label;
+  final String from;
+  final String to;
+  final bool enabled;
+}
+
+/// Collapsible high-level replacement pack that maps generic Chinese human
+/// references to a book's chosen subject noun + classifier without forcing
+/// readers to type 6 separate rules manually.
+class SubjectReplacePack {
+  const SubjectReplacePack({
+    this.enabled = false,
+    this.noun = '',
+    this.classifier = '个',
+    this.disabledKeys = defaultDisabledKeys,
+  });
+
+  static const List<String> defaultDisabledKeys = <String>['people'];
+  static const SubjectReplacePack empty = SubjectReplacePack();
+
+  final bool enabled;
+  final String noun;
+  final String classifier;
+  final List<String> disabledKeys;
+
+  bool get isConfigured => noun.trim().isNotEmpty;
+  bool get isActive => enabled && isConfigured;
+
+  String get effectiveClassifier =>
+      classifier.trim().isEmpty ? '个' : classifier.trim();
+
+  List<SubjectReplaceSubItem> expandItems() {
+    final targetNoun = noun.trim();
+    if (targetNoun.isEmpty) return const <SubjectReplaceSubItem>[];
+    final cls = effectiveClassifier;
+    final disabled = disabledKeys.toSet();
+    return <SubjectReplaceSubItem>[
+      SubjectReplaceSubItem(
+        key: 'others',
+        label: '其他人|别人 → 其他$targetNoun',
+        from: '其他人|别人',
+        to: '其他$targetNoun',
+        enabled: !disabled.contains('others'),
+      ),
+      SubjectReplaceSubItem(
+        key: 'you_each',
+        label: '你们每个人 → 你们',
+        from: '你们每个人',
+        to: '你们',
+        enabled: !disabled.contains('you_each'),
+      ),
+      SubjectReplaceSubItem(
+        key: 'each',
+        label: '每个人 → 每$cls$targetNoun',
+        from: '每个人',
+        to: '每$cls$targetNoun',
+        enabled: !disabled.contains('each'),
+      ),
+      SubjectReplaceSubItem(
+        key: 'nobody',
+        label: '没有人 → 没有$targetNoun',
+        from: '没有人',
+        to: '没有$targetNoun',
+        enabled: !disabled.contains('nobody'),
+      ),
+      SubjectReplaceSubItem(
+        key: 'everyone',
+        label: '所有人 → 所有$targetNoun',
+        from: '所有人',
+        to: '所有$targetNoun',
+        enabled: !disabled.contains('everyone'),
+      ),
+      SubjectReplaceSubItem(
+        key: 'people',
+        label: '人们 → $targetNoun群',
+        from: '人们',
+        to: '$targetNoun群',
+        enabled: !disabled.contains('people'),
+      ),
+    ];
+  }
+
+  int get activeSubRuleCount => expandItems().where((i) => i.enabled).length;
+
+  SubjectReplacePack copyWith({
+    bool? enabled,
+    String? noun,
+    String? classifier,
+    List<String>? disabledKeys,
+  }) {
+    return SubjectReplacePack(
+      enabled: enabled ?? this.enabled,
+      noun: noun ?? this.noun,
+      classifier: classifier ?? this.classifier,
+      disabledKeys: disabledKeys ?? this.disabledKeys,
+    );
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'enabled': enabled,
+    'noun': noun,
+    'classifier': classifier,
+    'disabledKeys': disabledKeys,
+  };
+
+  static SubjectReplacePack? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final noun = (raw['noun'] as String?)?.trim() ?? '';
+    final enabled = raw['enabled'] == true;
+    final classifierRaw = (raw['classifier'] as String?)?.trim() ?? '';
+    final rawDisabled = raw['disabledKeys'];
+    final disabledKeys = rawDisabled is List
+        ? rawDisabled
+              .map((e) => '$e'.trim())
+              .where((e) => e.isNotEmpty)
+              .toList(growable: false)
+        : defaultDisabledKeys;
+    if (noun.isEmpty && !enabled) return null;
+    return SubjectReplacePack(
+      enabled: enabled,
+      noun: noun,
+      classifier: classifierRaw.isEmpty ? '个' : classifierRaw,
+      disabledKeys: List<String>.unmodifiable(disabledKeys),
+    );
+  }
+}
+
 class PostReplaceScopeData {
   const PostReplaceScopeData({
     this.rules = const <PostReplaceRule>[],
     this.excludeSourceWords = const <String>[],
+    this.subjectPack,
   });
 
   static const empty = PostReplaceScopeData();
 
   final List<PostReplaceRule> rules;
   final List<String> excludeSourceWords;
+  final SubjectReplacePack? subjectPack;
 
-  bool get isEmpty => rules.isEmpty && excludeSourceWords.isEmpty;
+  bool get isEmpty =>
+      rules.isEmpty &&
+      excludeSourceWords.isEmpty &&
+      (subjectPack == null || !subjectPack!.isConfigured);
 
   static List<String> parseExcludeWords(String raw) {
     if (raw.trim().isEmpty) return const <String>[];
@@ -144,16 +308,20 @@ class PostReplaceScopeData {
   PostReplaceScopeData copyWith({
     List<PostReplaceRule>? rules,
     List<String>? excludeSourceWords,
+    SubjectReplacePack? subjectPack,
+    bool clearSubjectPack = false,
   }) {
     return PostReplaceScopeData(
       rules: rules ?? this.rules,
       excludeSourceWords: excludeSourceWords ?? this.excludeSourceWords,
+      subjectPack: clearSubjectPack ? null : (subjectPack ?? this.subjectPack),
     );
   }
 
   Map<String, Object?> toJson() => <String, Object?>{
     'rules': [for (final r in rules) r.toJson()],
     'excludeSourceWords': excludeSourceWords,
+    if (subjectPack != null) 'subjectPack': subjectPack!.toJson(),
   };
 
   String encode() => jsonEncode(toJson());
@@ -187,9 +355,11 @@ class PostReplaceScopeData {
     } else if (rawExcludes is String) {
       excludes.addAll(parseExcludeWords(rawExcludes));
     }
+    final subjectPack = SubjectReplacePack.fromJson(raw['subjectPack']);
     return PostReplaceScopeData(
       rules: List<PostReplaceRule>.unmodifiable(rules),
       excludeSourceWords: List<String>.unmodifiable(excludes),
+      subjectPack: subjectPack,
     );
   }
 
@@ -220,9 +390,47 @@ class PostReplaceBundle {
 
   bool get isEmpty => collection.isEmpty && book.isEmpty;
 
-  /// Merges active rules (`collection` then `book` so book rules override
-  /// identical `from` keys), keeping only enabled non-empty entries sorted by
-  /// longest `from` first.
+  /// Expands active rules (`collection` subject pack -> `book` subject pack ->
+  /// `collection` explicit rules -> `book` explicit rules), splitting multi-source
+  /// `|` tokens into flat `(from, to)` pairs sorted longest-`from`-first.
+  List<({String from, String to})> composeActivePairs() {
+    final byFrom = <String, String>{};
+
+    void addSubjectPack(SubjectReplacePack? pack) {
+      if (pack == null || !pack.isActive) return;
+      for (final item in pack.expandItems()) {
+        if (!item.enabled) continue;
+        for (final token in item.from.split(RegExp(r'[|｜]'))) {
+          final clean = token.trim();
+          if (clean.isNotEmpty) byFrom[clean] = item.to;
+        }
+      }
+    }
+
+    void addExplicitRules(List<PostReplaceRule> rules) {
+      for (final rule in rules) {
+        for (final token in rule.fromTokens) {
+          if (rule.enabled) {
+            byFrom[token] = rule.to;
+          } else {
+            byFrom.remove(token);
+          }
+        }
+      }
+    }
+
+    addSubjectPack(collection.subjectPack);
+    addSubjectPack(book.subjectPack);
+    addExplicitRules(collection.rules);
+    addExplicitRules(book.rules);
+
+    final pairs = [
+      for (final e in byFrom.entries) (from: e.key, to: e.value),
+    ]..sort((a, b) => b.from.length.compareTo(a.from.length));
+    return pairs;
+  }
+
+  /// Backward-compatible view of active explicit rules (longest-first).
   List<PostReplaceRule> composeActiveRules() {
     final byFrom = <String, PostReplaceRule>{};
     for (final rule in collection.rules) {
@@ -315,8 +523,8 @@ String applyPostReplaceRules({
   required PostReplaceBundle bundle,
 }) {
   if (translated.isEmpty || bundle.isEmpty) return translated;
-  final activeRules = bundle.composeActiveRules();
-  if (activeRules.isEmpty) return translated;
+  final activePairs = bundle.composeActivePairs();
+  if (activePairs.isEmpty) return translated;
 
   final excludes = bundle.composeExcludeSourceWords();
   if (sourceMatchesExcludeWords(sourceText, excludes)) {
@@ -324,10 +532,10 @@ String applyPostReplaceRules({
   }
 
   final replaceMap = <String, String>{
-    for (final r in activeRules) r.from.trim(): r.to,
+    for (final pair in activePairs) pair.from: pair.to,
   };
   final pattern = RegExp(
-    activeRules.map((r) => RegExp.escape(r.from.trim())).join('|'),
+    activePairs.map((pair) => RegExp.escape(pair.from)).join('|'),
   );
 
   String replacePlain(String segment) {

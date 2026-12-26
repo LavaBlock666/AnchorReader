@@ -468,7 +468,7 @@ void main() {
       await tester.tap(find.byTooltip('新增译文替换'));
       await tester.pumpAndSettle();
       await tester.enterText(
-        find.widgetWithText(TextField, '原词（中文译文精确匹配）'),
+        find.widgetWithText(TextField, '原词（支持 | 合并多词）'),
         '其他人',
       );
       await tester.enterText(

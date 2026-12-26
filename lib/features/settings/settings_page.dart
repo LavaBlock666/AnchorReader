@@ -23,6 +23,7 @@ import '../../domain/reader/translation/translation_block_style.dart';
 import '../../domain/reader/translation/translation_typography.dart';
 import '../../domain/reader/typography/typography_settings.dart';
 import '../../domain/theme/app_theme_config.dart';
+import '../../domain/translation/model_profile.dart';
 import '../../domain/translation/model_runtime_config.dart';
 import '../favorites/lookup_menu_settings_page.dart';
 import 'custom_theme_editor_page.dart';
@@ -47,6 +48,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   static const List<String> _settingsTabs = <String>['阅读', '排版', '翻译', '高级'];
 
   Future<ModelStatus>? _status;
+  Future<List<LocalModelEntry>>? _localModels;
   Future<LookupTokenRulesStatus>? _tokenRulesStatus;
   Future<ThermalSnapshot>? _thermalStatus;
   Future<int>? _dictEntryCount;
@@ -103,6 +105,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
       _status = ref.read(modelManagerProvider).status();
       unawaited(_syncActiveModelKey(_status!));
     }
+    _localModels ??= ref.read(modelManagerProvider).listModels();
     _thermalStatus ??=
         ref.read(translationServiceProvider).readThermalStatus();
   }
@@ -167,6 +170,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
   void _refresh() {
     setState(() {
       _status = ref.read(modelManagerProvider).status();
+      _localModels = ref.read(modelManagerProvider).listModels();
       unawaited(_syncActiveModelKey(_status!));
       _tokenRulesStatus =
           ref.read(lookupTokenRulesStoreProvider).load(forceReload: true);
@@ -326,13 +330,65 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
       final file = await ref.read(modelManagerProvider).importModel();
       if (!mounted) return;
       if (file == null) return;
+      await ref.read(translationServiceProvider).notifyModelChanged();
+      if (!mounted) return;
       _refresh();
-      showAppToast(context, '模型已导入：${file.path}');
+      showAppToast(context, '模型已导入并切换：${ModelManager.modelKeyFromPath(file.path)}');
     } catch (error) {
       if (!mounted) return;
       showAppToast(context, '模型导入失败：$error');
     } finally {
       if (mounted) setState(() => _importing = false);
+    }
+  }
+
+  Future<void> _switchModel(LocalModelEntry entry) async {
+    if (entry.isActive || _togglingModel) return;
+    setState(() => _togglingModel = true);
+    try {
+      await ref.read(modelManagerProvider).selectModel(entry.file);
+      await ref.read(translationServiceProvider).notifyModelChanged();
+      if (!mounted) return;
+      _refresh();
+      showAppToast(context, '已切换至模型：${entry.key}');
+    } catch (error) {
+      if (!mounted) return;
+      showAppToast(context, '切换模型失败：$error');
+    } finally {
+      if (mounted) setState(() => _togglingModel = false);
+    }
+  }
+
+  Future<void> _deleteModel(LocalModelEntry entry) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除本地模型'),
+        content: Text('确定删除 ${entry.key}（${entry.sizeLabel}）吗？此操作不可撤销。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await ref.read(modelManagerProvider).deleteModel(entry.file);
+      if (entry.isActive) {
+        await ref.read(translationServiceProvider).notifyModelChanged();
+      }
+      if (!mounted) return;
+      _refresh();
+      showAppToast(context, '已删除模型：${entry.key}');
+    } catch (error) {
+      if (!mounted) return;
+      showAppToast(context, '删除模型失败：$error');
     }
   }
 
@@ -575,12 +631,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                     final isLoaded = engineStatus.state == LlamaEngineState.loaded;
                     final isLoading =
                         engineStatus.state == LlamaEngineState.loading;
+                    final activeFamilyOverride = prefs.translationOptions
+                        .familyOverrideForModel(_activeModelKey);
+                    final activeProfile = ModelProfile.resolve(
+                      modelKey: _activeModelKey,
+                      familyOverride: activeFamilyOverride,
+                    );
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const _KeyValueRow('模型', ModelManager.modelFileName),
-                        const _KeyValueRow('量化', 'Q8_0 · 1.78 GiB'),
-                        const _KeyValueRow('架构', 'hunyuan-dense · 32 层'),
+                        _KeyValueRow('当前模型', _activeModelKey),
+                        _KeyValueRow(
+                          '模型适配',
+                          activeFamilyOverride == null
+                              ? '${activeProfile.family.label}（自动）'
+                              : '${activeProfile.family.label}（手动）',
+                        ),
                         const _KeyValueRow(
                           '运行时',
                           'llamadart 0.23.1 / llama.cpp',
@@ -595,6 +661,91 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
                               : '未找到',
                         ),
                         _KeyValueRow('运行状态', engineStatus.displayLabel),
+                        FutureBuilder<List<LocalModelEntry>>(
+                          future: _localModels,
+                          builder: (context, listSnap) {
+                            final models = listSnap.data ?? const <LocalModelEntry>[];
+                            if (models.length <= 1) {
+                              return const SizedBox.shrink();
+                            }
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Divider(height: 20),
+                                Text(
+                                  '已发现本地模型（点击切换，按模型自动隔离译文缓存）',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                                const SizedBox(height: 6),
+                                for (final m in models)
+                                  ListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    leading: Icon(
+                                      m.isActive
+                                          ? Icons.radio_button_checked_rounded
+                                          : Icons.radio_button_off_rounded,
+                                      size: 20,
+                                      color: m.isActive
+                                          ? Theme.of(context).colorScheme.primary
+                                          : null,
+                                    ),
+                                    title: Text(
+                                      m.key,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    subtitle: Text(
+                                      '${m.sizeLabel} · ${m.detectedFamily.label}',
+                                      style: Theme.of(context).textTheme.bodySmall,
+                                    ),
+                                    onTap: m.isActive
+                                        ? null
+                                        : () => unawaited(_switchModel(m)),
+                                    trailing: m.isAppManaged && !m.isActive
+                                        ? IconButton(
+                                            tooltip: '删除模型',
+                                            icon: const Icon(
+                                              Icons.delete_outline_rounded,
+                                              size: 18,
+                                            ),
+                                            onPressed: () =>
+                                                unawaited(_deleteModel(m)),
+                                          )
+                                        : null,
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                        if (prefs.advancedMode) ...[
+                          const Divider(height: 20),
+                          const Text('模型家族适配（高级）'),
+                          const SizedBox(height: 6),
+                          CompactOptionRow<String>(
+                            items: const [
+                              CompactOptionItem(value: 'auto', label: '自动'),
+                              CompactOptionItem(value: 'hy_mt', label: 'Hy-MT3'),
+                              CompactOptionItem(
+                                value: 'general_chat',
+                                label: '通用指令',
+                              ),
+                              CompactOptionItem(value: 'sakura', label: 'Sakura'),
+                            ],
+                            selectedValue: activeFamilyOverride?.id ?? 'auto',
+                            onSelected: (val) => unawaited(
+                              repo.setTranslationOptions(
+                                prefs.translationOptions
+                                    .withFamilyOverrideForModel(
+                                      _activeModelKey,
+                                      val == 'auto'
+                                          ? null
+                                          : ModelFamily.tryFromId(val),
+                                    ),
+                              ),
+                            ),
+                          ),
+                        ],
                         FutureBuilder<ThermalSnapshot>(
                           future: _thermalStatus,
                           builder: (context, thermalSnap) {

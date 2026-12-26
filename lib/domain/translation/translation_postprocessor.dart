@@ -2,6 +2,7 @@ import '../glossary/glossary_term.dart';
 import '../glossary/punctuation_normalizer.dart';
 import '../glossary/term_type.dart';
 import 'inline_format_tags.dart';
+import 'model_profile.dart';
 import 'sentence_splitter.dart';
 import 'translation_result.dart';
 
@@ -60,8 +61,13 @@ class TranslationPostprocessor {
     bool invertItalic = false,
     QuoteContinuationPosition quotePosition = QuoteContinuationPosition.none,
     String sourceText = '',
+    bool stripThinking = false,
   }) {
-    var text = _clean(translated);
+    final preCleaned = stripThinkingBlocks(
+      translated,
+      stripUnclosed: stripThinking,
+    );
+    var text = _clean(preCleaned);
     final repairs = <TermRepair>[];
 
     final replacements = <({String wrong, String right, String termId})>[];

@@ -206,6 +206,26 @@ class PostReplaceRepository {
     await _saveScope(key, current.copyWith(excludeSourceWords: cleaned));
   }
 
+  Future<void> saveSubjectPack({
+    required PostReplaceScope scope,
+    required SubjectReplacePack? pack,
+    String? bookId,
+    String? collectionId,
+  }) async {
+    final key = _keyForScope(
+      scope,
+      bookId: bookId,
+      collectionId: collectionId,
+    );
+    if (key == null) return;
+    final current = await _loadScope(key, scope);
+    if (pack == null || (!pack.enabled && !pack.isConfigured)) {
+      await _saveScope(key, current.copyWith(clearSubjectPack: true));
+    } else {
+      await _saveScope(key, current.copyWith(subjectPack: pack));
+    }
+  }
+
   Future<void> deleteForBook(String bookId) async {
     final key = bookKey(bookId);
     await (_db.delete(_db.appSettings)..where((s) => s.key.equals(key))).go();

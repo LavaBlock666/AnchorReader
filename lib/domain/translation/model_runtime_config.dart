@@ -79,7 +79,7 @@ class ModelRuntimeConfig {
 
   static const minThreads = 2;
   static const maxThreads = 8;
-  static const contextChoices = <int>[1024, 2048, 3072, 4096];
+  static const contextChoices = <int>[1024, 2048, 3072, 4096, 8192];
   static const batchChoices = <int>[64, 128, 192, 256, 512];
   static const minCooldownMs = 0;
   static const maxCooldownMs = 1000;

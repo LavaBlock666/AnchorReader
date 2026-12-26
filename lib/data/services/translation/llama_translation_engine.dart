@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:llamadart/llamadart.dart';
 
+import '../../../domain/translation/model_profile.dart';
 import '../../../domain/translation/model_runtime_config.dart';
 
 enum LlamaEngineState {
@@ -270,6 +271,36 @@ class LlamaTranslationEngine {
         LlamaChatMessage.fromText(role: LlamaChatRole.user, text: user),
       ],
       temp: temp,
+    );
+    return res.text;
+  }
+
+  /// Profile-aware translation helper supporting single-turn `user`-only models
+  /// (Hy-MT3) as well as `system` + `user` chat models (Qwen/Gemma/Sakura).
+  Future<String> translateWithProfile({
+    required String user,
+    String system = '',
+    required ModelProfile profile,
+    double? tempOverride,
+  }) async {
+    final effectiveTemp = tempOverride ?? profile.defaultTemp;
+    if (system.trim().isEmpty && profile.family == ModelFamily.hyMt) {
+      return translate(user: user, temp: effectiveTemp);
+    }
+    final res = await generate(
+      messages: <LlamaChatMessage>[
+        if (system.trim().isNotEmpty)
+          LlamaChatMessage.fromText(
+            role: LlamaChatRole.system,
+            text: system.trim(),
+          ),
+        LlamaChatMessage.fromText(role: LlamaChatRole.user, text: user),
+      ],
+      temp: effectiveTemp,
+      topP: profile.topP,
+      topK: profile.topK,
+      penalty: profile.penalty,
+      stopSequences: profile.stopSequences,
     );
     return res.text;
   }

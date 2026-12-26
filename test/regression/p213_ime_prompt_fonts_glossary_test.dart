@@ -428,6 +428,12 @@ void main() {
           ),
         ],
         bookExcludeSourceWords: ['human', 'person'],
+        bookSubjectPack: SubjectReplacePack(
+          enabled: true,
+          noun: '狐',
+          classifier: '只',
+          disabledKeys: ['people'],
+        ),
       );
 
       final xlsxBytes = encodeGlossaryXlsx(terms, extras: extras);
@@ -464,6 +470,9 @@ void main() {
       expect(parsed.extras?.postReplaceRules.single.from, '其他人');
       expect(parsed.extras?.postReplaceRules.single.to, '其他同伴');
       expect(parsed.extras?.bookExcludeSourceWords, ['human', 'person']);
+      expect(parsed.extras?.bookSubjectPack?.noun, '狐');
+      expect(parsed.extras?.bookSubjectPack?.effectiveClassifier, '只');
+      expect(parsed.extras?.bookSubjectPack?.enabled, isTrue);
 
       // CSV 3-in-1 parity
       final csv = encodeGlossaryCsv(terms, extras: extras, includeBom: false);
@@ -476,6 +485,7 @@ void main() {
       expect(csvParsed.extras?.preferences, hasLength(2));
       expect(csvParsed.extras?.postReplaceRules, hasLength(1));
       expect(csvParsed.extras?.bookExcludeSourceWords, ['human', 'person']);
+      expect(csvParsed.extras?.bookSubjectPack?.noun, '狐');
     });
 
     test('importDrafts preserves guidance mode and keeps exact file row order under updatedDesc', () async {

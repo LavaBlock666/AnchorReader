@@ -1931,6 +1931,27 @@ class _ImportGlossaryDialogState extends State<_ImportGlossaryDialog> {
         collectionId: widget.collectionId,
       );
     }
+    if (extras.collectionSubjectPack != null &&
+        extras.collectionSubjectPack!.isConfigured) {
+      final scope = widget.collectionId != null
+          ? PostReplaceScope.collection
+          : PostReplaceScope.book;
+      await widget.postReplaceRepository.saveSubjectPack(
+        scope: scope,
+        pack: extras.collectionSubjectPack,
+        bookId: widget.bookId,
+        collectionId: widget.collectionId,
+      );
+    }
+    if (extras.bookSubjectPack != null &&
+        extras.bookSubjectPack!.isConfigured) {
+      await widget.postReplaceRepository.saveSubjectPack(
+        scope: PostReplaceScope.book,
+        pack: extras.bookSubjectPack,
+        bookId: widget.bookId,
+        collectionId: widget.collectionId,
+      );
+    }
     for (final rule in extras.postReplaceRules) {
       final effectiveScope =
           (rule.scope == PostReplaceScope.collection &&
@@ -2268,6 +2289,8 @@ class _ExportGlossaryDialogState extends State<_ExportGlossaryDialog> {
       ],
       collectionExcludeSourceWords: postReplace.collection.excludeSourceWords,
       bookExcludeSourceWords: postReplace.book.excludeSourceWords,
+      collectionSubjectPack: postReplace.collection.subjectPack,
+      bookSubjectPack: postReplace.book.subjectPack,
     );
     return (
       settings: settings,

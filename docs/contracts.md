@@ -58,7 +58,8 @@
 ### 2.2 Sheet 2：`世界书与译文替换`（兼容读取旧版 `世界书与翻译偏好`）
 表头：`类别` | `范围` | `是否启用` | `内容`
 - `类别` 为 `世界书`（`worldbook`）：`范围` 支持 `本合集`/`本书`，并记录 `enabledForBook`（停用时工作台不强制覆盖当前世界书）。
-- `类别` 为 `译文替换`（`post_replace`）：`范围` 支持 `本合集`/`本书`，`内容` 为 `原词 => 替换词`（导入同时兼容第 5 列独立替换词及 `->`/`→` 分隔符）。
+- `类别` 为 `译文替换`（`post_replace`）：`范围` 支持 `本合集`/`本书`，`内容` 为 `原词 => 替换词`（原词支持 `|` 合并多词；导入同时兼容第 5 列独立替换词及 `->`/`→` 分隔符）。
+- `类别` 为 `主体替换包`（`subject_replace_pack`）：`范围` 支持 `本合集`/`本书`，`内容` 为 `主体词|量词|禁用子项(逗号分隔)`（CSV 中为 `#SETTING,subject_replace_pack,<scope>,<enabled>,<payload>`）。
 - `类别` 为 `替换排除词`（`post_replace_exclude`）：`范围` 支持 `本合集`/`本书`，`内容` 为 `|` 分隔的英文/源文排除词。
 - `类别` 为 `翻译偏好`（`preference`）：向后兼容读取旧版导出的偏好条目；CSV 中通过 `#SETTING,post_replace,...` 与 `#SETTING,post_replace_exclude,...` 同步支持。
 
@@ -95,10 +96,20 @@
 ### 3.4 译文后处理替换（无损即时生效）
 源码：[post_replace_rules.dart](../lib/domain/translation/post_replace_rules.dart)、[post_replace_repository.dart](../lib/data/repositories/post_replace_repository.dart)。
 - **持久化**：按 `post_replace.collection.<id>` / `post_replace.book.<id>` 存于 `AppSettings`（零 DB 迁移）。
-- **语义**：不改写原始 `Translations` 缓存、不进入翻译缓存键；阅读显示与长按复制前统一调用 `applyPostReplaceRules`，本书规则覆盖合集同名 `from`。
+- **语法与折叠包**：普通规则支持多原词 `|` 合并语法（如 `其他人|别人 => 其他同伴`）；支持折叠式 **`SubjectReplacePack`**（配置 `noun` + `classifier` 与 `disabledKeys`，展开为 `others` / `you_each` / `each` / `nobody` / `everyone` / `people`［默认停用］）。
+- **语义与优先级**：不改写原始 `Translations` 缓存、不进入翻译缓存键；阅读显示与长按复制前统一调用 `applyPostReplaceRules`，展开优先级为 `合集主体包 → 本书主体包 → 合集显式规则 → 本书显式规则`（显式规则覆盖主体包）。
 - **安全护栏**：单遍最长 `from` 优先交替正则（不级联二次替换）、仅作用于 `<i>`/`<b>` 标签之外纯文本、整句英文排除词（ASCII 按 `\b` 单词边界大小写不敏感匹配）命中时跳过整句替换。
 
-### 3.5 译文排版非缓存配置与翻译缓存指纹
+### 3.5 多 GGUF 本地模型管理与 `ModelProfile` 家族适配
+源码：[model_profile.dart](../lib/domain/translation/model_profile.dart)、[model_manager.dart](../lib/data/services/translation/model_manager.dart)、[llama_translation_engine.dart](../lib/data/services/translation/llama_translation_engine.dart)。
+- **本地多模型**：`ModelManager.importModel()` 保留真实文件名（消毒后确保 `.gguf` 后缀，体积校验下限 `200 MiB`）写入 `models/` 目录并自动切换；`listModels()` / `selectModel()` / `deleteModel()` 支持多模型切换与按 `modelId` 自动隔离译文缓存。
+- **家族适配（`ModelFamily`）**：自动识别（可于高级模式按模型手动覆盖存入 `TranslationOptionsConfig.modelFamilyOverrides`）：
+  - `hy_mt`：单 `user` 消息、无 `system`、`temp=0.0`、`topP=0.6`、`topK=20`、`penalty=1.05`、Hy-MT3 专属停止符；
+  - `general_chat`（Qwen/Gemma/Llama 等）：标准 `system` + `user`、`temp=0.1`、`topP=0.85`、`topK=40`、`penalty=1.05`、空停止符（依赖 GGUF 模板）、自动剥离 `<think>...</think>`；
+  - `sakura`：Sakura 专用 `system` + `user` 与 `<think>` 剥离。
+- **上下文窗口**：`ModelRuntimeConfig.contextChoices` 扩展至 `[1024, 2048, 3072, 4096, 8192]`。
+
+### 3.6 译文排版非缓存配置与翻译缓存指纹
 - **非缓存显示选项**：`TranslationTypographyConfig.serifUprightBold`（默认 `true` = 字重 `600`，`false` = `400`，仅在「字体区别」+ 衬线译文字体时生效）、`sentenceInterleaveDisplay`、`retranslateSingleSentence`、`temperature` 均**不进入**翻译缓存键。
 - **缓存键组成**：`TranslationCacheKey` 综合 `bookId`、`sourceHash`、`glossaryFingerprint`、`promptVersion`、`modelId`、`styleId`。  
   `blockFingerprintRaw` 包含 `split`、`merge`、`tags`、`worldbook`、`preferences`、`template`、`ctxEnabled`、`ctxMode`、`ctxN`、`ctxSeed`、`invertItalicMask`（若有）、各句 `prompt.fingerprint`（含 `inlineTagWire: 'corner_v1'` 当句含标记时）。

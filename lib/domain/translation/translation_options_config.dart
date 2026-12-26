@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:collection/collection.dart';
 
+import 'model_profile.dart';
 import 'sentence_splitter.dart';
 import 'translation_style.dart';
 import 'worldbook_config.dart';
@@ -62,6 +63,7 @@ class TranslationOptionsConfig {
     this.temperature = defaultTemperature,
     this.customPromptTemplate = '',
     this.modelPromptTemplates = const <String, String>{},
+    this.modelFamilyOverrides = const <String, String>{},
   }) : slidingContextMode =
             (slidingContextMode == SlidingContextMode.off ||
                     (slidingContextMode == null && slidingContextEnabled == false))
@@ -104,6 +106,28 @@ class TranslationOptionsConfig {
   final double temperature;
   final String customPromptTemplate;
   final Map<String, String> modelPromptTemplates;
+  final Map<String, String> modelFamilyOverrides;
+
+  ModelFamily? familyOverrideForModel(String modelKey) {
+    final key = modelKey.trim().isEmpty ? defaultModelKey : modelKey.trim();
+    return ModelFamily.tryFromId(modelFamilyOverrides[key]);
+  }
+
+  TranslationOptionsConfig withFamilyOverrideForModel(
+    String modelKey,
+    ModelFamily? family,
+  ) {
+    final key = modelKey.trim().isEmpty ? defaultModelKey : modelKey.trim();
+    final nextMap = <String, String>{...modelFamilyOverrides};
+    if (family == null) {
+      nextMap.remove(key);
+    } else {
+      nextMap[key] = family.id;
+    }
+    return copyWith(
+      modelFamilyOverrides: Map<String, String>.unmodifiable(nextMap),
+    );
+  }
 
   bool get slidingContextEnabled =>
       slidingContextMode != SlidingContextMode.off;
@@ -178,6 +202,17 @@ class TranslationOptionsConfig {
       } else if (legacyTemplate.trim().isNotEmpty) {
         parsedModelTemplates[defaultModelKey] = legacyTemplate;
       }
+      final parsedFamilyOverrides = <String, String>{};
+      final rawFamilyMap = decoded['modelFamilyOverrides'];
+      if (rawFamilyMap is Map) {
+        for (final entry in rawFamilyMap.entries) {
+          final k = '${entry.key}'.trim();
+          final resolved = ModelFamily.tryFromId('${entry.value}');
+          if (k.isNotEmpty && resolved != null) {
+            parsedFamilyOverrides[k] = resolved.id;
+          }
+        }
+      }
       final rawSchemaVersion = decoded['schemaVersion'];
       final isV2 = rawSchemaVersion is num && rawSchemaVersion.toInt() >= optionsSchemaVersion;
       final rawTemp = decoded['temperature'];
@@ -210,6 +245,9 @@ class TranslationOptionsConfig {
         modelPromptTemplates: Map<String, String>.unmodifiable(
           parsedModelTemplates,
         ),
+        modelFamilyOverrides: Map<String, String>.unmodifiable(
+          parsedFamilyOverrides,
+        ),
       );
     } catch (_) {
       return defaults;
@@ -239,6 +277,8 @@ class TranslationOptionsConfig {
         'temperature': snapTemperature(temperature),
         'customPromptTemplate': promptTemplateForModel(defaultModelKey),
         'modelPromptTemplates': modelPromptTemplates,
+        if (modelFamilyOverrides.isNotEmpty)
+          'modelFamilyOverrides': modelFamilyOverrides,
       });
 
   TranslationOptionsConfig copyWith({
@@ -257,6 +297,7 @@ class TranslationOptionsConfig {
     double? temperature,
     String? customPromptTemplate,
     Map<String, String>? modelPromptTemplates,
+    Map<String, String>? modelFamilyOverrides,
   }) {
     return TranslationOptionsConfig(
       sentenceSplitEnabled: sentenceSplitEnabled ?? this.sentenceSplitEnabled,
@@ -291,6 +332,8 @@ class TranslationOptionsConfig {
       customPromptTemplate: customPromptTemplate ?? this.customPromptTemplate,
       modelPromptTemplates:
           modelPromptTemplates ?? this.modelPromptTemplates,
+      modelFamilyOverrides:
+          modelFamilyOverrides ?? this.modelFamilyOverrides,
     );
   }
 
@@ -312,7 +355,9 @@ class TranslationOptionsConfig {
         (other.temperature - temperature).abs() < 1e-6 &&
         other.customPromptTemplate == customPromptTemplate &&
         const MapEquality<String, String>()
-            .equals(other.modelPromptTemplates, modelPromptTemplates);
+            .equals(other.modelPromptTemplates, modelPromptTemplates) &&
+        const MapEquality<String, String>()
+            .equals(other.modelFamilyOverrides, modelFamilyOverrides);
   }
 
   @override
@@ -332,6 +377,9 @@ class TranslationOptionsConfig {
         customPromptTemplate,
         Object.hashAllUnordered(
           modelPromptTemplates.entries.map((e) => Object.hash(e.key, e.value)),
+        ),
+        Object.hashAllUnordered(
+          modelFamilyOverrides.entries.map((e) => Object.hash(e.key, e.value)),
         ),
       );
 }

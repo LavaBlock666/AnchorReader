@@ -9,6 +9,7 @@ import 'package:anchor_reader/domain/glossary/glossary_xlsx_codec.dart';
 import 'package:anchor_reader/domain/glossary/term_matcher.dart';
 import 'package:anchor_reader/domain/glossary/term_type.dart';
 import 'package:anchor_reader/domain/translation/inline_format_tags.dart';
+import 'package:anchor_reader/domain/translation/model_profile.dart';
 import 'package:anchor_reader/domain/translation/model_runtime_config.dart';
 import 'package:anchor_reader/domain/translation/post_replace_rules.dart';
 import 'package:anchor_reader/domain/translation/prompt_budget.dart';
@@ -953,12 +954,14 @@ PlaygroundXlsxImportResult importGlossaryFromXlsxBytes(Uint8List bytes) {
                 .where((r) => r.scope == PostReplaceScope.collection)
                 .toList(growable: false),
             excludeSourceWords: extras.collectionExcludeSourceWords,
+            subjectPack: extras.collectionSubjectPack,
           ),
           book: PostReplaceScopeData(
             rules: extras.postReplaceRules
                 .where((r) => r.scope == PostReplaceScope.book)
                 .toList(growable: false),
             excludeSourceWords: extras.bookExcludeSourceWords,
+            subjectPack: extras.bookSubjectPack,
           ),
         );
   return PlaygroundXlsxImportResult(
@@ -1128,6 +1131,7 @@ Map<String, Object?> exportAppCompatibleBundle(PlaygroundSessionConfig cfg) {
 
 class PlaygroundPreviewResult {
   const PlaygroundPreviewResult({
+    this.promptSystem = '',
     required this.promptUser,
     required this.sourceText,
     required this.matchedFixedTerms,
@@ -1139,6 +1143,7 @@ class PlaygroundPreviewResult {
     required this.usedRawPrompt,
   });
 
+  final String promptSystem;
   final String promptUser;
   final String sourceText;
   final List<String> matchedFixedTerms;
@@ -1352,6 +1357,10 @@ PlaygroundPreviewResult buildPlaygroundPreview(
       wireSource.contains('<b>') ||
       wireSource.contains('<B>');
 
+  final activeProfile = ModelProfile.resolve(
+    modelKey: modelKey,
+    familyOverride: cfg.translationOptions.familyOverrideForModel(modelKey),
+  );
   final buildRes = builder.build(
     sourceText: wireSource,
     matches: matches,
@@ -1368,6 +1377,7 @@ PlaygroundPreviewResult buildPlaygroundPreview(
     preferences: effectivePrefs,
     customPromptTemplate: effectiveTemplate,
     contextSize: effectiveContextSize,
+    modelProfile: activeProfile,
   );
 
   var promptUser = buildRes.user;
@@ -1411,6 +1421,7 @@ PlaygroundPreviewResult buildPlaygroundPreview(
       : buildRes.report;
 
   return PlaygroundPreviewResult(
+    promptSystem: buildRes.system,
     promptUser: promptUser,
     sourceText: wireSource,
     matchedFixedTerms: fixedNames,
@@ -1593,6 +1604,16 @@ class PlaygroundEngineHost {
 
       final preview = buildPlaygroundPreview(cfg, testCase: testCase);
       final engine = _engine!;
+      final modelKey = p.basename(cfg.modelPath);
+      final activeProfile = ModelProfile.resolve(
+        modelKey: modelKey,
+        familyOverride: cfg.translationOptions.familyOverrideForModel(modelKey),
+      );
+      final effectiveStops = (activeProfile.family != ModelFamily.hyMt &&
+              cfg.sampling.stopSequences.length == 1 &&
+              cfg.sampling.stopSequences.single == defaultHyMt3StopToken)
+          ? activeProfile.stopSequences
+          : cfg.sampling.stopSequences;
       final effectiveMaxTokens = math.min(
         cfg.sampling.maxTokens,
         math.max(128, effectiveRuntime.contextSize - 256),
@@ -1602,6 +1623,11 @@ class PlaygroundEngineHost {
       final completion = await engine
           .create(
             <LlamaChatMessage>[
+              if (preview.promptSystem.trim().isNotEmpty)
+                LlamaChatMessage.fromText(
+                  role: LlamaChatRole.system,
+                  text: preview.promptSystem.trim(),
+                ),
               LlamaChatMessage.fromText(
                 role: LlamaChatRole.user,
                 text: preview.promptUser,
@@ -1613,7 +1639,7 @@ class PlaygroundEngineHost {
               topK: cfg.sampling.topK,
               penalty: cfg.sampling.penalty,
               maxTokens: effectiveMaxTokens,
-              stopSequences: cfg.sampling.stopSequences,
+              stopSequences: effectiveStops,
             ),
           )
           .collect();
@@ -1631,6 +1657,11 @@ class PlaygroundEngineHost {
         final second = await engine
             .create(
               <LlamaChatMessage>[
+                if (preview.promptSystem.trim().isNotEmpty)
+                  LlamaChatMessage.fromText(
+                    role: LlamaChatRole.system,
+                    text: preview.promptSystem.trim(),
+                  ),
                 LlamaChatMessage.fromText(
                   role: LlamaChatRole.user,
                   text: retryPrompt,
@@ -1642,7 +1673,7 @@ class PlaygroundEngineHost {
                 topK: cfg.sampling.topK,
                 penalty: cfg.sampling.penalty,
                 maxTokens: effectiveMaxTokens,
-                stopSequences: cfg.sampling.stopSequences,
+                stopSequences: effectiveStops,
               ),
             )
             .collect();
@@ -1669,6 +1700,7 @@ class PlaygroundEngineHost {
             preview.sourceText.contains('<b>'),
         invertItalic: testCase.invertItalic,
         sourceText: plainSourceForCheck,
+        stripThinking: activeProfile.stripThinkingTags,
       );
       final finalOutput = cfg.postReplace.isEmpty
           ? processed.text

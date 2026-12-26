@@ -45,6 +45,8 @@ class GlossaryExtrasSnapshot {
     this.postReplaceRules = const <PostReplaceRule>[],
     this.bookExcludeSourceWords = const <String>[],
     this.collectionExcludeSourceWords = const <String>[],
+    this.bookSubjectPack,
+    this.collectionSubjectPack,
   });
 
   final WorldbookData? worldbook;
@@ -52,6 +54,8 @@ class GlossaryExtrasSnapshot {
   final List<PostReplaceRule> postReplaceRules;
   final List<String> bookExcludeSourceWords;
   final List<String> collectionExcludeSourceWords;
+  final SubjectReplacePack? bookSubjectPack;
+  final SubjectReplacePack? collectionSubjectPack;
 
   bool get hasAnyContent {
     final wb = worldbook;
@@ -63,7 +67,9 @@ class GlossaryExtrasSnapshot {
         preferences.isNotEmpty ||
         postReplaceRules.isNotEmpty ||
         bookExcludeSourceWords.isNotEmpty ||
-        collectionExcludeSourceWords.isNotEmpty;
+        collectionExcludeSourceWords.isNotEmpty ||
+        (bookSubjectPack != null && bookSubjectPack!.isConfigured) ||
+        (collectionSubjectPack != null && collectionSubjectPack!.isConfigured);
   }
 }
 
@@ -182,6 +188,25 @@ List<List<String>> glossaryExtrasToSheetRows({
       extras.bookExcludeSourceWords.join('|'),
     ]);
   }
+  if (extras.collectionSubjectPack != null &&
+      extras.collectionSubjectPack!.isConfigured) {
+    final p = extras.collectionSubjectPack!;
+    rows.add(<String>[
+      '主体替换包',
+      '本合集',
+      p.enabled ? '是' : '否',
+      _encodeSubjectPackPayload(p),
+    ]);
+  }
+  if (extras.bookSubjectPack != null && extras.bookSubjectPack!.isConfigured) {
+    final p = extras.bookSubjectPack!;
+    rows.add(<String>[
+      '主体替换包',
+      '本书',
+      p.enabled ? '是' : '否',
+      _encodeSubjectPackPayload(p),
+    ]);
+  }
   for (final rule in extras.postReplaceRules) {
     if (rule.from.trim().isEmpty) continue;
     rows.add(<String>[
@@ -272,6 +297,28 @@ List<List<String>> encodeSettingRows(
         'book',
         'true',
         extras.bookExcludeSourceWords.join('|'),
+      ]);
+    }
+    if (extras.collectionSubjectPack != null &&
+        extras.collectionSubjectPack!.isConfigured) {
+      final p = extras.collectionSubjectPack!;
+      rows.add(<String>[
+        glossarySettingPrefix,
+        'subject_replace_pack',
+        'collection',
+        p.enabled ? 'true' : 'false',
+        _encodeSubjectPackPayload(p),
+      ]);
+    }
+    if (extras.bookSubjectPack != null &&
+        extras.bookSubjectPack!.isConfigured) {
+      final p = extras.bookSubjectPack!;
+      rows.add(<String>[
+        glossarySettingPrefix,
+        'subject_replace_pack',
+        'book',
+        p.enabled ? 'true' : 'false',
+        _encodeSubjectPackPayload(p),
       ]);
     }
     for (final rule in extras.postReplaceRules) {
@@ -400,6 +447,27 @@ List<List<String>> encodeExtrasOnlySettingRows(GlossaryExtrasSnapshot extras) {
       'book',
       'true',
       extras.bookExcludeSourceWords.join('|'),
+    ]);
+  }
+  if (extras.collectionSubjectPack != null &&
+      extras.collectionSubjectPack!.isConfigured) {
+    final p = extras.collectionSubjectPack!;
+    rows.add(<String>[
+      glossarySettingPrefix,
+      'subject_replace_pack',
+      'collection',
+      p.enabled ? 'true' : 'false',
+      _encodeSubjectPackPayload(p),
+    ]);
+  }
+  if (extras.bookSubjectPack != null && extras.bookSubjectPack!.isConfigured) {
+    final p = extras.bookSubjectPack!;
+    rows.add(<String>[
+      glossarySettingPrefix,
+      'subject_replace_pack',
+      'book',
+      p.enabled ? 'true' : 'false',
+      _encodeSubjectPackPayload(p),
     ]);
   }
   for (final rule in extras.postReplaceRules) {
@@ -599,6 +667,8 @@ GlossaryExtrasSnapshot? _parseExtrasFromSettingRows(
   final replaceRules = <PostReplaceRule>[];
   final bookExcludes = <String>[];
   final colExcludes = <String>[];
+  SubjectReplacePack? bookSubjectPack;
+  SubjectReplacePack? colSubjectPack;
 
   for (final row in settingRows) {
     if (row.length < 2) continue;
@@ -655,6 +725,20 @@ GlossaryExtrasSnapshot? _parseExtrasFromSettingRows(
       } else {
         bookExcludes.addAll(words);
       }
+    } else if (section == 'subject_replace_pack') {
+      final scopeTok = row.length >= 3 ? row[2].trim().toLowerCase() : 'book';
+      final enabled = row.length >= 4
+          ? _readBool(row[3], defaultValue: true)
+          : true;
+      final payload = row.length >= 5 ? row[4] : '';
+      final parsed = _parseSubjectPackPayload(payload, enabled: enabled);
+      if (parsed != null) {
+        if (PostReplaceScope.fromId(scopeTok) == PostReplaceScope.collection) {
+          colSubjectPack = parsed;
+        } else {
+          bookSubjectPack = parsed;
+        }
+      }
     }
   }
 
@@ -662,7 +746,9 @@ GlossaryExtrasSnapshot? _parseExtrasFromSettingRows(
       prefs.isEmpty &&
       replaceRules.isEmpty &&
       bookExcludes.isEmpty &&
-      colExcludes.isEmpty) {
+      colExcludes.isEmpty &&
+      bookSubjectPack == null &&
+      colSubjectPack == null) {
     return null;
   }
   return GlossaryExtrasSnapshot(
@@ -681,6 +767,8 @@ GlossaryExtrasSnapshot? _parseExtrasFromSettingRows(
     collectionExcludeSourceWords: PostReplaceScopeData.parseExcludeWords(
       colExcludes.join('|'),
     ),
+    bookSubjectPack: bookSubjectPack,
+    collectionSubjectPack: colSubjectPack,
   );
 }
 
@@ -721,6 +809,8 @@ GlossaryExtrasSnapshot? parseGlossaryExtrasSheetRows(List<List<String>> rows) {
   final replaceRules = <PostReplaceRule>[];
   final bookExcludes = <String>[];
   final colExcludes = <String>[];
+  SubjectReplacePack? bookSubjectPack;
+  SubjectReplacePack? colSubjectPack;
 
   for (var i = start; i < nonEmpty.length; i++) {
     final row = nonEmpty[i];
@@ -765,6 +855,15 @@ GlossaryExtrasSnapshot? parseGlossaryExtrasSheetRows(List<List<String>> rows) {
       } else {
         bookExcludes.addAll(words);
       }
+    } else if (kind == '主体替换包' || kind == 'subject_replace_pack') {
+      final parsed = _parseSubjectPackPayload(content, enabled: enabled);
+      if (parsed != null) {
+        if (PostReplaceScope.fromId(scopeRaw) == PostReplaceScope.collection) {
+          colSubjectPack = parsed;
+        } else {
+          bookSubjectPack = parsed;
+        }
+      }
     }
   }
 
@@ -772,7 +871,9 @@ GlossaryExtrasSnapshot? parseGlossaryExtrasSheetRows(List<List<String>> rows) {
       prefs.isEmpty &&
       replaceRules.isEmpty &&
       bookExcludes.isEmpty &&
-      colExcludes.isEmpty) {
+      colExcludes.isEmpty &&
+      bookSubjectPack == null &&
+      colSubjectPack == null) {
     return null;
   }
   return GlossaryExtrasSnapshot(
@@ -791,6 +892,35 @@ GlossaryExtrasSnapshot? parseGlossaryExtrasSheetRows(List<List<String>> rows) {
     collectionExcludeSourceWords: PostReplaceScopeData.parseExcludeWords(
       colExcludes.join('|'),
     ),
+    bookSubjectPack: bookSubjectPack,
+    collectionSubjectPack: colSubjectPack,
+  );
+}
+
+String _encodeSubjectPackPayload(SubjectReplacePack pack) =>
+    '${pack.noun.trim()}|${pack.effectiveClassifier}|${pack.disabledKeys.join(',')}';
+
+SubjectReplacePack? _parseSubjectPackPayload(
+  String raw, {
+  required bool enabled,
+}) {
+  final parts = raw.split(RegExp(r'[|｜]'));
+  final noun = parts.isNotEmpty ? parts[0].trim() : '';
+  if (noun.isEmpty) return null;
+  final classifier =
+      parts.length >= 2 && parts[1].trim().isNotEmpty ? parts[1].trim() : '个';
+  final disabled = parts.length >= 3
+      ? parts[2]
+            .split(RegExp(r'[,，;\s]+'))
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList(growable: false)
+      : SubjectReplacePack.defaultDisabledKeys;
+  return SubjectReplacePack(
+    enabled: enabled,
+    noun: noun,
+    classifier: classifier,
+    disabledKeys: List<String>.unmodifiable(disabled),
   );
 }
 

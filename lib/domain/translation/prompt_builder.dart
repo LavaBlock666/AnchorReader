@@ -6,6 +6,7 @@ import 'package:characters/characters.dart';
 import '../glossary/term_matcher.dart';
 import '../glossary/term_type.dart';
 import 'inline_format_tags.dart';
+import 'model_profile.dart';
 import 'prompt_budget.dart';
 import 'prompt_template.dart';
 import 'translation_style.dart';
@@ -65,7 +66,12 @@ class PromptBuilder {
     List<String> preferences = const <String>[],
     String customPromptTemplate = '',
     int contextSize = 2048,
+    ModelProfile? modelProfile,
   }) {
+    final effectiveProfile = modelProfile ?? ModelProfile.hyMt;
+    final systemPrompt = effectiveProfile.supportsSystemPrompt
+        ? effectiveProfile.defaultSystemPrompt
+        : '';
     var truncated = false;
     final trimmedSections = <String>[];
     void markTrimmed(String section) {
@@ -385,9 +391,11 @@ class PromptBuilder {
       if (currentContextLines.isNotEmpty) 'context': currentContextLines,
       if (currentPreferences.isNotEmpty) 'preferences': currentPreferences,
       if (effectiveTemplate.isNotEmpty) 'template': effectiveTemplate,
+      if (effectiveProfile.family != ModelFamily.hyMt)
+        'modelFamily': effectiveProfile.family.id,
     });
     final report = PromptBudgetReport(
-      systemChars: 0,
+      systemChars: systemPrompt.characters.length,
       sourceChars: source.characters.length,
       glossaryChars: rendered.fixedLines.join('\n').characters.length,
       termCount: currentFixed.length,
@@ -408,7 +416,7 @@ class PromptBuilder {
     }
 
     return PromptBuildResult(
-      system: '',
+      system: systemPrompt,
       user: rendered.user,
       report: report,
       matches: survivingMatches,

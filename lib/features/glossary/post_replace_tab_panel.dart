@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -110,8 +112,8 @@ class _PostReplaceRuleEditorSheetState
                 textInputAction: TextInputAction.next,
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(
-                  labelText: '原词（中文译文精确匹配）',
-                  hintText: '例如：其他人 / 每个人 / 他们',
+                  labelText: '原词（支持 | 合并多词）',
+                  hintText: '例如：其他人|别人 / 每个人',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -305,6 +307,14 @@ class _PostReplaceTabPanelState extends ConsumerState<PostReplaceTabPanel> {
               ),
             ),
             const SizedBox(height: 12),
+            _SubjectReplacePackCard(
+              scope: PostReplaceScope.book,
+              pack: bundle.book.subjectPack ?? SubjectReplacePack.empty,
+              currentExcludes: bundle.book.excludeSourceWords,
+              bookId: widget.bookId,
+              collectionId: widget.collectionId,
+            ),
+            const SizedBox(height: 12),
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(14),
@@ -468,6 +478,219 @@ class _PostReplaceTabPanelState extends ConsumerState<PostReplaceTabPanel> {
           ],
         );
       },
+    );
+  }
+}
+
+class _SubjectReplacePackCard extends ConsumerStatefulWidget {
+  const _SubjectReplacePackCard({
+    required this.scope,
+    required this.pack,
+    required this.currentExcludes,
+    required this.bookId,
+    this.collectionId,
+  });
+
+  final PostReplaceScope scope;
+  final SubjectReplacePack pack;
+  final List<String> currentExcludes;
+  final String bookId;
+  final String? collectionId;
+
+  @override
+  ConsumerState<_SubjectReplacePackCard> createState() =>
+      _SubjectReplacePackCardState();
+}
+
+class _SubjectReplacePackCardState
+    extends ConsumerState<_SubjectReplacePackCard> {
+  final TextEditingController _nounCtrl = TextEditingController();
+  final TextEditingController _clsCtrl = TextEditingController();
+  bool _initialized = false;
+  String _lastNoun = '';
+  String _lastCls = '';
+
+  @override
+  void dispose() {
+    _nounCtrl.dispose();
+    _clsCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _savePack(SubjectReplacePack next, {bool seedExcludes = false}) async {
+    final repo = ref.read(postReplaceRepositoryProvider);
+    await repo.saveSubjectPack(
+      scope: widget.scope,
+      pack: next,
+      bookId: widget.bookId,
+      collectionId: widget.collectionId,
+    );
+    if (seedExcludes && next.isActive && widget.currentExcludes.isEmpty) {
+      await repo.setExcludeSourceWords(
+        scope: widget.scope,
+        words: defaultHumanExcludeSourceWords,
+        bookId: widget.bookId,
+        collectionId: widget.collectionId,
+      );
+    }
+    if (!mounted) return;
+    showAppToast(
+      context,
+      next.isActive
+          ? '已启用主体称谓替换包（${next.noun}）'
+          : '已更新主体称谓替换包',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final pack = widget.pack;
+    if (!_initialized || pack.noun != _lastNoun) {
+      _lastNoun = pack.noun;
+      if (_nounCtrl.text != pack.noun) _nounCtrl.text = pack.noun;
+    }
+    if (!_initialized || pack.effectiveClassifier != _lastCls) {
+      _lastCls = pack.effectiveClassifier;
+      if (_clsCtrl.text != pack.effectiveClassifier) {
+        _clsCtrl.text = pack.effectiveClassifier;
+      }
+    }
+    _initialized = true;
+
+    final items = pack.expandItems();
+    final summary = !pack.isConfigured
+        ? '未配置（展开一键替换泛指“人”的称谓）'
+        : pack.isActive
+            ? '已启用：${pack.noun}（量词：${pack.effectiveClassifier}）· ${pack.activeSubRuleCount} 条规则'
+            : '已暂停：${pack.noun}';
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Theme(
+        data: theme.copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          initiallyExpanded: false,
+          tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+          childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+          title: const Text(
+            '主体称谓替换包',
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
+          subtitle: Text(
+            summary,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          trailing: Switch(
+            value: pack.enabled,
+            onChanged: (v) {
+              final noun = _nounCtrl.text.trim();
+              if (v && noun.isEmpty) {
+                showAppToast(context, '请先展开填写主体词后再启用');
+                return;
+              }
+              unawaited(
+                _savePack(
+                  pack.copyWith(
+                    enabled: v,
+                    noun: noun,
+                    classifier: _clsCtrl.text.trim(),
+                  ),
+                  seedExcludes: v,
+                ),
+              );
+            },
+          ),
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: TextField(
+                    controller: _nounCtrl,
+                    decoration: const InputDecoration(
+                      labelText: '主体词',
+                      hintText: '如：猫 / 狼 / 精灵',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 2,
+                  child: TextField(
+                    controller: _clsCtrl,
+                    decoration: const InputDecoration(
+                      labelText: '量词',
+                      hintText: '默认：个',
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.tonal(
+                  onPressed: () {
+                    final noun = _nounCtrl.text.trim();
+                    if (noun.isEmpty) {
+                      showAppToast(context, '请填写主体词');
+                      return;
+                    }
+                    final cls = _clsCtrl.text.trim().isEmpty
+                        ? '个'
+                        : _clsCtrl.text.trim();
+                    unawaited(
+                      _savePack(
+                        pack.copyWith(
+                          enabled: true,
+                          noun: noun,
+                          classifier: cls,
+                        ),
+                        seedExcludes: true,
+                      ),
+                    );
+                  },
+                  child: const Text('应用'),
+                ),
+              ],
+            ),
+            if (items.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              for (final item in items)
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: item.enabled,
+                  title: Text(item.label, style: theme.textTheme.bodySmall),
+                  onChanged: (checked) {
+                    final nextDisabled = Set<String>.from(pack.disabledKeys);
+                    if (checked == true) {
+                      nextDisabled.remove(item.key);
+                    } else {
+                      nextDisabled.add(item.key);
+                    }
+                    unawaited(
+                      _savePack(
+                        pack.copyWith(disabledKeys: nextDisabled.toList()),
+                      ),
+                    );
+                  },
+                ),
+            ] else ...[
+              const SizedBox(height: 8),
+              Text(
+                '启用后自动覆盖 其他人|别人 / 你们每个人 / 每个人 / 没有人 / 所有人；若排除词为空，将默认填入常见人类英文排除词防误伤。',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

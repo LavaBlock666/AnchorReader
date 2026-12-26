@@ -12,6 +12,7 @@ import '../../../domain/glossary/glossary_term.dart';
 import '../../../domain/glossary/term_matcher.dart';
 import '../../../domain/reader/epub/epub_document.dart';
 import '../../../domain/translation/inline_format_tags.dart';
+import '../../../domain/translation/model_profile.dart';
 import '../../../domain/translation/model_runtime_config.dart';
 import '../../../domain/translation/prompt_budget.dart';
 import '../../../domain/translation/prompt_builder.dart';
@@ -280,6 +281,10 @@ class TranslationService {
     await _engine.dispose();
   }
 
+  /// Called after switching or deleting the active local GGUF model so the
+  /// next translation resolves and loads the new file with a fresh cache key.
+  Future<void> notifyModelChanged() => unloadModel();
+
   Future<({File file, String modelId})> _resolveModelMetadata({
     void Function(String status, double? fraction)? onStatus,
   }) async {
@@ -525,6 +530,10 @@ class TranslationService {
     if (isCancelled()) throw const TranslationCancelled();
     final modelId = meta.modelId;
     final activeModelKey = ModelManager.modelKeyFromPath(meta.file.path);
+    final activeProfile = ModelProfile.resolve(
+      modelKey: activeModelKey,
+      familyOverride: _optionsConfig.familyOverrideForModel(activeModelKey),
+    );
     final activeCustomTemplate =
         _optionsConfig.promptTemplateForModel(activeModelKey);
 
@@ -620,6 +629,7 @@ class TranslationService {
         preferences: activePreferences,
         customPromptTemplate: activeCustomTemplate,
         contextSize: _runtimeConfig.contextSize,
+        modelProfile: activeProfile,
       );
       final sentTerms = sentPrompt.matches.map((m) => m.term).toList();
       for (final t in sentTerms) {
@@ -730,6 +740,7 @@ class TranslationService {
             preferences: activePreferences,
             customPromptTemplate: activeCustomTemplate,
             contextSize: _runtimeConfig.contextSize,
+            modelProfile: activeProfile,
           );
 
     final thermal = await readThermalStatus();
@@ -808,9 +819,11 @@ class TranslationService {
     final inferSw = Stopwatch()..start();
     try {
       raw = await _engine
-          .translate(
+          .translateWithProfile(
             user: livePrompt.user,
-            temp: _optionsConfig.temperature,
+            system: livePrompt.system,
+            profile: activeProfile,
+            tempOverride: _optionsConfig.temperature,
           )
           .timeout(const Duration(seconds: 90));
     } on TimeoutException {
@@ -865,7 +878,12 @@ class TranslationService {
       retryPromptUsed = retryPrompt;
       try {
         final retried = await _engine
-            .translate(user: retryPrompt, temp: 0.0)
+            .translateWithProfile(
+              user: retryPrompt,
+              system: livePrompt.system,
+              profile: activeProfile,
+              tempOverride: 0.0,
+            )
             .timeout(const Duration(seconds: 90));
         if (isCancelled()) {
           await Future<void>.delayed(const Duration(milliseconds: 120));
@@ -899,6 +917,7 @@ class TranslationService {
       invertItalic: plan.invertItalic,
       quotePosition: plan.quotePosition,
       sourceText: plan.slice.text,
+      stripThinking: activeProfile.stripThinkingTags,
     );
     final warnings = <String>[
       ...processed.warnings,
@@ -987,6 +1006,10 @@ class TranslationService {
     if (isCancelled()) throw const TranslationCancelled();
     final modelId = meta.modelId;
     final activeModelKey = ModelManager.modelKeyFromPath(meta.file.path);
+    final activeProfile = ModelProfile.resolve(
+      modelKey: activeModelKey,
+      familyOverride: _optionsConfig.familyOverrideForModel(activeModelKey),
+    );
     final activeCustomTemplate =
         _optionsConfig.promptTemplateForModel(activeModelKey);
     final terms = await _glossary.termsForBook(bookId);
@@ -1160,6 +1183,7 @@ class TranslationService {
           preferences: activePreferences,
           customPromptTemplate: activeCustomTemplate,
           contextSize: _runtimeConfig.contextSize,
+          modelProfile: activeProfile,
         );
         final sentTerms = sentPrompt.matches.map((m) => m.term).toList();
         for (final t in sentTerms) {
@@ -1358,6 +1382,7 @@ class TranslationService {
             preferences: activePreferences,
             customPromptTemplate: activeCustomTemplate,
             contextSize: _runtimeConfig.contextSize,
+            modelProfile: activeProfile,
           );
         }
         livePromptChars += livePrompt.report.promptChars;
@@ -1461,9 +1486,11 @@ class TranslationService {
         final inferSw = Stopwatch()..start();
         try {
           raw = await _engine
-              .translate(
+              .translateWithProfile(
                 user: livePrompt.user,
-                temp: _optionsConfig.temperature,
+                system: livePrompt.system,
+                profile: activeProfile,
+                tempOverride: _optionsConfig.temperature,
               )
               .timeout(
                 const Duration(seconds: 90),
@@ -1521,9 +1548,11 @@ class TranslationService {
           retryPromptUsed = retryPrompt;
           try {
             final retried = await _engine
-                .translate(
+                .translateWithProfile(
                   user: retryPrompt,
-                  temp: 0.0,
+                  system: livePrompt.system,
+                  profile: activeProfile,
+                  tempOverride: 0.0,
                 )
                 .timeout(const Duration(seconds: 90));
             if (isCancelled()) {
@@ -1554,6 +1583,7 @@ class TranslationService {
           invertItalic: plan.invertItalic,
           quotePosition: plan.quotePosition,
           sourceText: plan.slice.text,
+          stripThinking: activeProfile.stripThinkingTags,
         );
         final sentWarnings = <String>[
           ...processed.warnings,
