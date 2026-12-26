@@ -535,25 +535,21 @@ void main() {
   });
 
   group('Split simulator, lookahead, and reading notes import', () {
-    test('splitPlaygroundSource toggles off / app_current / no_isolation with targetMergeChars', () {
+    test('splitPlaygroundSource toggles off / app_current / term_capped / no_isolation with maxTermsPerChunk', () {
       const source =
-          'Alden lit the lantern by the gate. Rain hammered softly against the stone wall. '
-          'Bram paused and listened to the wind passing through the empty yard.';
-      const term1 = PlaygroundGlossaryEntry(
-        id: 't1',
-        source: 'Alden',
-        target: '奥登',
-        active: true,
-      );
-      const term2 = PlaygroundGlossaryEntry(
-        id: 't2',
-        source: 'Bram',
-        target: '布拉姆',
-        active: true,
-      );
-      const base = PlaygroundSessionConfig(
-        glossary: <PlaygroundGlossaryEntry>[term1, term2],
-      );
+          'Alden met Bram by the gate. Cora greeted Dain near the wall. '
+          'Elin called Finn from the tower. Gwen watched Hale by the well.';
+      const terms = <PlaygroundGlossaryEntry>[
+        PlaygroundGlossaryEntry(id: 't1', source: 'Alden', target: '奥登'),
+        PlaygroundGlossaryEntry(id: 't2', source: 'Bram', target: '布拉姆'),
+        PlaygroundGlossaryEntry(id: 't3', source: 'Cora', target: '科拉'),
+        PlaygroundGlossaryEntry(id: 't4', source: 'Dain', target: '戴恩'),
+        PlaygroundGlossaryEntry(id: 't5', source: 'Elin', target: '艾琳'),
+        PlaygroundGlossaryEntry(id: 't6', source: 'Finn', target: '芬恩'),
+        PlaygroundGlossaryEntry(id: 't7', source: 'Gwen', target: '格温'),
+        PlaygroundGlossaryEntry(id: 't8', source: 'Hale', target: '黑尔'),
+      ];
+      const base = PlaygroundSessionConfig(glossary: terms);
 
       final off = splitPlaygroundSource(source, base);
       expect(off, hasLength(1));
@@ -563,8 +559,19 @@ void main() {
         base.copyWith(splitConfig: const PlaygroundSplitConfig(mode: 'app_current')),
       );
       expect(appCurrent, hasLength(2));
-      expect(appCurrent.first, contains('Alden'));
-      expect(appCurrent.last, contains('Bram'));
+
+      final cap4 = splitPlaygroundSource(
+        source,
+        base.copyWith(
+          splitConfig: const PlaygroundSplitConfig(
+            mode: 'term_capped',
+            targetMergeChars: 180,
+            maxSentenceChars: 320,
+            maxTermsPerChunk: 4,
+          ),
+        ),
+      );
+      expect(cap4, hasLength(2));
 
       final noIsolation = splitPlaygroundSource(
         source,
@@ -573,6 +580,7 @@ void main() {
             mode: 'no_isolation',
             targetMergeChars: 500,
             maxSentenceChars: 600,
+            maxTermsPerChunk: 0,
           ),
         ),
       );
@@ -639,28 +647,25 @@ void main() {
         id: 'sp1',
         label: '拆句测试段',
         source:
-            'Alden checked the lantern. Rain drummed softly on the wall. '
-            'Bram listened to the wind passing through the yard. '
-            'Somewhere beyond the hedge, a branch snapped.',
+            'Alden met Bram. Cora greeted Dain. Elin called Finn. Gwen saw Hale.',
       );
-      const term1 = PlaygroundGlossaryEntry(
-        id: 't1',
-        source: 'Alden',
-        target: '奥登',
-        active: true,
-      );
-      const term2 = PlaygroundGlossaryEntry(
-        id: 't2',
-        source: 'Bram',
-        target: '布拉姆',
-        active: true,
-      );
+      const terms = <PlaygroundGlossaryEntry>[
+        PlaygroundGlossaryEntry(id: 't1', source: 'Alden', target: '奥登'),
+        PlaygroundGlossaryEntry(id: 't2', source: 'Bram', target: '布拉姆'),
+        PlaygroundGlossaryEntry(id: 't3', source: 'Cora', target: '科拉'),
+        PlaygroundGlossaryEntry(id: 't4', source: 'Dain', target: '戴恩'),
+        PlaygroundGlossaryEntry(id: 't5', source: 'Elin', target: '艾琳'),
+        PlaygroundGlossaryEntry(id: 't6', source: 'Finn', target: '芬恩'),
+        PlaygroundGlossaryEntry(id: 't7', source: 'Gwen', target: '格温'),
+        PlaygroundGlossaryEntry(id: 't8', source: 'Hale', target: '黑尔'),
+      ];
       const cfg = PlaygroundSessionConfig(
-        glossary: <PlaygroundGlossaryEntry>[term1, term2],
+        glossary: terms,
         splitConfig: PlaygroundSplitConfig(
-          mode: 'app_current',
+          mode: 'term_capped',
           targetMergeChars: 180,
           maxSentenceChars: 320,
+          maxTermsPerChunk: 6,
         ),
         splitCases: <PlaygroundCase>[splitCase],
       );
@@ -668,19 +673,22 @@ void main() {
       final reparsed = PlaygroundSessionConfig.fromJson(cfg.toJson());
       expect(reparsed.splitCases, hasLength(1));
       expect(reparsed.splitCases.single.id, 'sp1');
+      expect(reparsed.splitConfig.maxTermsPerChunk, 6);
 
       final report = buildSplitPlaygroundPreview(cfg, splitCase: splitCase);
       final active = report['active'] as Map<String, Object?>;
       expect(active['count'], 2);
+      expect(active['maxTermsPerChunk'], 6);
       final comparisons = report['comparisons'] as List<Map<String, Object?>>;
-      expect(comparisons, hasLength(8));
-      expect(comparisons.first['label'], '现行 (单替换句+180)');
+      expect(comparisons, hasLength(7));
+      expect(comparisons.first['label'], '现行 (安全上限6+目标180)');
       expect(comparisons.last['label'], '整段不拆');
 
       final html = buildPlaygroundHtml();
       expect(html, contains('翻译测试'));
       expect(html, contains('拆句测试'));
       expect(html, contains('id="paneSplit"'));
+      expect(html, contains('id="splitMaxTerms"'));
       expect(html, contains('/api/split_preview'));
     });
 

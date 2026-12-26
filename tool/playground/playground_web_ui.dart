@@ -564,31 +564,33 @@ String buildPlaygroundHtml() {
           <div class="grid2">
             <label class="field">拆句模式
               <select id="splitMode">
-                <option value="app_current">现行规则（单替换句+180字DP）</option>
-                <option value="single_fixed">单替换句（自定义字长 DP，不合并两个含替换句）</option>
-                <option value="no_isolation">关闭替换隔离（按字长 DP 合并）</option>
+                <option value="app_current">现行规则（安全上限6+目标180 DP）</option>
+                <option value="term_capped">自定义术语上限（DP 弹性合并）</option>
+                <option value="no_isolation">关闭术语上限（按字长 DP 合并）</option>
                 <option value="fine">细粒度逐句</option>
                 <option value="long_chunk">长块合并</option>
                 <option value="off">整段不拆</option>
               </select>
             </label>
             <div class="row" style="padding-top:16px;flex-wrap:wrap">
-              <button type="button" class="chip" data-split-preset="app_current:180:320">现行 180</button>
-              <button type="button" class="chip" data-split-preset="single_fixed:350:420">单替换句 350</button>
-              <button type="button" class="chip" data-split-preset="no_isolation:180:320">无隔离 180</button>
-              <button type="button" class="chip" data-split-preset="no_isolation:350:420">无隔离 350</button>
-              <button type="button" class="chip" data-split-preset="no_isolation:500:600">无隔离 500</button>
-              <button type="button" class="chip" data-split-preset="no_isolation:800:1000">无隔离 800</button>
-              <button type="button" class="chip" data-split-preset="fine:8:320">细粒度</button>
-              <button type="button" class="chip" data-split-preset="off:180:320">整段不拆</button>
+              <button type="button" class="chip" data-split-preset="app_current:180:320:6">现行 6/180</button>
+              <button type="button" class="chip" data-split-preset="term_capped:280:360:6">上限6/280</button>
+              <button type="button" class="chip" data-split-preset="term_capped:180:320:4">上限4/180</button>
+              <button type="button" class="chip" data-split-preset="no_isolation:180:320:0">无上限 180</button>
+              <button type="button" class="chip" data-split-preset="no_isolation:350:420:0">无上限 350</button>
+              <button type="button" class="chip" data-split-preset="fine:8:320:0">细粒度</button>
+              <button type="button" class="chip" data-split-preset="off:180:320:0">整段不拆</button>
             </div>
           </div>
-          <div class="grid3">
+          <div class="grid2" style="grid-template-columns:repeat(4,minmax(0,1fr))">
             <label class="field">目标合并字长
               <input id="splitTargetChars" type="number" min="60" max="2000" step="20" value="180" />
             </label>
             <label class="field">单组字长上限
               <input id="splitMaxChars" type="number" min="120" max="4000" step="40" value="320" />
+            </label>
+            <label class="field">单块安全术语上限
+              <input id="splitMaxTerms" type="number" min="0" max="30" step="1" value="6" />
             </label>
             <label class="field">极短碎片吸收阈值
               <input id="splitMinFragmentChars" type="number" min="0" max="60" step="1" value="8" />
@@ -709,7 +711,7 @@ let state = {
   rawPromptMode: false,
   rawPromptText: '',
   contextMaxChars: 800,
-  splitConfig: { mode: 'app_current', targetMergeChars: 180, maxSentenceChars: 320, minFragmentChars: 8 },
+  splitConfig: { mode: 'app_current', targetMergeChars: 180, maxSentenceChars: 320, minFragmentChars: 8, maxTermsPerChunk: 6 },
   lookaheadConfig: { mode: 'off', header: '后文参考（仅作语境参考，切勿翻译）：', maxChars: 320 },
   inputMarkup: {
     enabled: true,
@@ -823,6 +825,7 @@ function collectFromUi() {
     targetMergeChars: Number(el('splitTargetChars').value) || 180,
     maxSentenceChars: Number(el('splitMaxChars').value) || 320,
     minFragmentChars: Number(el('splitMinFragmentChars').value) || 0,
+    maxTermsPerChunk: el('splitMaxTerms').value === '' ? 6 : Number(el('splitMaxTerms').value),
   };
   state.lookaheadConfig = {
     mode: el('lookaheadMode').value || 'off',
@@ -943,7 +946,7 @@ async function runSplitPreview() {
         const card = document.createElement('div');
         card.className = 'slice-card';
         const termsHtml = (s.fixedTerms || []).length
-          ? `<span class="badge warn">固定术语: \${esc(s.fixedTerms.join(' / '))}</span>`
+          ? `<span class="badge warn">固定术语(\${s.distinctFixedTerms ?? s.fixedTerms.length}): \${esc(s.fixedTerms.join(' / '))}</span>`
           : '';
         card.innerHTML = `
           <div class="row" style="justify-content:space-between">
@@ -1046,11 +1049,12 @@ function applyStateToUi() {
   el('optCtxMode').value = state.translationOptions.slidingContextMode === 'off' ? 'off' : 'source_only';
   el('optCtxSentences').value = String(state.translationOptions.slidingContextSentences || 2);
   el('optCtxMaxChars').value = String(state.contextMaxChars || 800);
-  const sc = state.splitConfig || { mode: 'app_current', targetMergeChars: 180, maxSentenceChars: 320, minFragmentChars: 8 };
+  const sc = state.splitConfig || { mode: 'app_current', targetMergeChars: 180, maxSentenceChars: 320, minFragmentChars: 8, maxTermsPerChunk: 6 };
   el('splitMode').value = sc.mode || 'app_current';
   el('splitTargetChars').value = String(sc.targetMergeChars || 180);
   el('splitMaxChars').value = String(sc.maxSentenceChars || 320);
   el('splitMinFragmentChars').value = String(sc.minFragmentChars ?? 8);
+  el('splitMaxTerms').value = String(sc.maxTermsPerChunk ?? 6);
   const lc = state.lookaheadConfig || { mode: 'off', header: '后文参考（仅作语境参考，切勿翻译）：', maxChars: 320 };
   el('lookaheadMode').value = lc.mode || 'off';
   el('lookaheadHeader').value = lc.header || '后文参考（仅作语境参考，切勿翻译）：';
@@ -1387,7 +1391,7 @@ async function init() {
 
   el('tabBtnTranslate').onclick = () => switchRightTab('translate');
   el('tabBtnSplit').onclick = () => switchRightTab('split');
-  ['splitMode', 'splitTargetChars', 'splitMaxChars', 'splitMinFragmentChars'].forEach(id => {
+  ['splitMode', 'splitTargetChars', 'splitMaxChars', 'splitMinFragmentChars', 'splitMaxTerms'].forEach(id => {
     el(id).onchange = () => runSplitPreview();
   });
   document.querySelectorAll('[data-split-preset]').forEach(btn => {
@@ -1396,6 +1400,7 @@ async function init() {
       el('splitMode').value = parts[0];
       el('splitTargetChars').value = parts[1];
       el('splitMaxChars').value = parts[2];
+      if (parts.length >= 4) el('splitMaxTerms').value = parts[3];
       runSplitPreview();
     };
   });

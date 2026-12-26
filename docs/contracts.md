@@ -112,7 +112,14 @@
 ### 3.6 译文排版非缓存配置与翻译缓存指纹
 - **非缓存显示选项**：`TranslationTypographyConfig.serifUprightBold`（默认 `true` = 字重 `600`，`false` = `400`，仅在「字体区别」+ 衬线译文字体时生效）、`sentenceInterleaveDisplay`、`retranslateSingleSentence`、`temperature` 均**不进入**翻译缓存键。
 - **缓存键组成**：`TranslationCacheKey` 综合 `bookId`、`sourceHash`、`glossaryFingerprint`、`promptVersion`、`modelId`、`styleId`。  
-  `blockFingerprintRaw` 包含 `split`、`merge`、`tags`、`worldbook`、`preferences`、`template`、`ctxEnabled`、`ctxMode`、`ctxN`、`ctxSeed`、`invertItalicMask` / `invertBoldMask` / `coupledBoldToItalicMask`（若有）、各句 `prompt.fingerprint`（含 `inlineTagWire: 'corner_v2'` 当句含标记时）。
+  `blockFingerprintRaw` 包含 `split`、`merge`、`splitAlgo: 'dp_v2'`、`safeTerms`（启用分句时）、`tags`、`worldbook`、`preferences`、`template`、`ctxEnabled`、`ctxMode`、`ctxN`、`ctxSeed`、`invertItalicMask` / `invertBoldMask` / `coupledBoldToItalicMask`（若有）、各句 `prompt.fingerprint`（含 `inlineTagWire: 'corner_v2'` 当句含标记时）。
+
+### 3.7 统一单阶段 DP 拆句与安全术语上限（`dp_v2`）
+源码：[sentence_splitter.dart](../lib/domain/translation/sentence_splitter.dart)、[term_matcher.dart](../lib/domain/glossary/term_matcher.dart)。
+- **去重安全术语上限**：按去重 `termId` 计，仅统计启用中的 `fixed` 固定术语（`guidance` 译法建议不计入阻断）；默认安全上限 `defaultSafeTermsPerChunk = 6`（实际取 `min(6, maxTermsPerSentence)`）。
+- **弹性目标字长**：保留 `balanced`（目标 `180` / 上限 `320`）与 `longChunk`（目标 `280` / 上限 `360`）；`targetMergeChars` 作为理想目标而非硬切点，允许为保护代词句或吸收短尾在 `maxSentenceChars` 内弹性超目标合并。
+- **中文有歧义代词分层惩罚**：全句扫描**翻译时存在中文歧义**的代词（`they`/`them`/`their`/`theirs`/`themselves`/`it`/`its`/`itself`/`this`/`that`/`these`/`those`/`other`/`others`/`another`/`each`/`both`/`either`/`neither`/`one`/`ones` 及句首 `the other/others/one/ones`）；句首高惩罚（`12000`）、句中中惩罚（`4500`）、无歧义句 `0`。**排除**中文无歧义的 `he`/`him`/`his`/`himself`/`she`/`her`/`hers`/`herself` 及第一/二人称代词。
+- **格式极性隔离**：仍禁止同一通道的 `inverted` 反相句与 `normal` 普通句混并（`inverted + allStyled` 允许合并）。
 
 ---
 
@@ -145,7 +152,7 @@
 - **导出 App 兼容配置 JSON**：`schema: 'anchor_reader_playground_export_v1'`，含 `modelRuntimeConfig`、`translationOptionsConfig`、`sampling`、`customPromptTemplate`、`worldbook`、`preferences`、`glossary`；会话与 `.xlsx` 导入同时同步 `postReplace` 无损替换规则与排除词，预览与运行链路对齐 App `#18` / `#8` / `#6` / `#21` 护栏。
 - **保存评估对比结果 JSON**：`type: 'playground_eval_results_v2'`，保存于 `.gitignore` 排除的 `tool/playground_local/`；**不转储完整术语库与完整 Prompt**，仅保留紧凑 `summary`（含 `glossaryCount`、模型/采样/风格/世界书/偏好/模板）与每轮 `items`（`context`、`source`、`wireSource`［若不同］、`matchedFixedTerms`/`matchedGuidanceTerms`、`output`、`rawOutput`［若不同］、`expected`、`reviewNote`、`warnings`/`repairs`、`baselineOutput`、`metrics`）。加载接口同时兼容 `v1`、`v2` 与完整会话配置 JSON。
 - **输入标注简写转换（`InputMarkupConfig`）**：默认开启 `*...*` → `「...」`、`**...**` → `『...』`、`***...***` → `『「...」』`，并兼容直接粘贴 `<i>...</i>`/`<b>...</b>`；送模前自动执行 `foldInvertedFormatWireMarkers` 反相折叠与复合耦合（多词空格术语不误伤整词正斜体对比）。
-- **拆句模拟与后文前瞻实验（`PlaygroundSplitConfig` / `PlaygroundLookaheadConfig`）**：工作台右半区拆分为 **「翻译测试」 / 「拆句测试」** 双标签页（独立维护 `cases` 与 `splitCases`）。支持 `splitConfig`（`off` / `app_current`［单替换句+180］ / `single_fixed`［单替换句自定义字长］ / `no_isolation` / `fine` / `long_chunk`、`targetMergeChars`、`maxSentenceChars`、`minFragmentChars`）、`lookaheadConfig`（`off` / `fallback_when_no_prev` / `always`、`header`、`maxChars`）及每条样例可选 `nextContext`；新增 `POST /api/split_preview`（无模型多策略对比）与 `POST /api/import_notes_text`（批量导入阅读笔记纯文本）。
+- **拆句模拟与后文前瞻实验（`PlaygroundSplitConfig` / `PlaygroundLookaheadConfig`）**：工作台右半区拆分为 **「翻译测试」 / 「拆句测试」** 双标签页（独立维护 `cases` 与 `splitCases`）。支持 `splitConfig`（`off` / `app_current`［安全上限6+目标180］ / `term_capped`［自定义上限+字长，兼容旧别名 `single_fixed`］ / `no_isolation`［无术语上限］ / `fine` / `long_chunk`、`targetMergeChars`、`maxSentenceChars`、`minFragmentChars`、`maxTermsPerChunk`）、`lookaheadConfig`（`off` / `fallback_when_no_prev` / `always`、`header`、`maxChars`）及每条样例可选 `nextContext`；新增 `POST /api/split_preview`（无模型多策略对比）与 `POST /api/import_notes_text`（批量导入阅读笔记纯文本）。
 
 ---
 

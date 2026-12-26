@@ -62,6 +62,7 @@ import '../../domain/reader/typography/reader_preferences.dart';
 import '../../domain/reader/interaction/reader_tap_hit.dart';
 import '../../domain/reader/interaction/lookup_menu.dart';
 import '../../domain/reader/interaction/lookup_token_rules.dart';
+import '../../domain/translation/inline_format_tags.dart';
 import '../../domain/translation/model_runtime_config.dart';
 import '../../domain/translation/post_replace_rules.dart';
 import '../../domain/translation/prompt_builder.dart';
@@ -3050,11 +3051,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (sourceText.isEmpty) continue;
       scannedBlocks++;
 
-      final fixedSpans = fixedTermSpansForText(sourceText, _bookGlossaryTerms);
+      final safeTermCap = SentenceSplitter.effectiveSafeTermLimit(
+        _translationOptions.maxTermsPerSentence,
+      );
+      final fixedOccs = fixedTermOccurrencesForText(sourceText, _bookGlossaryTerms);
+      final styleSpans = (_translationOptions.preserveInlineFormatTags &&
+              prevBlock.inlines.isNotEmpty &&
+              prevBlock.inlines.map((r) => r.text).join() == sourceText)
+          ? buildStyleSpansFromInlines(prevBlock.inlines)
+          : const <({int start, int end, bool italic, bool bold})>[];
       final slices = SentenceSplitter.split(
         sourceText,
         mergeMode: _translationOptions.sentenceMergeMode,
-        fixedTermSpans: fixedSpans,
+        fixedTermOccurrences: fixedOccs,
+        maxTermsPerChunk: safeTermCap,
+        styleSpans: styleSpans,
       );
 
       if (slices.length > 1) {
@@ -3300,13 +3311,24 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final blockText = chapter.blocks[blockIndex].text;
     if (blockText.trim().isEmpty) return null;
 
-    final fixedSpans = _bookGlossaryTerms.isEmpty
-        ? const <({int start, int end})>[]
-        : fixedTermSpansForText(blockText, _bookGlossaryTerms);
+    final safeTermCap = SentenceSplitter.effectiveSafeTermLimit(
+      _translationOptions.maxTermsPerSentence,
+    );
+    final blockObj = chapter.blocks[blockIndex];
+    final fixedOccs = _bookGlossaryTerms.isEmpty
+        ? const <({int start, int end, String termId})>[]
+        : fixedTermOccurrencesForText(blockText, _bookGlossaryTerms);
+    final styleSpans = (_translationOptions.preserveInlineFormatTags &&
+            blockObj.inlines.isNotEmpty &&
+            blockObj.inlines.map((r) => r.text).join() == blockText)
+        ? buildStyleSpansFromInlines(blockObj.inlines)
+        : const <({int start, int end, bool italic, bool bold})>[];
     final enSents = SentenceSplitter.split(
       blockText,
       mergeMode: _translationOptions.sentenceMergeMode,
-      fixedTermSpans: fixedSpans,
+      fixedTermOccurrences: fixedOccs,
+      maxTermsPerChunk: safeTermCap,
+      styleSpans: styleSpans,
     );
     if (enSents.length < 2) return null;
 
@@ -3321,6 +3343,9 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         sentenceTargets: fullSentenceTargets.isEmpty ? null : fullSentenceTargets,
         mergeMode: _translationOptions.sentenceMergeMode,
         activeTerms: _bookGlossaryTerms,
+        maxTermsPerChunk: safeTermCap,
+        sourceInlines:
+            _translationOptions.preserveInlineFormatTags ? blockObj.inlines : null,
         glossaryVersion: _glossaryVersion,
       );
       if (items == null || items.length != enSents.length) return null;
@@ -7947,6 +7972,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             streaming: isStreaming,
             mergeMode: _translationOptions.sentenceMergeMode,
             activeTerms: _bookGlossaryTerms,
+            maxTermsPerChunk: SentenceSplitter.effectiveSafeTermLimit(
+              _translationOptions.maxTermsPerSentence,
+            ),
+            sourceInlines: _translationOptions.preserveInlineFormatTags
+                ? block.inlines
+                : null,
             glossaryVersion: _glossaryVersion,
           )
         : null;

@@ -238,21 +238,35 @@ class TermMatcher {
       ch == '\u00AD' || ch == '\u200B' || ch == '\uFEFF';
 }
 
+/// Returns `[start, end)` spans together with `termId` for active **fixed**
+/// glossary terms (excluding soft `guidance` entries) found in [text]. Used for
+/// deduplicated safe-term budgeting during DP sentence splitting.
+List<({int start, int end, String termId})> fixedTermOccurrencesForText(
+  String text,
+  Iterable<GlossaryTerm> terms, [
+  TermMatcher? matcher,
+]) {
+  if (text.isEmpty) return const <({int start, int end, String termId})>[];
+  final activeFixed = terms.where((t) => t.active && !t.isGuidance);
+  final effectiveMatcher = matcher ?? TermMatcher();
+  final matches = effectiveMatcher.match(text, activeFixed);
+  if (matches.isEmpty) return const <({int start, int end, String termId})>[];
+  return <({int start, int end, String termId})>[
+    for (final m in matches) (start: m.start, end: m.end, termId: m.term.id),
+  ];
+}
+
 /// Returns `[start, end)` spans for active **fixed** glossary terms (excluding
-/// soft `guidance` entries) found in [text]. Used as hard isolation boundaries
-/// during balanced sentence splitting.
+/// soft `guidance` entries) found in [text].
 List<({int start, int end})> fixedTermSpansForText(
   String text,
   Iterable<GlossaryTerm> terms, [
   TermMatcher? matcher,
 ]) {
-  if (text.isEmpty) return const <({int start, int end})>[];
-  final activeFixed = terms.where((t) => t.active && !t.isGuidance);
-  final effectiveMatcher = matcher ?? TermMatcher();
-  final matches = effectiveMatcher.match(text, activeFixed);
-  if (matches.isEmpty) return const <({int start, int end})>[];
+  final occs = fixedTermOccurrencesForText(text, terms, matcher);
+  if (occs.isEmpty) return const <({int start, int end})>[];
   return <({int start, int end})>[
-    for (final m in matches) (start: m.start, end: m.end),
+    for (final o in occs) (start: o.start, end: o.end),
   ];
 }
 

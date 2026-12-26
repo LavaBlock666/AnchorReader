@@ -48,13 +48,15 @@ class SentenceSlice {
   final String text;
 }
 
-/// 英文分句器（P2.6 / P2.9 / P3.2）：
+/// 英文分句器（P2.6 / P2.9 / P3.2 / P3.6-A）：
 /// - 正确豁免缩写（`Mr.`/`Dr.`/`i.e.`/`U.S.A.`/单字母首字母缩写）、小数与省略号；
 /// - 保护段内成对双引号（`“...”` 与 `"..."`），避免引号内多句拆散导致译文引号错位；
 /// - 保护省略号/逗号后紧接引号或小写归属语（如 `“Who...,she began to ask…”`）不被误拆；
-/// - 支持 `fixedTermSpans` 单替换句合并约束（禁止合并两个均含固定术语的句子；无替换句可并入相邻替换句）；
+/// - 支持 `fixedTermOccurrences` 去重安全术语上限（默认 `6` 条/块，含 `译法建议` 不计入阻断）；
 /// - 支持 `styleSpans` 动态检测每句斜体/粗体极性，避免反相句与普通句强行混并；
-/// - `balanced`/`longChunk` 在连续可合并区间内使用 DP 均衡划分（最少组数 → 最小化最大组长度 + 指代不明代词边界软惩罚）；
+/// - `balanced`/`longChunk` 使用统一单阶段 DP：联合优化贴近目标块大小（允许在 `maxSentenceChars`
+///   内弹性合并）、术语负载均衡及中文有歧义代词边界软惩罚（仅检测 `it`/`they`/`them` 等，
+///   忽略中文无歧义的 `he`/`she`）；
 /// - 严格保证 `[start, end)` 与原文偏移一致。
 class SentenceSplitter {
   const SentenceSplitter._();
@@ -62,7 +64,16 @@ class SentenceSplitter {
   static const int defaultMinFragmentChars = 8;
   static const int defaultMaxSentenceChars = 320;
   static const int defaultProtectedPairMaxChars = 480;
-  static const int _ambiguousPronounCutPenalty = 30;
+  static const int defaultSafeTermsPerChunk = 6;
+  static const double _leadingPronounCutPenalty = 12000.0;
+  static const double _interiorPronounCutPenalty = 4500.0;
+  static const double _termBalanceWeight = 250.0;
+  static const double _overshootWeight = 2.0;
+
+  /// Returns the effective safe fixed-term count per merged chunk, bounded by
+  /// both [defaultSafeTermsPerChunk] and the user's [maxTermsPerSentence].
+  static int effectiveSafeTermLimit(int maxTermsPerSentence) =>
+      math.min(defaultSafeTermsPerChunk, math.max(1, maxTermsPerSentence));
 
   static const List<String> _abbreviations = <String>[
     'mr.',
@@ -97,32 +108,32 @@ class SentenceSplitter {
     0x2018, 0x201C, // ‘ “
   };
 
-  static const Set<String> _ambiguousPronounStarts = <String>{
-    'he',
-    'she',
+  /// Third-person / demonstrative / indefinite pronouns that are ambiguous in
+  /// Chinese translation (e.g. `it`/`they`/`them` -> 他/她/它/他们/她们/它们).
+  /// Unambiguous gendered pronouns (`he`/`she`/`him`/`her`/`his`/`hers`) and
+  /// 1st/2nd person pronouns are intentionally excluded.
+  static const Set<String> _ambiguousTranslationPronouns = <String>{
     'they',
     'them',
     'their',
     'theirs',
-    'him',
-    'his',
-    'her',
-    'hers',
+    'themselves',
     'it',
     'its',
+    'itself',
+    'this',
+    'that',
+    'these',
+    'those',
     'other',
     'others',
-    'each',
     'another',
+    'each',
     'both',
     'either',
     'neither',
     'one',
     'ones',
-    'this',
-    'that',
-    'these',
-    'those',
   };
 
   static bool _isWs(int c) =>
@@ -152,7 +163,7 @@ class SentenceSplitter {
     return false;
   }
 
-  static bool _startsWithAmbiguousPronoun(
+  static double _pronounCutPenalty(
     String text,
     int spanStart,
     int spanEnd,
@@ -166,13 +177,68 @@ class SentenceSplitter {
       }
       break;
     }
-    if (i >= spanEnd || !_isAsciiAlpha(text.codeUnitAt(i))) return false;
-    final wordStart = i;
-    while (i < spanEnd && _isAsciiAlpha(text.codeUnitAt(i))) {
-      i++;
+
+    String? firstWord;
+    String? secondWord;
+    var hasInteriorAmbiguous = false;
+
+    while (i < spanEnd) {
+      while (i < spanEnd && !_isAsciiAlpha(text.codeUnitAt(i))) {
+        i++;
+      }
+      if (i >= spanEnd) break;
+      final wordStart = i;
+      while (i < spanEnd && _isAsciiAlpha(text.codeUnitAt(i))) {
+        i++;
+      }
+      final word = text.substring(wordStart, i).toLowerCase();
+      if (firstWord == null) {
+        firstWord = word;
+        if (_ambiguousTranslationPronouns.contains(word)) {
+          return _leadingPronounCutPenalty;
+        }
+      } else {
+        secondWord ??= word;
+        if (firstWord == 'the' &&
+            secondWord == word &&
+            (word == 'other' ||
+                word == 'others' ||
+                word == 'one' ||
+                word == 'ones')) {
+          return _leadingPronounCutPenalty;
+        }
+        if (_ambiguousTranslationPronouns.contains(word)) {
+          hasInteriorAmbiguous = true;
+        }
+      }
     }
-    final firstWord = text.substring(wordStart, i).toLowerCase();
-    return _ambiguousPronounStarts.contains(firstWord);
+
+    return hasInteriorAmbiguous ? _interiorPronounCutPenalty : 0.0;
+  }
+
+  static Set<String> _termIdsForSpan(
+    int start,
+    int end,
+    List<({int start, int end, String termId})> occurrences,
+  ) {
+    if (occurrences.isEmpty || end <= start) return const <String>{};
+    Set<String>? ids;
+    for (final occ in occurrences) {
+      if (occ.end > start && occ.start < end) {
+        (ids ??= <String>{}).add(occ.termId);
+      }
+    }
+    return ids ?? const <String>{};
+  }
+
+  static int _mergedDistinctTermCount(Set<String> a, Set<String> b) {
+    if (a.isEmpty) return b.length;
+    if (b.isEmpty) return a.length;
+    var count = a.length;
+    for (final id in b) {
+      if (!a.contains(id)) count++;
+    }
+    return count;
   }
 
   /// 收集文本中成对双引号范围 `[start, end]`（闭区间）。
@@ -459,98 +525,86 @@ class SentenceSplitter {
     return italicConflict || boldConflict;
   }
 
-  /// DP optimal balanced partition of a contiguous run of sentence spans.
-  /// Primary goal: minimize group count `k`.
-  /// Secondary goal: minimize `maxGroupLen + pronounCuts * _ambiguousPronounCutPenalty`.
-  /// Tie-breaker: minimize sum of squared deviations from ideal group length `totalLen / k`.
-  /// Constraint: at most ONE sentence containing fixed terms per merged group.
+  /// Unified single-stage DP partition of a contiguous style-compatible run:
+  /// minimizes total cost combining:
+  /// - closeness to [targetMergeChars] (allows elastic overshoot up to
+  ///   [maxMergeChars] at higher penalty to avoid pronoun cuts / short tails);
+  /// - deduplicated fixed-term load balance (hard-capped at [maxTermsPerChunk]
+  ///   when `> 0`);
+  /// - tiered Chinese-ambiguous pronoun boundary penalties (leading > interior
+  ///   > none; excludes unambiguous `he`/`she`).
   static List<({int start, int end})> _partitionRunBalanced(
     String text,
     List<({int start, int end})> run, {
-    required List<bool> hasFixedFlags,
+    required List<Set<String>> sentenceTermIds,
     required int targetMergeChars,
+    required int maxMergeChars,
+    required int maxTermsPerChunk,
   }) {
     final m = run.length;
     if (m <= 1) return run;
 
-    final startWithPronoun = List<bool>.generate(
+    final effectiveMax = math.max(targetMergeChars, maxMergeChars);
+    final scale = 180.0 / math.max(60, targetMergeChars);
+    final cutPenalty = List<double>.generate(
       m,
-      (idx) => idx > 0 && _startsWithAmbiguousPronoun(text, run[idx].start, run[idx].end),
+      (idx) => idx > 0 ? _pronounCutPenalty(text, run[idx].start, run[idx].end) : 0.0,
       growable: false,
     );
 
-    // Step 1: Compute minimum number of groups `minGroups[i]` for suffix run[i..m).
-    final minGroups = List<int>.filled(m + 1, 0);
-    for (var i = m - 1; i >= 0; i--) {
-      var best = 1 + minGroups[i + 1];
-      var fixedCount = hasFixedFlags[i] ? 1 : 0;
-      for (var j = i + 1; j < m; j++) {
-        if (hasFixedFlags[j]) fixedCount++;
-        if (fixedCount > 1) break;
-        if (run[j].end - run[i].start > targetMergeChars) break;
-        final cand = 1 + minGroups[j + 1];
-        if (cand < best) best = cand;
-      }
-      minGroups[i] = best;
-    }
-
-    final totalGroups = minGroups[0];
-    if (totalGroups == m) return run;
-    if (totalGroups == 1) {
-      return <({int start, int end})>[(start: run.first.start, end: run.last.end)];
-    }
-
-    final totalLen = run.fold<int>(0, (acc, s) => acc + (s.end - s.start));
-    final idealMean = totalLen / totalGroups;
-
     final nextIdx = List<int>.filled(m, m);
-    final bestScore = List<int>.filled(m + 1, 0);
-    final bestMaxLen = List<int>.filled(m + 1, 0);
-    final bestPronounCuts = List<int>.filled(m + 1, 0);
-    final bestSqDev = List<double>.filled(m + 1, 0.0);
+    final dpCost = List<double>.filled(m + 1, 0.0);
+    final dpGroups = List<int>.filled(m + 1, 0);
+    final dpMaxLen = List<int>.filled(m + 1, 0);
 
     for (var i = m - 1; i >= 0; i--) {
-      final requiredGroups = minGroups[i];
       var found = false;
       var chosenJ = i;
-      var chosenMax = 0;
-      var chosenCuts = 0;
-      var chosenScore = 0;
-      var chosenSqDev = 0.0;
-      var fixedCount = 0;
+      var chosenCost = double.infinity;
+      var chosenGroups = m;
+      var chosenMaxLen = 0;
+      final groupTerms = <String>{};
 
       for (var j = i; j < m; j++) {
-        if (hasFixedFlags[j]) fixedCount++;
-        if (j > i && fixedCount > 1) break;
+        groupTerms.addAll(sentenceTermIds[j]);
         final groupLen = run[j].end - run[i].start;
-        if (j > i && groupLen > targetMergeChars) break;
-        if (1 + minGroups[j + 1] != requiredGroups) continue;
+        if (j > i) {
+          if (groupLen > effectiveMax) break;
+          if (maxTermsPerChunk > 0 && groupTerms.length > maxTermsPerChunk) {
+            break;
+          }
+        }
 
-        final subMax = bestMaxLen[j + 1];
-        final candMax = groupLen > subMax ? groupLen : subMax;
-        final cutAtEnd = (j + 1 < m && startWithPronoun[j + 1]) ? 1 : 0;
-        final candCuts = bestPronounCuts[j + 1] + cutAtEnd;
-        final candScore = candMax + candCuts * _ambiguousPronounCutPenalty;
-        final dev = groupLen - idealMean;
-        final candSqDev = bestSqDev[j + 1] + dev * dev;
+        final scaledDelta = (groupLen - targetMergeChars) * scale;
+        final lenCost = groupLen <= targetMergeChars
+            ? scaledDelta * scaledDelta
+            : _overshootWeight * scaledDelta * scaledDelta;
+        final termCount = groupTerms.length;
+        final termCost = _termBalanceWeight * termCount * termCount;
+        final boundaryPenalty = (j + 1 < m) ? cutPenalty[j + 1] : 0.0;
 
-        if (!found ||
-            candScore < chosenScore ||
-            (candScore == chosenScore && candSqDev < chosenSqDev - 1e-6)) {
+        final candCost = lenCost + termCost + boundaryPenalty + dpCost[j + 1];
+        final candGroups = 1 + dpGroups[j + 1];
+        final candMaxLen = groupLen > dpMaxLen[j + 1] ? groupLen : dpMaxLen[j + 1];
+
+        final better = !found ||
+            candCost < chosenCost - 1e-6 ||
+            ((candCost - chosenCost).abs() <= 1e-6 &&
+                (candGroups < chosenGroups ||
+                    (candGroups == chosenGroups && candMaxLen < chosenMaxLen)));
+        if (better) {
           found = true;
           chosenJ = j;
-          chosenMax = candMax;
-          chosenCuts = candCuts;
-          chosenScore = candScore;
-          chosenSqDev = candSqDev;
+          chosenCost = candCost;
+          chosenGroups = candGroups;
+          chosenMaxLen = candMaxLen;
         }
       }
 
       nextIdx[i] = chosenJ + 1;
-      bestMaxLen[i] = chosenMax;
-      bestPronounCuts[i] = chosenCuts;
-      bestScore[i] = chosenScore;
-      bestSqDev[i] = chosenSqDev;
+      dpCost[i] = chosenCost;
+      dpGroups[i] = chosenGroups;
+      dpMaxLen[i] = chosenMaxLen;
     }
 
     final result = <({int start, int end})>[];
@@ -570,6 +624,9 @@ class SentenceSplitter {
     int? targetMergeChars,
     int? maxSentenceChars,
     List<({int start, int end})> fixedTermSpans = const <({int start, int end})>[],
+    List<({int start, int end, String termId})> fixedTermOccurrences =
+        const <({int start, int end, String termId})>[],
+    int? maxTermsPerChunk,
     List<({int start, int end, bool italic, bool bold})> styleSpans =
         const <({int start, int end, bool italic, bool bold})>[],
   }) {
@@ -577,6 +634,19 @@ class SentenceSplitter {
     final effectiveMin = minFragmentChars ?? defaultMinFragmentChars;
     final effectiveTarget = targetMergeChars ?? mergeMode.targetMergeChars;
     final effectiveMax = maxSentenceChars ?? mergeMode.maxSentenceChars;
+    final effectiveTermLimit = maxTermsPerChunk ?? defaultSafeTermsPerChunk;
+    final effectiveOccurrences = fixedTermOccurrences.isNotEmpty
+        ? fixedTermOccurrences
+        : (fixedTermSpans.isEmpty
+            ? const <({int start, int end, String termId})>[]
+            : <({int start, int end, String termId})>[
+                for (var k = 0; k < fixedTermSpans.length; k++)
+                  (
+                    start: fixedTermSpans[k].start,
+                    end: fixedTermSpans[k].end,
+                    termId: 'span_$k',
+                  ),
+              ]);
     final protectLimit = math.max(effectiveMax, defaultProtectedPairMaxChars);
     final n = text.length;
     final protectedPairs = _findProtectedPairedSpans(
@@ -714,9 +784,9 @@ class SentenceSplitter {
     }
     if (rawSpans.isEmpty) return const <SentenceSlice>[];
 
-    // Step 1: merge tiny fragments (< effectiveMin) cleanly within effectiveMax.
-    // Rule: never merge two fixed-term sentences together, and never merge
-    // sentences with conflicting inverted vs normal inline style regimes.
+    // Step 1: merge tiny fragments (< effectiveMin) cleanly within effectiveMax
+    // and deduplicated safe fixed-term limit, avoiding conflicting inverted vs
+    // normal inline style regimes.
     ({InlineStyleRegime italic, InlineStyleRegime bold}) regimeFor(
       ({int start, int end}) span,
     ) =>
@@ -742,25 +812,33 @@ class SentenceSplitter {
           idx++;
           continue;
         }
-        final curHasFixed = spanHasFixedTerm(cur.start, cur.end, fixedTermSpans);
+        final curTerms = _termIdsForSpan(cur.start, cur.end, effectiveOccurrences);
         final curRegime = regimeFor(cur);
         final canPrev = idx > 0 &&
             cur.end - merged[idx - 1].start <= effectiveMax &&
-            !(curHasFixed &&
-                spanHasFixedTerm(
-                  merged[idx - 1].start,
-                  merged[idx - 1].end,
-                  fixedTermSpans,
-                )) &&
+            (effectiveTermLimit <= 0 ||
+                _mergedDistinctTermCount(
+                      curTerms,
+                      _termIdsForSpan(
+                        merged[idx - 1].start,
+                        merged[idx - 1].end,
+                        effectiveOccurrences,
+                      ),
+                    ) <=
+                    effectiveTermLimit) &&
             !_regimesConflict(curRegime, regimeFor(merged[idx - 1]));
         final canNext = idx + 1 < merged.length &&
             merged[idx + 1].end - cur.start <= effectiveMax &&
-            !(curHasFixed &&
-                spanHasFixedTerm(
-                  merged[idx + 1].start,
-                  merged[idx + 1].end,
-                  fixedTermSpans,
-                )) &&
+            (effectiveTermLimit <= 0 ||
+                _mergedDistinctTermCount(
+                      curTerms,
+                      _termIdsForSpan(
+                        merged[idx + 1].start,
+                        merged[idx + 1].end,
+                        effectiveOccurrences,
+                      ),
+                    ) <=
+                    effectiveTermLimit) &&
             !_regimesConflict(curRegime, regimeFor(merged[idx + 1]));
 
         if (canPrev) {
@@ -779,8 +857,8 @@ class SentenceSplitter {
 
     // Step 1b: partition into maximal contiguous runs with compatible style
     // regimes (inverted never mixes with normal on the same channel), then
-    // apply DP balanced grouping enforcing at most ONE fixed-term sentence per
-    // merged chunk.
+    // apply unified single-stage DP balancing target length, deduplicated term
+    // load, and Chinese-ambiguous pronoun boundary penalties.
     List<({int start, int end})> grouped;
     if ((mergeMode == SentenceMergeMode.balanced ||
             mergeMode == SentenceMergeMode.longChunk) &&
@@ -813,16 +891,18 @@ class SentenceSplitter {
           runEnd++;
         }
         final runSlice = merged.sublist(runStart, runEnd);
-        final hasFixedFlags = [
+        final sentenceTermIds = [
           for (final s in runSlice)
-            spanHasFixedTerm(s.start, s.end, fixedTermSpans),
+            _termIdsForSpan(s.start, s.end, effectiveOccurrences),
         ];
         grouped.addAll(
           _partitionRunBalanced(
             text,
             runSlice,
-            hasFixedFlags: hasFixedFlags,
+            sentenceTermIds: sentenceTermIds,
             targetMergeChars: effectiveTarget,
+            maxMergeChars: effectiveMax,
+            maxTermsPerChunk: effectiveTermLimit,
           ),
         );
         runStart = runEnd;

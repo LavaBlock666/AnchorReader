@@ -208,13 +208,14 @@ void main() {
     });
   });
 
-  group('P3.2 #1 #4 #5 #15 #16 SentenceSplitter & Postprocessor', () {
-    test('#1 DP balanced grouping splits 5 equal sentences as 2+3 or 3+2 (not 4+1)', () {
-      const s1 = 'The cold morning wind swept down the hill.'; // 42
-      const s2 = 'Dry pine needles drifted across the path.'; // 41
-      const s3 = 'Dark clouds gathered far above the ridge.'; // 41
-      const s4 = 'Birds hurried silently back to the trees.'; // 41
-      const s5 = 'Quiet shadows lengthened near the doorway.'; // 42
+  group('P3.2 / P3.6-A SentenceSplitter unified DP & Postprocessor', () {
+    test('#1 unified DP balanced grouping splits 5x60-char sentences into 2+3/3+2 and merges short paragraphs toward target', () {
+      // 5 x ~60 chars (~304 total) -> splits cleanly as 2+3 or 3+2 near target 180.
+      const s1 = 'The cold morning wind swept rapidly down the rocky hillside.';
+      const s2 = 'Dry pine needles drifted quietly across the winding pathway.';
+      const s3 = 'Dark heavy clouds gathered far above the distant mountain ridge.';
+      const s4 = 'Small birds hurried silently back into the shelter of trees.';
+      const s5 = 'Quiet shadows lengthened slowly near the wooden garden door.';
       const paragraph = '$s1 $s2 $s3 $s4 $s5';
 
       final slices = SentenceSplitter.split(
@@ -223,95 +224,119 @@ void main() {
       );
       expect(slices.length, 2);
       final lens = slices.map((s) => s.text.length).toList();
-      expect(lens.every((l) => l <= 135), isTrue, reason: 'Actual lengths: $lens');
+      expect(lens.every((l) => l >= 110 && l <= 200), isTrue, reason: 'Actual lengths: $lens');
       for (final s in slices) {
         expect(paragraph.substring(s.start, s.end), s.text);
       }
-    });
 
-    test('#16 pronoun boundary soft penalty keeps ambiguous pronoun with previous sentence', () {
-      const s1 = 'Rain fell steadily across the wide yard.'; // 40
-      const s2 = 'Maria stepped softly beside the doorway.'; // 40
-      const s3 = 'She paused to listen to the distant bell.'; // 41 -> starts with She
-      const s4 = 'Bright lanterns glowed behind wet glass.'; // 40
-      const s5 = 'Warm smoke drifted upward from the roof.'; // 40
-      const paragraph = '$s1 $s2 $s3 $s4 $s5';
-
-      final slices = SentenceSplitter.split(
-        paragraph,
+      // Shorter 209-char paragraph merges into 1 chunk (closer to target 180 than 83+125).
+      const shortPara =
+          'The cold morning wind swept down the hill. '
+          'Dry pine needles drifted across the path. '
+          'Dark clouds gathered far above the ridge. '
+          'Birds hurried silently back to the trees. '
+          'Quiet shadows lengthened near the doorway.';
+      final shortSlices = SentenceSplitter.split(
+        shortPara,
         mergeMode: SentenceMergeMode.balanced,
       );
-      expect(slices.length, 2);
-      expect(slices[0].text, contains('She paused'));
-      expect(slices[1].text.startsWith('She '), isFalse);
+      expect(shortSlices.length, 1);
     });
 
-    test('#4 single-fixed-term rule merges plain sentences into fixed sentence and never merges two fixed sentences', () {
-      const p =
-          'The road climbed steeply upward past the rocks. '
-          'Alder stopped beside the cold stream. '
-          'Sunlight flickered gently on the moss.';
-      final oneFixed = [
-        _term('1', 'Alder', '奥尔德', mode: GlossaryTermMode.fixed),
-        _term('2', 'stream', '小溪/溪流', mode: GlossaryTermMode.guidance),
-      ];
-      final mergedWithOneFixed = SentenceSplitter.split(
-        p,
-        mergeMode: SentenceMergeMode.longChunk,
-        fixedTermSpans: fixedTermSpansForText(p, oneFixed),
-      );
-      expect(mergedWithOneFixed.length, 1);
+    test('#16 Chinese-ambiguous pronouns (it/they/them) merge upward; unambiguous he/she do not trigger penalty', () {
+      // Exact ~255-char (80 + 80 + 92) apples-to-apples comparison:
+      // - Cutting before s3 pays +12000 for leading `They` or +4500 for interior `it`,
+      //   so unified DP shifts the cut earlier to [s1] | [s2 + s3] (174 chars, near target 180)
+      //   keeping the ambiguous-pronoun sentence attached to s2!
+      // - For unambiguous `She` (+0 penalty), DP keeps [s1 + s2] | [She...] (161 + 92).
+      const s12 =
+          'Rain fell steadily across the wide stone courtyard while the lanterns burned dim. '
+          'Cold shadows stretched along the damp garden wall beside the narrow wooden gate. ';
 
-      // Two fixed-term sentences never merge together, even inside longChunk.
-      const pTwoFixed =
-          'Alder paused by the gate. '
-          'Bram walked down the lane. '
-          'The evening breeze cooled the stone wall.';
-      final twoFixed = [
-        _term('1', 'Alder', '奥尔德', mode: GlossaryTermMode.fixed),
-        _term('2', 'Bram', '布拉姆', mode: GlossaryTermMode.fixed),
-      ];
-      final twoFixedSlices = SentenceSplitter.split(
-        pTwoFixed,
-        mergeMode: SentenceMergeMode.longChunk,
-        fixedTermSpans: fixedTermSpansForText(pTwoFixed, twoFixed),
+      final ambSlices = SentenceSplitter.split(
+        '${s12}They waited silently behind the heavy oak door for a signal coming from the upper balcony.',
+        mergeMode: SentenceMergeMode.balanced,
       );
-      expect(twoFixedSlices.length, 2);
-      expect(twoFixedSlices[0].text, 'Alder paused by the gate.');
-      expect(
-        twoFixedSlices[1].text,
-        'Bram walked down the lane. The evening breeze cooled the stone wall.',
-      );
+      expect(ambSlices.length, 2);
+      expect(ambSlices[1].text, contains('Cold shadows'));
+      expect(ambSlices[1].text, contains('They waited'));
+      expect(ambSlices[1].text.startsWith('They '), isFalse);
 
-      // Plain + fixed + plain + fixed + plain -> 2 balanced chunks, each with 1 fixed sentence.
-      const pAlternating =
-          'Rain fell on the roof. '
-          'Alder lit the lamp. '
-          'Shadows shifted across the hall. '
-          'Bram shut the heavy door. '
-          'Silence returned at last.';
-      final alternatingSlices = SentenceSplitter.split(
-        pAlternating,
-        mergeMode: SentenceMergeMode.longChunk,
-        fixedTermSpans: fixedTermSpansForText(pAlternating, twoFixed),
+      final interiorSlices = SentenceSplitter.split(
+        '${s12}Without warning, the fierce wind shook it wildly against the rusted iron gate latch again.',
+        mergeMode: SentenceMergeMode.balanced,
       );
-      expect(alternatingSlices.length, 2);
-      for (final slice in alternatingSlices) {
-        final hasAlder = slice.text.contains('Alder');
-        final hasBram = slice.text.contains('Bram');
-        expect(hasAlder && hasBram, isFalse);
+      expect(interiorSlices.length, 2);
+      expect(interiorSlices[1].text, contains('Cold shadows'));
+      expect(interiorSlices[1].text, contains('shook it'));
+
+      final genderedSlices = SentenceSplitter.split(
+        '${s12}She waited silently behind the heavy oak door for a signal coming from the upper balcony.',
+        mergeMode: SentenceMergeMode.balanced,
+      );
+      expect(genderedSlices.length, 2);
+      expect(genderedSlices[1].text.startsWith('She '), isTrue);
+    });
+
+    test('#4 deduplicated safe fixed-term cap (default 6) allows merging short blocks and splits on 7+ distinct terms', () {
+      // Repeated occurrences of the SAME term.id count as 1, so short chunks merge to 1.
+      const pRepeated =
+          'Alder stopped by the gate. Alder checked the lock. '
+          'Alder waited quietly. Sunlight warmed the stone wall.';
+      final repeatedTerms = [
+        _term('1', 'Alder', '奥尔德', mode: GlossaryTermMode.fixed),
+        _term('2', 'wall', '石墙', mode: GlossaryTermMode.guidance),
+      ];
+      final repeatedSlices = SentenceSplitter.split(
+        pRepeated,
+        mergeMode: SentenceMergeMode.balanced,
+        fixedTermOccurrences: fixedTermOccurrencesForText(pRepeated, repeatedTerms),
+      );
+      expect(repeatedSlices.length, 1);
+
+      // 8 distinct fixed terms (with 1-2 per sentence) must split so every chunk has <= 6 distinct fixed terms.
+      const pEight =
+          'Alder met Bram. '
+          'Cora greeted Dain. '
+          'Elin called Finn. '
+          'Gwen saw Hale.';
+      final eightTerms = [
+        _term('1', 'Alder', '奥尔德'),
+        _term('2', 'Bram', '布拉姆'),
+        _term('3', 'Cora', '科拉'),
+        _term('4', 'Dain', '戴恩'),
+        _term('5', 'Elin', '艾琳'),
+        _term('6', 'Finn', '芬恩'),
+        _term('7', 'Gwen', '格温'),
+        _term('8', 'Hale', '黑尔'),
+      ];
+      final occs = fixedTermOccurrencesForText(pEight, eightTerms);
+      final eightSlices = SentenceSplitter.split(
+        pEight,
+        mergeMode: SentenceMergeMode.balanced,
+        fixedTermOccurrences: occs,
+        maxTermsPerChunk: SentenceSplitter.defaultSafeTermsPerChunk,
+      );
+      expect(eightSlices.length, 2);
+      for (final slice in eightSlices) {
+        final distinct = <String>{
+          for (final o in occs)
+            if (o.end > slice.start && o.start < slice.end) o.termId,
+        };
+        expect(distinct.length, lessThanOrEqualTo(6));
       }
 
-      // If only guidance is present, fixedSpans is empty -> merges cleanly.
+      // Guidance-only terms never force a split.
       final guidanceOnly = [
-        _term('2', 'stream', '小溪/溪流', mode: GlossaryTermMode.guidance),
+        for (var k = 0; k < 8; k++)
+          _term('g$k', eightTerms[k].source, eightTerms[k].target, mode: GlossaryTermMode.guidance),
       ];
-      final mergedSlices = SentenceSplitter.split(
-        p,
-        mergeMode: SentenceMergeMode.longChunk,
-        fixedTermSpans: fixedTermSpansForText(p, guidanceOnly),
+      final guidanceSlices = SentenceSplitter.split(
+        pEight,
+        mergeMode: SentenceMergeMode.balanced,
+        fixedTermOccurrences: fixedTermOccurrencesForText(pEight, guidanceOnly),
       );
-      expect(mergedSlices.length, 1);
+      expect(guidanceSlices.length, 1);
     });
 
     test('#15 #5 protects ellipsis/comma dialogue attribution even inside unclosed/long quotes', () {

@@ -902,14 +902,23 @@ List<SentenceInterleaveItem>? resolveSentenceInterleaveItems({
   bool streaming = false,
   SentenceMergeMode mergeMode = SentenceMergeMode.balanced,
   List<GlossaryTerm> activeTerms = const <GlossaryTerm>[],
+  int maxTermsPerChunk = SentenceSplitter.defaultSafeTermsPerChunk,
+  List<EpubInline>? sourceInlines,
 }) {
-  final fixedSpans = activeTerms.isEmpty
-      ? const <({int start, int end})>[]
-      : fixedTermSpansForText(sourceText, activeTerms);
+  final fixedOccs = activeTerms.isEmpty
+      ? const <({int start, int end, String termId})>[]
+      : fixedTermOccurrencesForText(sourceText, activeTerms);
+  final styleSpans = (sourceInlines != null &&
+          sourceInlines.isNotEmpty &&
+          sourceInlines.map((r) => r.text).join() == sourceText)
+      ? buildStyleSpansFromInlines(sourceInlines)
+      : const <({int start, int end, bool italic, bool bold})>[];
   final enSents = SentenceSplitter.split(
     sourceText,
     mergeMode: mergeMode,
-    fixedTermSpans: fixedSpans,
+    fixedTermOccurrences: fixedOccs,
+    maxTermsPerChunk: maxTermsPerChunk,
+    styleSpans: styleSpans,
   );
   if (enSents.length < 2) return null;
 
@@ -1217,13 +1226,16 @@ class TranslationRenderCache {
     bool streaming = false,
     SentenceMergeMode mergeMode = SentenceMergeMode.balanced,
     List<GlossaryTerm> activeTerms = const <GlossaryTerm>[],
+    int maxTermsPerChunk = SentenceSplitter.defaultSafeTermsPerChunk,
+    List<EpubInline>? sourceInlines,
     int glossaryVersion = 0,
   }) {
     final targetsSig = sentenceTargets == null
         ? 'null'
         : '${sentenceTargets.length}:${sentenceTargets.join('\u0001').hashCode}';
+    final inlinesSig = sourceInlines == null ? 0 : identityHashCode(sourceInlines);
     final key =
-        '$blockKey|$streaming|${mergeMode.id}|$glossaryVersion|${sourceText.hashCode}|${fullTranslation.hashCode}|$targetsSig';
+        '$blockKey|$streaming|${mergeMode.id}|$maxTermsPerChunk|$inlinesSig|$glossaryVersion|${sourceText.hashCode}|${fullTranslation.hashCode}|$targetsSig';
     if (_interleaveCache.containsKey(key)) {
       final hit = _interleaveCache.remove(key);
       _interleaveCache[key] = hit;
@@ -1236,6 +1248,8 @@ class TranslationRenderCache {
       streaming: streaming,
       mergeMode: mergeMode,
       activeTerms: activeTerms,
+      maxTermsPerChunk: maxTermsPerChunk,
+      sourceInlines: sourceInlines,
     );
     _interleaveCache[key] = computed;
     while (_interleaveCache.length > maxInterleaveEntries) {

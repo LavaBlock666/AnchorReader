@@ -467,27 +467,31 @@ class PlaygroundSplitConfig {
     this.targetMergeChars = 180,
     this.maxSentenceChars = 320,
     this.minFragmentChars = SentenceSplitter.defaultMinFragmentChars,
+    this.maxTermsPerChunk = SentenceSplitter.defaultSafeTermsPerChunk,
   });
 
   static const defaults = PlaygroundSplitConfig();
 
-  /// `'off'` | `'app_current'` | `'single_fixed'` | `'no_isolation'` | `'fine'` | `'long_chunk'`.
+  /// `'off'` | `'app_current'` | `'term_capped'` | `'single_fixed'` (alias) | `'no_isolation'` | `'fine'` | `'long_chunk'`.
   final String mode;
   final int targetMergeChars;
   final int maxSentenceChars;
   final int minFragmentChars;
+  final int maxTermsPerChunk;
 
   PlaygroundSplitConfig copyWith({
     String? mode,
     int? targetMergeChars,
     int? maxSentenceChars,
     int? minFragmentChars,
+    int? maxTermsPerChunk,
   }) =>
       PlaygroundSplitConfig(
         mode: mode ?? this.mode,
         targetMergeChars: targetMergeChars ?? this.targetMergeChars,
         maxSentenceChars: maxSentenceChars ?? this.maxSentenceChars,
         minFragmentChars: minFragmentChars ?? this.minFragmentChars,
+        maxTermsPerChunk: maxTermsPerChunk ?? this.maxTermsPerChunk,
       );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -495,13 +499,15 @@ class PlaygroundSplitConfig {
     'targetMergeChars': targetMergeChars,
     'maxSentenceChars': maxSentenceChars,
     'minFragmentChars': minFragmentChars,
+    'maxTermsPerChunk': maxTermsPerChunk,
   };
 
   factory PlaygroundSplitConfig.fromJson(Object? raw) {
     if (raw is! Map) return defaults;
     final rawMode = (raw['mode'] as String?)?.trim() ?? 'off';
     final mode = switch (rawMode) {
-      'app_current' || 'no_isolation' || 'fine' || 'long_chunk' => rawMode,
+      'app_current' || 'term_capped' || 'no_isolation' || 'fine' || 'long_chunk' => rawMode,
+      'single_fixed' => 'term_capped',
       _ => 'off',
     };
     return PlaygroundSplitConfig(
@@ -513,6 +519,9 @@ class PlaygroundSplitConfig {
       minFragmentChars: ((raw['minFragmentChars'] as num?)?.toInt() ??
               SentenceSplitter.defaultMinFragmentChars)
           .clamp(0, 60),
+      maxTermsPerChunk: ((raw['maxTermsPerChunk'] as num?)?.toInt() ??
+              SentenceSplitter.defaultSafeTermsPerChunk)
+          .clamp(0, 30),
     );
   }
 }
@@ -1439,14 +1448,18 @@ List<String> splitPlaygroundSource(
       if (g.active && g.source.trim().isNotEmpty && g.target.trim().isNotEmpty)
         g.toGlossaryTerm(),
   ];
-  final useIsolation =
-      splitCfg.mode == 'app_current' || splitCfg.mode == 'single_fixed';
   final converted = convertInputMarkupToWire(clean, cfg.inputMarkup);
   final extracted = extractStyleSpansFromWireText(converted.text);
   final splitText = extracted.styleSpans.isEmpty ? clean : extracted.plainText;
-  final fixedSpans = useIsolation
-      ? fixedTermSpansForText(splitText, glossaryTerms)
-      : const <({int start, int end})>[];
+  final useTermCap = splitCfg.mode != 'no_isolation';
+  final termCap = switch (splitCfg.mode) {
+    'app_current' => SentenceSplitter.defaultSafeTermsPerChunk,
+    'no_isolation' => 0,
+    _ => splitCfg.maxTermsPerChunk.clamp(0, 30),
+  };
+  final fixedOccs = (useTermCap && termCap > 0)
+      ? fixedTermOccurrencesForText(splitText, glossaryTerms)
+      : const <({int start, int end, String termId})>[];
   final mergeMode = switch (splitCfg.mode) {
     'fine' => SentenceMergeMode.fine,
     'long_chunk' => SentenceMergeMode.longChunk,
@@ -1468,7 +1481,8 @@ List<String> splitPlaygroundSource(
         : splitCfg.minFragmentChars,
     targetMergeChars: targetChars,
     maxSentenceChars: maxChars,
-    fixedTermSpans: fixedSpans,
+    fixedTermOccurrences: fixedOccs,
+    maxTermsPerChunk: termCap,
     styleSpans: extracted.styleSpans,
   );
   return slices.isEmpty
@@ -1492,9 +1506,10 @@ Map<String, Object?> buildSplitPlaygroundPreview(
   ];
 
   String labelFor(PlaygroundSplitConfig sc) => switch (sc.mode) {
-        'app_current' => '现行 (单替换句+180)',
-        'single_fixed' => '单替换句 ${sc.targetMergeChars}',
-        'no_isolation' => '无隔离 ${sc.targetMergeChars}',
+        'app_current' => '现行 (安全上限6+目标180)',
+        'term_capped' || 'single_fixed' =>
+          '术语上限${sc.maxTermsPerChunk}+目标${sc.targetMergeChars}',
+        'no_isolation' => '无上限 ${sc.targetMergeChars}',
         'fine' => '细粒度逐句',
         'long_chunk' => '长块合并 ${sc.targetMergeChars}',
         _ => '整段不拆',
@@ -1520,11 +1535,16 @@ Map<String, Object?> buildSplitPlaygroundPreview(
         for (final m in matcher.match(text, glossaryTerms))
           if (!m.term.isGuidance) m.matchedText,
       }.toList(growable: false);
+      final distinctIds = <String>{
+        for (final m in matcher.match(text, glossaryTerms))
+          if (!m.term.isGuidance) m.term.id,
+      };
       sliceRows.add(<String, Object?>{
         'index': i + 1,
         'text': text,
         'length': text.length,
         'fixedTerms': fixedHits,
+        'distinctFixedTerms': distinctIds.length,
       });
     }
     return <String, Object?>{
@@ -1533,6 +1553,7 @@ Map<String, Object?> buildSplitPlaygroundPreview(
       'targetMergeChars': sc.targetMergeChars,
       'maxSentenceChars': sc.maxSentenceChars,
       'minFragmentChars': sc.minFragmentChars,
+      'maxTermsPerChunk': sc.maxTermsPerChunk,
       'count': slices.length,
       'maxLen': maxLen,
       'minLen': minLen,
@@ -1548,17 +1569,29 @@ Map<String, Object?> buildSplitPlaygroundPreview(
         mode: 'app_current',
         targetMergeChars: 180,
         maxSentenceChars: 320,
+        maxTermsPerChunk: 6,
       ),
-      labelOverride: '现行 (单替换句+180)',
+      labelOverride: '现行 (安全上限6+目标180)',
     ),
     describe(
       PlaygroundSplitConfig(
-        mode: 'single_fixed',
-        targetMergeChars: 350,
-        maxSentenceChars: 420,
+        mode: 'term_capped',
+        targetMergeChars: 280,
+        maxSentenceChars: 360,
         minFragmentChars: minFrag,
+        maxTermsPerChunk: 6,
       ),
-      labelOverride: '单替换句 350',
+      labelOverride: '术语上限6+目标280',
+    ),
+    describe(
+      PlaygroundSplitConfig(
+        mode: 'term_capped',
+        targetMergeChars: 180,
+        maxSentenceChars: 320,
+        minFragmentChars: minFrag,
+        maxTermsPerChunk: 4,
+      ),
+      labelOverride: '术语上限4+目标180',
     ),
     describe(
       PlaygroundSplitConfig(
@@ -1566,8 +1599,9 @@ Map<String, Object?> buildSplitPlaygroundPreview(
         targetMergeChars: 180,
         maxSentenceChars: 320,
         minFragmentChars: minFrag,
+        maxTermsPerChunk: 0,
       ),
-      labelOverride: '无隔离 180',
+      labelOverride: '无上限 180',
     ),
     describe(
       PlaygroundSplitConfig(
@@ -1575,26 +1609,9 @@ Map<String, Object?> buildSplitPlaygroundPreview(
         targetMergeChars: 350,
         maxSentenceChars: 420,
         minFragmentChars: minFrag,
+        maxTermsPerChunk: 0,
       ),
-      labelOverride: '无隔离 350',
-    ),
-    describe(
-      PlaygroundSplitConfig(
-        mode: 'no_isolation',
-        targetMergeChars: 500,
-        maxSentenceChars: 600,
-        minFragmentChars: minFrag,
-      ),
-      labelOverride: '无隔离 500',
-    ),
-    describe(
-      PlaygroundSplitConfig(
-        mode: 'no_isolation',
-        targetMergeChars: 800,
-        maxSentenceChars: 1000,
-        minFragmentChars: minFrag,
-      ),
-      labelOverride: '无隔离 800',
+      labelOverride: '无上限 350',
     ),
     describe(
       PlaygroundSplitConfig(
@@ -1602,11 +1619,12 @@ Map<String, Object?> buildSplitPlaygroundPreview(
         targetMergeChars: 8,
         maxSentenceChars: 320,
         minFragmentChars: minFrag,
+        maxTermsPerChunk: 0,
       ),
       labelOverride: '细粒度逐句',
     ),
     describe(
-      const PlaygroundSplitConfig(mode: 'off'),
+      const PlaygroundSplitConfig(mode: 'off', maxTermsPerChunk: 0),
       labelOverride: '整段不拆',
     ),
   ];

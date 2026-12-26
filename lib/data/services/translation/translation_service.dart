@@ -494,14 +494,27 @@ class TranslationService {
     final terms = await _glossary.termsForBook(bookId);
     if (isCancelled()) throw const TranslationCancelled();
 
-    final fixedSpans = _optionsConfig.sentenceSplitEnabled
-        ? fixedTermSpansForText(blockText, terms, _matcher)
-        : const <({int start, int end})>[];
+    final safeTermCap = SentenceSplitter.effectiveSafeTermLimit(
+      _optionsConfig.maxTermsPerSentence,
+    );
+    final preInlinesAligned = blockInlines != null &&
+        blockInlines.isNotEmpty &&
+        blockInlines.map((r) => r.text).join() == blockText;
+    final fixedOccs = _optionsConfig.sentenceSplitEnabled
+        ? fixedTermOccurrencesForText(blockText, terms, _matcher)
+        : const <({int start, int end, String termId})>[];
+    final preStyleSpans = (_optionsConfig.sentenceSplitEnabled &&
+            _optionsConfig.preserveInlineFormatTags &&
+            preInlinesAligned)
+        ? buildStyleSpansFromInlines(blockInlines)
+        : const <({int start, int end, bool italic, bool bold})>[];
     final sentences = _optionsConfig.sentenceSplitEnabled
         ? SentenceSplitter.split(
             blockText,
             mergeMode: _optionsConfig.sentenceMergeMode,
-            fixedTermSpans: fixedSpans,
+            fixedTermOccurrences: fixedOccs,
+            maxTermsPerChunk: safeTermCap,
+            styleSpans: preStyleSpans,
           )
         : <SentenceSlice>[
             SentenceSlice(start: 0, end: blockText.length, text: source),
@@ -665,8 +678,11 @@ class TranslationService {
     final trimmedCustomTemplate = activeCustomTemplate.trim();
     final blockFingerprintRaw = jsonEncode(<String, Object?>{
       'split': _optionsConfig.sentenceSplitEnabled,
-      if (_optionsConfig.sentenceSplitEnabled)
+      if (_optionsConfig.sentenceSplitEnabled) ...<String, Object?>{
         'merge': _optionsConfig.sentenceMergeMode.id,
+        'splitAlgo': 'dp_v2',
+        'safeTerms': safeTermCap,
+      },
       'tags': effectivePreserveInlineFormatTags,
       if (effectiveWorldbook.isNotEmpty) 'worldbook': effectiveWorldbook,
       if (activePreferences.isNotEmpty) 'preferences': activePreferences,
@@ -1115,16 +1131,20 @@ class TranslationService {
           inlines.isNotEmpty &&
           inlines.map((r) => r.text).join() == rawSource;
 
+      final safeTermCap = SentenceSplitter.effectiveSafeTermLimit(
+        _optionsConfig.maxTermsPerSentence,
+      );
       final List<SentenceSlice> sentences;
       if (_optionsConfig.sentenceSplitEnabled) {
-        final fixedSpans = fixedTermSpansForText(rawSource, terms, _matcher);
+        final fixedOccs = fixedTermOccurrencesForText(rawSource, terms, _matcher);
         final styleSpans = (effectivePreserveInlineFormatTags && inlinesAligned)
             ? buildStyleSpansFromInlines(inlines)
             : const <({int start, int end, bool italic, bool bold})>[];
         final split = SentenceSplitter.split(
           rawSource,
           mergeMode: _optionsConfig.sentenceMergeMode,
-          fixedTermSpans: fixedSpans,
+          fixedTermOccurrences: fixedOccs,
+          maxTermsPerChunk: safeTermCap,
           styleSpans: styleSpans,
         );
         sentences = split.isEmpty
@@ -1282,8 +1302,11 @@ class TranslationService {
       final trimmedCustomTemplate = activeCustomTemplate.trim();
       final blockFingerprintRaw = jsonEncode(<String, Object?>{
         'split': _optionsConfig.sentenceSplitEnabled,
-        if (_optionsConfig.sentenceSplitEnabled)
+        if (_optionsConfig.sentenceSplitEnabled) ...<String, Object?>{
           'merge': _optionsConfig.sentenceMergeMode.id,
+          'splitAlgo': 'dp_v2',
+          'safeTerms': safeTermCap,
+        },
         'tags': effectivePreserveInlineFormatTags,
         if (effectiveWorldbook.isNotEmpty) 'worldbook': effectiveWorldbook,
         if (activePreferences.isNotEmpty) 'preferences': activePreferences,

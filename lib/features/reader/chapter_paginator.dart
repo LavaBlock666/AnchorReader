@@ -1031,6 +1031,7 @@ class ChapterPaginator {
               sentenceTargets: sentenceTranslations[index],
               mergeMode: sentenceMergeMode,
               activeTerms: activeTerms,
+              sourceInlines: block.inlines,
             )
           : null;
 
