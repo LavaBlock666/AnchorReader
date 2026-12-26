@@ -77,6 +77,7 @@
 ## 5. 安全、版权与工作流硬约束
 
 - **版权红线**：`samples/` 与 `tool/playground_local/` 均已写入 `.gitignore`。**严禁** `git add samples/` 或 `git add tool/playground_local/`，**严禁**将版权书籍的大段原文粘贴进代码、测试、文档或联网请求。
+- **文档通用化约束**：项目活文档、规划文档、契约文档与参考文档必须面向**通用英文小说阅读与翻译**定位，禁止写入特定书籍的书名、角色/设定、专属术语或原文片段；书籍相关信息与原文仅允许出现在本地测试样例（`samples/`、`tool/playground_local/`）或纯合成单元测试中。
 - **Git 提交**：默认仅做**本地提交**，未经用户明确要求不得 `git push`。
 - **APK 构建**：仅在用户明确要求安装/构建时执行 `flutter build apk` 或 `adb install`。
 - **Windows 工具链路径**：
