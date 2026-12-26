@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui show BoxHeightStyle;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -70,6 +72,7 @@ import '../../domain/translation/translation_options_config.dart';
 import '../../domain/translation/translation_result.dart';
 import '../../domain/reader/interaction/non_paragraph_lookup.dart';
 import '../../domain/reader/navigation/reader_annotations.dart';
+import '../../domain/reader/navigation/reading_notes_exporter.dart';
 import '../../domain/reader/typography/reader_display_config.dart';
 import '../../domain/reader/navigation/reading_locator.dart';
 import '../../domain/reader/navigation/scroll_chapter_progress.dart';
@@ -5806,6 +5809,215 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         if (!mounted) return;
         showAppToast(context, '已删除高亮与笔记');
       },
+      onExportHighlights: _showExportReadingNotesSheet,
+    );
+  }
+
+  Future<void> _showExportReadingNotesSheet(
+    List<TextHighlight> visibleHighlights,
+    HighlightColor? activeColorFilter,
+  ) async {
+    final doc = _doc;
+    if (doc == null || _highlights.isEmpty) return;
+
+    final hasFilteredSubset = activeColorFilter != null &&
+        visibleHighlights.length != _highlights.length;
+    var onlyFiltered = hasFilteredSubset;
+    var format = ReadingNotesExportFormat.json;
+    var includeDebugContext = true;
+    var exporting = false;
+
+    Future<String> buildExportContent() async {
+      final targetHighlights = onlyFiltered ? visibleHighlights : _highlights;
+      final translationsByBlockKey = <String, String>{};
+      try {
+        final cached = await widget.translationService
+            .loadCachedTargetsByBlockKey(widget.book.id);
+        translationsByBlockKey.addAll(cached);
+      } catch (_) {
+        // Fallback to live in-memory translations if DB read fails.
+      }
+      translationsByBlockKey.addAll(_deferredTranslations);
+      translationsByBlockKey.addAll(_translations);
+
+      final items = ReadingNotesExporter.buildItems(
+        doc: doc,
+        highlights: targetHighlights,
+        translationsByBlockKey: translationsByBlockKey,
+        mergeMode: _translationOptions.sentenceMergeMode,
+        glossaryTerms: _bookGlossaryTerms,
+        sentenceSplitEnabled: _translationOptions.sentenceSplitEnabled,
+      );
+
+      final title = _bookTitle.trim().isEmpty ? doc.title : _bookTitle;
+      return format == ReadingNotesExportFormat.json
+          ? ReadingNotesExporter.encodeJson(
+              bookTitle: title,
+              bookAuthor: _bookAuthor,
+              items: items,
+              includeDebugContext: includeDebugContext,
+            )
+          : ReadingNotesExporter.encodeMarkdown(
+              bookTitle: title,
+              bookAuthor: _bookAuthor,
+              items: items,
+              includeDebugContext: includeDebugContext,
+            );
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          final targetCount =
+              onlyFiltered ? visibleHighlights.length : _highlights.length;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '导出本书阅读笔记',
+                    style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (hasFilteredSubset) ...[
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: Text('当前筛选 (${visibleHighlights.length} 条)'),
+                          selected: onlyFiltered,
+                          onSelected: exporting
+                              ? null
+                              : (_) => setSheetState(() => onlyFiltered = true),
+                        ),
+                        ChoiceChip(
+                          label: Text('全部笔记 (${_highlights.length} 条)'),
+                          selected: !onlyFiltered,
+                          onSelected: exporting
+                              ? null
+                              : (_) =>
+                                  setSheetState(() => onlyFiltered = false),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final option in ReadingNotesExportFormat.values)
+                        ChoiceChip(
+                          label: Text(
+                            '${option.label} (.${option.extension})',
+                          ),
+                          selected: format == option,
+                          onSelected: exporting
+                              ? null
+                              : (_) => setSheetState(() => format = option),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('附带调试上下文'),
+                    subtitle: const Text('包含所在完整段、前后邻段原文、当前译文与拆句切片'),
+                    value: includeDebugContext,
+                    onChanged: exporting
+                        ? null
+                        : (v) => setSheetState(() => includeDebugContext = v),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: exporting || targetCount == 0
+                              ? null
+                              : () async {
+                                  setSheetState(() => exporting = true);
+                                  try {
+                                    final content = await buildExportContent();
+                                    await Clipboard.setData(
+                                      ClipboardData(text: content),
+                                    );
+                                    if (!sheetCtx.mounted || !mounted) return;
+                                    Navigator.of(sheetCtx).pop();
+                                    showAppToast(
+                                      context,
+                                      '已复制 $targetCount 条阅读笔记（${format.label}）',
+                                    );
+                                  } catch (error) {
+                                    if (!sheetCtx.mounted) return;
+                                    setSheetState(() => exporting = false);
+                                    showAppToast(sheetCtx, '导出失败：$error');
+                                  }
+                                },
+                          icon: const Icon(Icons.copy_rounded),
+                          label: const Text('复制到剪贴板'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: exporting || targetCount == 0
+                              ? null
+                              : () async {
+                                  setSheetState(() => exporting = true);
+                                  try {
+                                    final content = await buildExportContent();
+                                    final title = _bookTitle.trim().isEmpty
+                                        ? doc.title
+                                        : _bookTitle;
+                                    final fileName =
+                                        ReadingNotesExporter.suggestedFileName(
+                                      bookTitle: title,
+                                      format: format,
+                                    );
+                                    final savedUri = await FilePicker.saveFile(
+                                      dialogTitle: '导出阅读笔记',
+                                      fileName: fileName,
+                                      bytes: Uint8List.fromList(
+                                        utf8.encode(content),
+                                      ),
+                                      mimeType: format.mimeType,
+                                    );
+                                    if (!sheetCtx.mounted || !mounted) return;
+                                    if (savedUri == null) {
+                                      setSheetState(() => exporting = false);
+                                      return;
+                                    }
+                                    Navigator.of(sheetCtx).pop();
+                                    showAppToast(
+                                      context,
+                                      '已导出 $targetCount 条阅读笔记（$fileName）',
+                                    );
+                                  } catch (error) {
+                                    if (!sheetCtx.mounted) return;
+                                    setSheetState(() => exporting = false);
+                                    showAppToast(sheetCtx, '导出失败：$error');
+                                  }
+                                },
+                          icon: const Icon(Icons.save_alt_rounded),
+                          label: const Text('保存为文件'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -11296,6 +11508,7 @@ class _TocDrawer extends StatefulWidget {
     required this.onSelectHighlight,
     required this.onEditHighlightNote,
     required this.onDeleteHighlight,
+    this.onExportHighlights,
   });
 
   final EpubDocument doc;
@@ -11313,6 +11526,10 @@ class _TocDrawer extends StatefulWidget {
   final ValueChanged<TextHighlight> onSelectHighlight;
   final ValueChanged<TextHighlight> onEditHighlightNote;
   final ValueChanged<TextHighlight> onDeleteHighlight;
+  final void Function(
+    List<TextHighlight> visibleHighlights,
+    HighlightColor? colorFilter,
+  )? onExportHighlights;
 
   @override
   State<_TocDrawer> createState() => _TocDrawerState();
@@ -11655,6 +11872,16 @@ class _TocDrawerState extends State<_TocDrawer> {
                 onSelected: (_) =>
                     _toggleNoteSort(_ReadingNoteSortField.chapter),
               ),
+              if (widget.onExportHighlights != null) ...[
+                const Spacer(),
+                IconButton(
+                  tooltip: '导出阅读笔记',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () =>
+                      widget.onExportHighlights!(sorted, _noteColorFilter),
+                  icon: const Icon(Icons.ios_share_rounded, size: 20),
+                ),
+              ],
             ],
           ),
         ),
