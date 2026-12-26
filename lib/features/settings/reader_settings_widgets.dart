@@ -398,6 +398,7 @@ class ReaderReadingSettingsSection extends StatefulWidget {
     this.defaultHighlightColor = HighlightColor.amber,
     this.onDefaultHighlightColorChanged,
     this.showBodyFontControls = true,
+    this.advancedMode = false,
   });
 
   final String themeId;
@@ -444,6 +445,7 @@ class ReaderReadingSettingsSection extends StatefulWidget {
   final HighlightColor defaultHighlightColor;
   final ValueChanged<HighlightColor>? onDefaultHighlightColorChanged;
   final bool showBodyFontControls;
+  final bool advancedMode;
 
   @override
   State<ReaderReadingSettingsSection> createState() =>
@@ -453,6 +455,8 @@ class ReaderReadingSettingsSection extends StatefulWidget {
 class _ReaderReadingSettingsSectionState
     extends State<ReaderReadingSettingsSection> {
   late double _draftUiFontScale;
+  late double _draftFontSize;
+  int? _draftFontWeight;
   late double _draftBrightness;
   late double _lastBrightness;
   late double _draftToolbarSeconds;
@@ -465,6 +469,9 @@ class _ReaderReadingSettingsSectionState
           ReaderPreferences.minUiFontScale,
           ReaderPreferences.maxUiFontScale,
         )
+        .toDouble();
+    _draftFontSize = widget.fontSize
+        .clamp(BookRepository.minFontSize, BookRepository.maxFontSize)
         .toDouble();
     _draftBrightness = widget.brightness;
     _lastBrightness = widget.brightness >= 0 ? widget.brightness : 0.5;
@@ -482,6 +489,16 @@ class _ReaderReadingSettingsSectionState
             ReaderPreferences.maxUiFontScale,
           )
           .toDouble();
+    }
+    if (oldWidget.fontSize != widget.fontSize) {
+      _draftFontSize = widget.fontSize
+          .clamp(BookRepository.minFontSize, BookRepository.maxFontSize)
+          .toDouble();
+    }
+    if (oldWidget.typography.fontWeight != widget.typography.fontWeight ||
+        oldWidget.typography.fontId != widget.typography.fontId ||
+        oldWidget.uiFontId != widget.uiFontId) {
+      _draftFontWeight = null;
     }
     if (oldWidget.brightness != widget.brightness) {
       _draftBrightness = widget.brightness;
@@ -502,6 +519,20 @@ class _ReaderReadingSettingsSectionState
       ...appThemePresets,
       widget.customTheme.toPreset(),
     ];
+    final effectiveBodyFontId = AppFontCatalog.resolveEffectiveBodyFontId(
+      widget.typography.fontId,
+      widget.uiFontId,
+    );
+    final supportsBodyWeight = AppFontCatalog.supportsFontWeightForId(
+      effectiveBodyFontId,
+      widget.customFonts,
+    );
+    final (minBodyWeight, maxBodyWeight) = AppFontCatalog.weightBoundsForId(
+      effectiveBodyFontId,
+      widget.customFonts,
+    );
+    final activeBodyWeight = (_draftFontWeight ?? widget.typography.fontWeight)
+        .clamp(minBodyWeight, maxBodyWeight);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -564,6 +595,43 @@ class _ReaderReadingSettingsSectionState
             customFonts: widget.customFonts,
             onChanged: widget.onUiFontChanged!,
           ),
+        if (widget.showBodyFontControls)
+          FontPickerDropdownRow(
+            label: '正文字体',
+            tier: FontPickerTier.body,
+            value: widget.typography.fontId,
+            customFonts: widget.customFonts,
+            onChanged: (value) => widget.onTypographyChanged(
+              widget.typography.copyWith(fontId: value),
+            ),
+          ),
+        if (widget.showBodyFontControls &&
+            widget.translationFontId != null &&
+            widget.onTranslationFontIdChanged != null)
+          FontPickerDropdownRow(
+            label: '译文字体',
+            tier: FontPickerTier.translation,
+            value: widget.translationFontId!,
+            customFonts: widget.customFonts,
+            onChanged: widget.onTranslationFontIdChanged!,
+          ),
+        if (widget.onManageCustomFonts != null)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: widget.onManageCustomFonts,
+              icon: const Icon(Icons.font_download_outlined, size: 16),
+              label: Text(
+                widget.customFonts.isEmpty
+                    ? '导入本地字体…'
+                    : '管理本地字体（${widget.customFonts.length}）',
+              ),
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+            ),
+          ),
         if (widget.onUiFontScaleChanged != null) ...[
           const SizedBox(height: 4),
           Text('界面字体大小：${(_draftUiFontScale * 100).round()}%'),
@@ -591,18 +659,59 @@ class _ReaderReadingSettingsSectionState
             },
           ),
         ],
-        if (widget.showBodyFontControls)
-          ReaderBodyFontSection(
-            uiFontId: widget.uiFontId,
-            typography: widget.typography,
-            onTypographyChanged: widget.onTypographyChanged,
-            fontSize: widget.fontSize,
-            onFontSizeChanged: widget.onFontSizeChanged,
-            translationFontId: widget.translationFontId,
-            onTranslationFontIdChanged: widget.onTranslationFontIdChanged,
-            customFonts: widget.customFonts,
-            onManageCustomFonts: widget.onManageCustomFonts,
+        if (widget.showBodyFontControls) ...[
+          Text('字号：${_draftFontSize.round()}'),
+          Slider(
+            value: _draftFontSize,
+            min: BookRepository.minFontSize,
+            max: BookRepository.maxFontSize,
+            divisions: (BookRepository.maxFontSize - BookRepository.minFontSize)
+                .round(),
+            onChanged: (value) =>
+                setState(() => _draftFontSize = value.roundToDouble()),
+            onChangeEnd: (value) {
+              final next = value.roundToDouble();
+              setState(() => _draftFontSize = next);
+              widget.onFontSizeChanged(next);
+            },
           ),
+          if (supportsBodyWeight) ...[
+            Text('字重：$activeBodyWeight'),
+            Slider(
+              value: activeBodyWeight.toDouble(),
+              min: minBodyWeight.toDouble(),
+              max: maxBodyWeight.toDouble(),
+              divisions: ((maxBodyWeight - minBodyWeight) ~/ 100).clamp(1, 10),
+              onChanged: (value) => setState(
+                () => _draftFontWeight = (value / 100).round() * 100,
+              ),
+              onChangeEnd: (value) {
+                final next = ((value / 100).round() * 100)
+                    .clamp(minBodyWeight, maxBodyWeight);
+                setState(() => _draftFontWeight = null);
+                widget.onTypographyChanged(
+                  widget.typography.copyWith(fontWeight: next),
+                );
+              },
+            ),
+          ],
+        ],
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('亮度跟随系统'),
+          value: _draftBrightness < 0,
+          onChanged: (followSystem) {
+            if (followSystem) {
+              setState(() => _draftBrightness = -1);
+              widget.onBrightnessChanged(-1);
+            } else {
+              final restore = _lastBrightness <= 0 ? 0.5 : _lastBrightness;
+              setState(() => _draftBrightness = restore);
+              widget.onBrightnessPreview?.call(restore);
+              widget.onBrightnessChanged(restore);
+            }
+          },
+        ),
         Text(
           '亮度：${_draftBrightness < 0 ? '跟随系统' : '${(_draftBrightness * 100).round()}%'}',
         ),
@@ -621,22 +730,6 @@ class _ReaderReadingSettingsSectionState
             _lastBrightness = stepped;
             setState(() => _draftBrightness = stepped);
             widget.onBrightnessChanged(stepped);
-          },
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('亮度跟随系统'),
-          value: _draftBrightness < 0,
-          onChanged: (followSystem) {
-            if (followSystem) {
-              setState(() => _draftBrightness = -1);
-              widget.onBrightnessChanged(-1);
-            } else {
-              final restore = _lastBrightness <= 0 ? 0.5 : _lastBrightness;
-              setState(() => _draftBrightness = restore);
-              widget.onBrightnessPreview?.call(restore);
-              widget.onBrightnessChanged(restore);
-            }
           },
         ),
         const SizedBox(height: 6),
@@ -726,13 +819,14 @@ class _ReaderReadingSettingsSectionState
           value: widget.quickLookup,
           onChanged: widget.onQuickLookupChanged,
         ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('屏蔽过短文内链接'),
-          subtitle: const Text('避免正文页码、单符号等噪声链接误触跳转'),
-          value: widget.suppressShortLinks,
-          onChanged: widget.onSuppressShortLinksChanged,
-        ),
+        if (widget.advancedMode)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('屏蔽过短文内链接'),
+            subtitle: const Text('避免正文页码、单符号等噪声链接误触跳转'),
+            value: widget.suppressShortLinks,
+            onChanged: widget.onSuppressShortLinksChanged,
+          ),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('左右翻页'),
@@ -1182,7 +1276,7 @@ class ReaderTranslationSettingsSection extends StatefulWidget {
 class _ReaderTranslationSettingsSectionState
     extends State<ReaderTranslationSettingsSection> {
   late int _draftQueueSize;
-  late int _draftContextSentences;
+  late int _draftContextMaxChars;
   late double _draftTemperature;
 
   @override
@@ -1192,10 +1286,10 @@ class _ReaderTranslationSettingsSectionState
       ReaderPreferences.minTranslationQueueSize,
       ReaderPreferences.maxTranslationQueueSize,
     );
-    _draftContextSentences =
-        widget.translationOptions.slidingContextSentences.clamp(
-          TranslationOptionsConfig.minSlidingContextSentences,
-          TranslationOptionsConfig.maxSlidingContextSentences,
+    _draftContextMaxChars =
+        widget.translationOptions.slidingContextMaxChars.clamp(
+          TranslationOptionsConfig.minSlidingContextMaxChars,
+          TranslationOptionsConfig.maxSlidingContextMaxChars,
         );
     _draftTemperature = TranslationOptionsConfig.snapTemperature(
       widget.translationOptions.temperature,
@@ -1212,10 +1306,10 @@ class _ReaderTranslationSettingsSectionState
       );
     }
     if (oldWidget.translationOptions != widget.translationOptions) {
-      _draftContextSentences =
-          widget.translationOptions.slidingContextSentences.clamp(
-            TranslationOptionsConfig.minSlidingContextSentences,
-            TranslationOptionsConfig.maxSlidingContextSentences,
+      _draftContextMaxChars =
+          widget.translationOptions.slidingContextMaxChars.clamp(
+            TranslationOptionsConfig.minSlidingContextMaxChars,
+            TranslationOptionsConfig.maxSlidingContextMaxChars,
           );
       _draftTemperature = TranslationOptionsConfig.snapTemperature(
         widget.translationOptions.temperature,
@@ -1268,7 +1362,7 @@ class _ReaderTranslationSettingsSectionState
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (widget.showModeAndRange) ...[
-          const SettingsSectionHeader('模式与范围'),
+          const SettingsSectionHeader('通用'),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('翻译模式'),
@@ -1436,7 +1530,7 @@ class _ReaderTranslationSettingsSectionState
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('滑动上下文'),
-              subtitle: const Text('仅注入前几句原文辅助指代，上限 800 字符'),
+              subtitle: const Text('按字符预算从近到远整句截取前文原文，不截断半句'),
               value: widget.translationOptions.slidingContextEnabled,
               onChanged: (value) => widget.onTranslationOptionsChanged!(
                 widget.translationOptions.copyWith(
@@ -1445,26 +1539,29 @@ class _ReaderTranslationSettingsSectionState
               ),
             ),
             if (widget.translationOptions.slidingContextEnabled) ...[
-              Text('注入前文句数：$_draftContextSentences 句（默认 2）'),
+              Text('前文上下文上限：$_draftContextMaxChars 字符（按整句截断，默认 300）'),
               Slider(
-                value: _draftContextSentences.toDouble(),
-                min: TranslationOptionsConfig.minSlidingContextSentences
+                key: const ValueKey<String>('context_max_chars_slider'),
+                value: _draftContextMaxChars.toDouble(),
+                min: TranslationOptionsConfig.minSlidingContextMaxChars
                     .toDouble(),
-                max: TranslationOptionsConfig.maxSlidingContextSentences
+                max: TranslationOptionsConfig.maxSlidingContextMaxChars
                     .toDouble(),
-                divisions: TranslationOptionsConfig.maxSlidingContextSentences -
-                    TranslationOptionsConfig.minSlidingContextSentences,
-                onChanged: (value) =>
-                    setState(() => _draftContextSentences = value.round()),
+                divisions: (TranslationOptionsConfig.maxSlidingContextMaxChars -
+                        TranslationOptionsConfig.minSlidingContextMaxChars) ~/
+                    50,
+                onChanged: (value) => setState(
+                  () => _draftContextMaxChars = (value / 50).round() * 50,
+                ),
                 onChangeEnd: (value) {
-                  final next = value.round().clamp(
-                    TranslationOptionsConfig.minSlidingContextSentences,
-                    TranslationOptionsConfig.maxSlidingContextSentences,
+                  final next = ((value / 50).round() * 50).clamp(
+                    TranslationOptionsConfig.minSlidingContextMaxChars,
+                    TranslationOptionsConfig.maxSlidingContextMaxChars,
                   );
-                  setState(() => _draftContextSentences = next);
+                  setState(() => _draftContextMaxChars = next);
                   widget.onTranslationOptionsChanged!(
                     widget.translationOptions.copyWith(
-                      slidingContextSentences: next,
+                      slidingContextMaxChars: next,
                     ),
                   );
                 },

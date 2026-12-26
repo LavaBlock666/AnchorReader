@@ -455,6 +455,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage>
       children: [
         ReaderReadingSettingsSection(
           showBodyFontControls: true,
+          advancedMode: prefs.advancedMode,
           themeId: prefs.themeId,
           onThemeChanged: repo.setThemeId,
           customTheme: prefs.customTheme,

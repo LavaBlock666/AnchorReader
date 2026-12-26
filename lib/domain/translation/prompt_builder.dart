@@ -37,6 +37,80 @@ class PromptBuildResult {
   final String fingerprint;
 }
 
+/// Selects preceding context sentences from **newest to oldest** under a
+/// character budget [maxChars], cutting strictly at sentence boundaries.
+///
+/// - Whole sentences are accumulated backwards while `used + added <= maxChars`.
+/// - If even the single nearest sentence exceeds [maxChars]:
+///   - Within soft tolerance (`<= maxChars * 1.35`), keep the whole sentence.
+///   - Beyond that, keep the **trailing** [maxChars] chars snapped cleanly to a
+///     whitespace word boundary so the immediately preceding clause stays intact.
+/// - Returns entries in chronological order `[older, ..., newest]`.
+List<ContextSentenceEntry> selectContextByCharBudget(
+  List<ContextSentenceEntry> entries, {
+  required int maxChars,
+  int maxSentences = 12,
+}) {
+  if (maxChars <= 0 || maxSentences <= 0 || entries.isEmpty) {
+    return const <ContextSentenceEntry>[];
+  }
+  String collapse(String raw) => raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+  String tailAtWordBoundary(String text, int limit) {
+    final chars = text.characters;
+    if (chars.length <= limit) return text;
+    final tail = chars.skip(chars.length - limit).toString();
+    final wsMatch = RegExp(r'\s').firstMatch(tail);
+    if (wsMatch != null && wsMatch.end < tail.length) {
+      final snapped = tail.substring(wsMatch.end).trim();
+      if (snapped.isNotEmpty) return snapped;
+    }
+    return tail.trim();
+  }
+
+  final softCap = (maxChars * 1.35).round();
+  final pickedReversed = <ContextSentenceEntry>[];
+  var usedChars = 0;
+
+  for (var i = entries.length - 1;
+      i >= 0 && pickedReversed.length < maxSentences;
+      i--) {
+    final entry = entries[i];
+    final source = collapse(entry.source);
+    if (source.isEmpty) continue;
+    final target = collapse(entry.target ?? '');
+    final formattedLen = source.characters.length +
+        (target.isEmpty ? 0 : 4 + target.characters.length);
+    final addedLen = formattedLen + (pickedReversed.isEmpty ? 0 : 1);
+
+    if (usedChars + addedLen <= maxChars) {
+      pickedReversed.add(
+        target.isEmpty
+            ? ContextSentenceEntry(source: source)
+            : ContextSentenceEntry(source: source, target: target),
+      );
+      usedChars += addedLen;
+      continue;
+    }
+
+    if (pickedReversed.isEmpty) {
+      if (formattedLen <= softCap) {
+        pickedReversed.add(
+          target.isEmpty
+              ? ContextSentenceEntry(source: source)
+              : ContextSentenceEntry(source: source, target: target),
+        );
+      } else {
+        pickedReversed.add(
+          ContextSentenceEntry(source: tailAtWordBoundary(source, maxChars)),
+        );
+      }
+    }
+    break;
+  }
+
+  return pickedReversed.reversed.toList(growable: false);
+}
+
 /// Hy-MT3 prompt template, following the official terminology example:
 /// https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF
 ///
@@ -193,30 +267,30 @@ class PromptBuilder {
       markTrimmed('worldbook');
     }
 
-    // Enforce sliding context char budget (keeping the newest entries first
-    // or in order within budget).
+    // Enforce sliding context char budget selecting **newest-first** strictly
+    // at sentence boundaries (keeps whole nearest sentence within soft 1.35x).
+    final selectedContext = selectContextByCharBudget(
+      contextEntries,
+      maxChars: contextMaxChars,
+    );
+    if (selectedContext.length < contextEntries.length) {
+      markTrimmed('context');
+    }
     final initialContextLines = <String>[];
-    var usedContextChars = 0;
-    for (final entry in contextEntries) {
+    for (final entry in selectedContext) {
       final s = _collapseSingleLine(entry.source);
       if (s.isEmpty) continue;
       final t = _collapseSingleLine(entry.target ?? '');
       final line = t.isEmpty ? s : '$s —— $t';
-      final addedLen =
-          line.characters.length + (initialContextLines.isEmpty ? 0 : 1);
-      if (usedContextChars + addedLen > contextMaxChars) {
-        if (initialContextLines.isEmpty) {
-          initialContextLines.add(
-            PromptBudget.truncate(line, contextMaxChars),
-          );
-          markTrimmed('context');
-        } else {
-          markTrimmed('context');
-        }
-        break;
-      }
       initialContextLines.add(line);
-      usedContextChars += addedLen;
+      if (contextEntries.any(
+        (orig) =>
+            _collapseSingleLine(orig.source).characters.length >
+            s.characters.length &&
+            _collapseSingleLine(orig.source).endsWith(s),
+      )) {
+        markTrimmed('context');
+      }
     }
 
     // Enforce preferences item count & total char cap.

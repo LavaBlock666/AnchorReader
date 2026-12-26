@@ -53,7 +53,6 @@ import '../../domain/reader/typography/hyphenator.dart';
 import '../../domain/reader/typography/image_layout.dart';
 import '../../domain/reader/epub/inline_link_filter.dart';
 import '../../domain/reader/navigation/annotation_remap.dart';
-import '../../domain/reader/epub/paragraph_repair.dart';
 import '../../domain/reader/translation/translation_remap.dart';
 import '../../domain/reader/interaction/reader_interaction.dart';
 import 'image_preview_page.dart';
@@ -165,8 +164,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   bool _settingsSheetOpen = false;
   VoidCallback? _settingsSheetSetState;
   ModelRuntimeConfig _modelRuntimeConfig = ModelRuntimeConfig.defaults;
-  bool _paragraphRepairEnabled = false;
-  int _paragraphRepairMergedCount = 0;
   EpubDocument? _rawDoc;
   BookEditOverlay? _activeOverlay;
   final BookEditOverlayStore _overlayStore = BookEditOverlayStore();
@@ -881,20 +878,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }) {
     final oldDoc = _doc;
     var effectiveDoc = rawDoc;
-    var mergedCount = 0;
-    if (_paragraphRepairEnabled) {
-      final repaired = EpubParagraphRepairPass.repairDocument(rawDoc);
-      mergedCount = repaired.mergedCount;
-      if (repaired.chapters != rawDoc.chapters) {
-        effectiveDoc = EpubDocument(
-          title: rawDoc.title,
-          author: rawDoc.author,
-          chapters: repaired.chapters,
-          toc: rawDoc.toc,
-          aliases: rawDoc.aliases,
-        );
-      }
-    }
     final overlay = _activeOverlay;
     if (overlay != null && !overlay.isEmpty) {
       effectiveDoc = overlay.applyToDocument(effectiveDoc);
@@ -939,7 +922,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _tocLikeChapterByHref[chapter.href] = isTocLikeChapter(chapter);
     }
     _rawDoc = rawDoc;
-    _paragraphRepairMergedCount = mergedCount;
     _pageCache = {};
     _chapterPageCounts.clear();
     _chapterChars = {};
@@ -998,10 +980,6 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         showAppToast(context, '已保存书内修订');
       case ParagraphEditActionKind.overwrittenBook:
         _activeOverlay = null;
-        if (_paragraphRepairEnabled) {
-          _paragraphRepairEnabled = false;
-          await widget.repository.setBookParagraphRepair(widget.book.id, false);
-        }
         await EpubDocumentCache.instance.invalidate(widget.book.filePath);
         await _load();
         if (mounted) {
@@ -1023,16 +1001,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           sha256Hint: widget.book.sha256,
         ),
         widget.repository.hasCustomTitle(widget.book.id),
-        widget.repository.getBookParagraphRepair(widget.book.id),
         _overlayStore.load(widget.book.id),
         widget.repository.getProgressCfi(widget.book.id),
       ]);
       if (!mounted) return;
       final rawDoc = loaded[0] as EpubDocument;
       final customTitle = loaded[1] as bool;
-      _paragraphRepairEnabled = loaded[2] as bool;
-      _activeOverlay = loaded[3] as BookEditOverlay?;
-      final progress = loaded[4] as String?;
+      _activeOverlay = loaded[2] as BookEditOverlay?;
+      final progress = loaded[3] as String?;
       final nextTitle = (!customTitle &&
               rawDoc.title.isNotEmpty &&
               rawDoc.title != '未命名')
@@ -3139,18 +3115,21 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         chapterIndex >= doc.chapters.length) {
       return const <ContextSentenceEntry>[];
     }
-    final maxSentences = _translationOptions.slidingContextSentences.clamp(
-      TranslationOptionsConfig.minSlidingContextSentences,
-      TranslationOptionsConfig.maxSlidingContextSentences,
+    final maxChars = _translationOptions.slidingContextMaxChars.clamp(
+      TranslationOptionsConfig.minSlidingContextMaxChars,
+      TranslationOptionsConfig.maxSlidingContextMaxChars,
     );
+    final softCap = (maxChars * 1.35).ceil();
     final chapter = doc.chapters[chapterIndex];
     final collectedReversed = <ContextSentenceEntry>[];
+    var collectedChars = 0;
     var scannedBlocks = 0;
-    final maxScanBlocks = math.max(6, maxSentences * 2);
+    final maxScanBlocks = math.max(8, (maxChars / 60).ceil());
 
     for (var idx = blockIndex - 1;
         idx >= 0 &&
-            collectedReversed.length < maxSentences &&
+            collectedReversed.length < 12 &&
+            collectedChars < softCap &&
             scannedBlocks < maxScanBlocks;
         idx--) {
       final prevBlock = chapter.blocks[idx];
@@ -3163,22 +3142,27 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
       if (slices.isNotEmpty) {
         for (var s = slices.length - 1;
-            s >= 0 && collectedReversed.length < maxSentences;
+            s >= 0 && collectedReversed.length < 12 && collectedChars < softCap;
             s--) {
           final sentence = slices[s].text.trim();
           if (sentence.isEmpty) continue;
           collectedReversed.add(
             ContextSentenceEntry(source: sentence),
           );
+          collectedChars += sentence.length + 1;
         }
       } else {
         collectedReversed.add(
           ContextSentenceEntry(source: sourceText),
         );
+        collectedChars += sourceText.length + 1;
       }
     }
 
-    return collectedReversed.reversed.toList(growable: false);
+    return selectContextByCharBudget(
+      collectedReversed.reversed.toList(growable: false),
+      maxChars: maxChars,
+    );
   }
 
   ({int chapter, int block})? _parseCanvasTargetKey(String key) {
@@ -5615,6 +5599,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                         children: [
                           if (settingsSection == 0) ...[
                             ReaderReadingSettingsSection(
+                              advancedMode: _advancedMode,
                               themeId: _themeId,
                               onThemeChanged: (id) async {
                                 final normalized = normalizeThemeId(id);
@@ -5891,70 +5876,33 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                                   : _typography.firstLineIndentFallbackEm,
                               advancedMode: _advancedMode,
                             ),
-                            if (_advancedMode) ...[
+                            if (_advancedMode && _activeOverlay != null) ...[
                               const SettingsSectionHeader('高级排版修复（仅本书）'),
-                              SwitchListTile(
+                              ListTile(
                                 contentPadding: EdgeInsets.zero,
-                                title: const Text('智能修复断段'),
+                                title: const Text('恢复原书排版'),
                                 subtitle: Text(
-                                  _paragraphRepairEnabled
-                                      ? '已智能合并 $_paragraphRepairMergedCount 处断段（关闭可立即恢复对比）'
-                                      : '自动修复 PDF 转换等句中非终结断段与未闭合引号，默认关闭',
+                                  '当前有 ${_activeOverlay!.chapterBlocks.length} 章书内修订，点击清除并还原',
                                 ),
-                                value: _paragraphRepairEnabled,
-                                onChanged: (value) async {
+                                trailing: const Icon(Icons.restore),
+                                onTap: () async {
+                                  await _overlayStore.delete(widget.book.id);
                                   final raw = _rawDoc;
                                   final currentLoc = _captureLocator();
-                                  setState(
-                                    () => _paragraphRepairEnabled = value,
-                                  );
+                                  if (!mounted) return;
+                                  setState(() => _activeOverlay = null);
                                   setSheetState(() {});
-                                  await widget.repository
-                                      .setBookParagraphRepair(
-                                    widget.book.id,
-                                    value,
-                                  );
-                                  if (raw != null && mounted) {
+                                  if (raw != null) {
                                     _rebuildEffectiveDocument(
                                       raw,
                                       preserveLocator: currentLoc,
                                     );
-                                    setSheetState(() {});
-                                    showAppToast(
-                                      this.context,
-                                      value
-                                          ? '已智能合并 $_paragraphRepairMergedCount 处断段'
-                                          : '已关闭智能断段修复',
-                                    );
+                                  }
+                                  if (mounted) {
+                                    showAppToast(this.context, '已恢复原书排版');
                                   }
                                 },
                               ),
-                              if (_activeOverlay != null)
-                                ListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  title: const Text('恢复原书排版'),
-                                  subtitle: Text(
-                                    '当前有 ${_activeOverlay!.chapterBlocks.length} 章书内修订，点击清除并还原',
-                                  ),
-                                  trailing: const Icon(Icons.restore),
-                                  onTap: () async {
-                                    await _overlayStore.delete(widget.book.id);
-                                    final raw = _rawDoc;
-                                    final currentLoc = _captureLocator();
-                                    if (!mounted) return;
-                                    setState(() => _activeOverlay = null);
-                                    setSheetState(() {});
-                                    if (raw != null) {
-                                      _rebuildEffectiveDocument(
-                                        raw,
-                                        preserveLocator: currentLoc,
-                                      );
-                                    }
-                                    if (mounted) {
-                                      showAppToast(this.context, '已恢复原书排版');
-                                    }
-                                  },
-                                ),
                             ],
                             SettingsResetFooterButton(
                               sectionTitle: '排版',

@@ -59,6 +59,7 @@ class TranslationOptionsConfig {
     SlidingContextMode? slidingContextMode,
     bool? slidingContextEnabled,
     this.slidingContextSentences = defaultSlidingContextSentences,
+    this.slidingContextMaxChars = defaultSlidingContextMaxChars,
     this.translationStyleId = defaultTranslationStyleId,
     this.temperature = defaultTemperature,
     this.customPromptTemplate = '',
@@ -82,6 +83,10 @@ class TranslationOptionsConfig {
   static const minSlidingContextSentences = 1;
   static const maxSlidingContextSentences = 6;
 
+  static const defaultSlidingContextMaxChars = 300;
+  static const minSlidingContextMaxChars = 100;
+  static const maxSlidingContextMaxChars = 800;
+
   static const int optionsSchemaVersion = 2;
 
   static const defaultTranslationStyleId = 'literary';
@@ -102,6 +107,7 @@ class TranslationOptionsConfig {
   final bool preserveInlineFormatTags;
   final SlidingContextMode slidingContextMode;
   final int slidingContextSentences;
+  final int slidingContextMaxChars;
   final String translationStyleId;
   final double temperature;
   final String customPromptTemplate;
@@ -187,6 +193,18 @@ class TranslationOptionsConfig {
                 maxSlidingContextSentences,
               )
           : defaultSlidingContextSentences;
+      final rawCtxChars = decoded['slidingContextMaxChars'];
+      final ctxMaxChars = rawCtxChars is num
+          ? rawCtxChars.toInt().clamp(
+                minSlidingContextMaxChars,
+                maxSlidingContextMaxChars,
+              )
+          : (rawCtx is num
+                ? (ctxSentences * 150).clamp(
+                    minSlidingContextMaxChars,
+                    maxSlidingContextMaxChars,
+                  )
+                : defaultSlidingContextMaxChars);
       final rawTemplate = decoded['customPromptTemplate'];
       final legacyTemplate = rawTemplate is String ? rawTemplate : '';
       final parsedModelTemplates = <String, String>{};
@@ -237,6 +255,7 @@ class TranslationOptionsConfig {
           legacyEnabled: decoded['slidingContextEnabled'] as bool?,
         ),
         slidingContextSentences: ctxSentences,
+        slidingContextMaxChars: ctxMaxChars,
         translationStyleId:
             TranslationStyle.byId(decoded['translationStyleId'] as String?).id,
         temperature: snappedTemp,
@@ -273,6 +292,10 @@ class TranslationOptionsConfig {
           minSlidingContextSentences,
           maxSlidingContextSentences,
         ),
+        'slidingContextMaxChars': slidingContextMaxChars.clamp(
+          minSlidingContextMaxChars,
+          maxSlidingContextMaxChars,
+        ),
         'translationStyleId': translationStyle.id,
         'temperature': snapTemperature(temperature),
         'customPromptTemplate': promptTemplateForModel(defaultModelKey),
@@ -293,6 +316,7 @@ class TranslationOptionsConfig {
     SlidingContextMode? slidingContextMode,
     bool? slidingContextEnabled,
     int? slidingContextSentences,
+    int? slidingContextMaxChars,
     String? translationStyleId,
     double? temperature,
     String? customPromptTemplate,
@@ -325,6 +349,11 @@ class TranslationOptionsConfig {
             minSlidingContextSentences,
             maxSlidingContextSentences,
           ),
+      slidingContextMaxChars:
+          (slidingContextMaxChars ?? this.slidingContextMaxChars).clamp(
+            minSlidingContextMaxChars,
+            maxSlidingContextMaxChars,
+          ),
       translationStyleId:
           TranslationStyle.byId(translationStyleId ?? this.translationStyleId)
               .id,
@@ -351,6 +380,7 @@ class TranslationOptionsConfig {
         other.preserveInlineFormatTags == preserveInlineFormatTags &&
         other.slidingContextMode == slidingContextMode &&
         other.slidingContextSentences == slidingContextSentences &&
+        other.slidingContextMaxChars == slidingContextMaxChars &&
         other.translationStyleId == translationStyleId &&
         (other.temperature - temperature).abs() < 1e-6 &&
         other.customPromptTemplate == customPromptTemplate &&
@@ -372,6 +402,7 @@ class TranslationOptionsConfig {
         preserveInlineFormatTags,
         slidingContextMode,
         slidingContextSentences,
+        slidingContextMaxChars,
         translationStyleId,
         (temperature * 10).round(),
         customPromptTemplate,

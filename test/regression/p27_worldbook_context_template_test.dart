@@ -559,7 +559,8 @@ void main() {
         ),
       );
 
-      expect(find.text('模式与范围'), findsOneWidget);
+      expect(find.text('通用'), findsOneWidget);
+      expect(find.text('模式与范围'), findsNothing);
       expect(find.text('译文样式'), findsOneWidget);
       expect(find.text('段落合并策略'), findsOneWidget);
       expect(find.text('术语与世界书'), findsOneWidget);
@@ -606,7 +607,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('高级翻译与上下文'), findsOneWidget);
       expect(find.textContaining('Temperature（采样温度）：0.0'), findsOneWidget);
-      expect(find.text('注入前文句数：2 句（默认 2）'), findsOneWidget);
+      expect(
+        find.text('前文上下文上限：300 字符（按整句截断，默认 300）'),
+        findsOneWidget,
+      );
       expect(find.text('自定义 Prompt 模板'), findsOneWidget);
 
       await tester.tap(find.text('滑动上下文'));
@@ -672,7 +676,7 @@ void main() {
       await tester.tap(find.text('翻译'));
       await tester.pumpAndSettle();
 
-      final yMode = tester.getTopLeft(find.text('模式与范围')).dy;
+      final yMode = tester.getTopLeft(find.text('通用')).dy;
       final yThermal = tester.getTopLeft(find.text('模型与温控')).dy;
 
       expect(yMode, lessThan(yThermal));

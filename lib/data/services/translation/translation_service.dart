@@ -569,10 +569,10 @@ class TranslationService {
     }
 
     final ctxMode = _optionsConfig.slidingContextMode;
-    final maxCtx = ctxMode != SlidingContextMode.off
-        ? _optionsConfig.slidingContextSentences.clamp(
-            TranslationOptionsConfig.minSlidingContextSentences,
-            TranslationOptionsConfig.maxSlidingContextSentences,
+    final maxCtxChars = ctxMode != SlidingContextMode.off
+        ? _optionsConfig.slidingContextMaxChars.clamp(
+            TranslationOptionsConfig.minSlidingContextMaxChars,
+            TranslationOptionsConfig.maxSlidingContextMaxChars,
           )
         : 0;
     ContextSentenceEntry projectContext(ContextSentenceEntry entry) =>
@@ -601,9 +601,9 @@ class TranslationService {
     for (final c in rawBlockSeed) {
       appendFineContextSentences(projectedSeed, c.source);
     }
-    final blockSeedLimited = maxCtx > 0 && projectedSeed.length > maxCtx
-        ? projectedSeed.sublist(projectedSeed.length - maxCtx)
-        : projectedSeed;
+    final blockSeedLimited = maxCtxChars > 0
+        ? selectContextByCharBudget(projectedSeed, maxChars: maxCtxChars)
+        : const <ContextSentenceEntry>[];
 
     final inlinesAligned = blockInlines != null &&
         blockInlines.isNotEmpty &&
@@ -666,6 +666,7 @@ class TranslationService {
         worldbookMaxChars: fixedWorldbookMaxChars,
         contextEntries:
             sIdx == 0 ? blockSeedLimited : const <ContextSentenceEntry>[],
+        contextMaxChars: maxCtxChars > 0 ? maxCtxChars : PromptBudget.slidingContextMaxChars,
         preferences: activePreferences,
         customPromptTemplate: activeCustomTemplate,
         contextSize: _runtimeConfig.contextSize,
@@ -708,7 +709,7 @@ class TranslationService {
       if (trimmedCustomTemplate.isNotEmpty) 'template': trimmedCustomTemplate,
       'ctxEnabled': _optionsConfig.slidingContextEnabled,
       'ctxMode': ctxMode.id,
-      'ctxN': maxCtx,
+      'ctxMaxChars': maxCtxChars,
       if (blockSeedLimited.isNotEmpty)
         'ctxSeed': [
           for (final c in blockSeedLimited) '${c.source}=>${c.target ?? ''}',
@@ -753,10 +754,11 @@ class TranslationService {
         plan.quotePosition == QuoteContinuationPosition.middleInside ||
         plan.quotePosition == QuoteContinuationPosition.closesOpened;
     final List<ContextSentenceEntry> dynamicContext;
-    if (maxCtx > 0) {
-      dynamicContext = combinedPrior.length > maxCtx
-          ? combinedPrior.sublist(combinedPrior.length - maxCtx)
-          : combinedPrior;
+    if (maxCtxChars > 0) {
+      dynamicContext = selectContextByCharBudget(
+        combinedPrior,
+        maxChars: maxCtxChars,
+      );
     } else if (isQuoteContinuation &&
         sentenceIndex > 0 &&
         sentenceIndex - 1 < existingSentenceTargets.length &&
@@ -787,6 +789,7 @@ class TranslationService {
             worldbookText: effectiveWorldbook,
             worldbookMaxChars: fixedWorldbookMaxChars,
             contextEntries: dynamicContext,
+            contextMaxChars: maxCtxChars > 0 ? maxCtxChars : PromptBudget.slidingContextMaxChars,
             preferences: activePreferences,
             customPromptTemplate: activeCustomTemplate,
             contextSize: _runtimeConfig.contextSize,
@@ -1087,10 +1090,10 @@ class TranslationService {
     }
 
     final ctxMode = _optionsConfig.slidingContextMode;
-    final maxCtx = ctxMode != SlidingContextMode.off
-        ? _optionsConfig.slidingContextSentences.clamp(
-            TranslationOptionsConfig.minSlidingContextSentences,
-            TranslationOptionsConfig.maxSlidingContextSentences,
+    final maxCtxChars = ctxMode != SlidingContextMode.off
+        ? _optionsConfig.slidingContextMaxChars.clamp(
+            TranslationOptionsConfig.minSlidingContextMaxChars,
+            TranslationOptionsConfig.maxSlidingContextMaxChars,
           )
         : 0;
     ContextSentenceEntry projectContext(ContextSentenceEntry entry) =>
@@ -1116,17 +1119,26 @@ class TranslationService {
     final resolvedPreceding =
         precedingContextProvider?.call() ?? precedingContext;
     final rollingContext = <ContextSentenceEntry>[];
-    if (maxCtx > 0) {
+    if (maxCtxChars > 0) {
       for (final c in resolvedPreceding) {
         appendFineContextSentences(rollingContext, c.source);
       }
     }
+    const maxRollingSentences = 24;
+    void trimRolling() {
+      if (rollingContext.length > maxRollingSentences) {
+        rollingContext.removeRange(
+          0,
+          rollingContext.length - maxRollingSentences,
+        );
+      }
+    }
+    trimRolling();
     List<ContextSentenceEntry> currentContextSlice() {
-      if (maxCtx <= 0 || rollingContext.isEmpty) {
+      if (maxCtxChars <= 0 || rollingContext.isEmpty) {
         return const <ContextSentenceEntry>[];
       }
-      final start = math.max(0, rollingContext.length - maxCtx);
-      return rollingContext.sublist(start);
+      return selectContextByCharBudget(rollingContext, maxChars: maxCtxChars);
     }
 
     final results = <TranslationBlockResult>[];
@@ -1270,6 +1282,7 @@ class TranslationService {
           worldbookMaxChars: fixedWorldbookMaxChars,
           contextEntries:
               sIdx == 0 ? blockSeedContext : const <ContextSentenceEntry>[],
+          contextMaxChars: maxCtxChars > 0 ? maxCtxChars : PromptBudget.slidingContextMaxChars,
           preferences: activePreferences,
           customPromptTemplate: activeCustomTemplate,
           contextSize: _runtimeConfig.contextSize,
@@ -1349,7 +1362,7 @@ class TranslationService {
         if (trimmedCustomTemplate.isNotEmpty) 'template': trimmedCustomTemplate,
         'ctxEnabled': _optionsConfig.slidingContextEnabled,
         'ctxMode': ctxMode.id,
-        'ctxN': maxCtx,
+        'ctxMaxChars': maxCtxChars,
         if (blockSeedContext.isNotEmpty)
           'ctxSeed': [
             for (final c in blockSeedContext) '${c.source}=>${c.target ?? ''}',
@@ -1385,8 +1398,9 @@ class TranslationService {
                 cached.sentenceTargets,
               ) ??
               const <String>[];
-          if (maxCtx > 0) {
+          if (maxCtxChars > 0) {
             appendFineContextSentences(rollingContext, source);
+            trimRolling();
           }
           results.add(
             TranslationBlockResult(
@@ -1440,14 +1454,15 @@ class TranslationService {
             plan.quotePosition == QuoteContinuationPosition.closesOpened;
         final List<ContextSentenceEntry> liveContextUsed = sIdx == 0
             ? blockSeedContext
-            : (maxCtx > 0
+            : (maxCtxChars > 0
                   ? currentContextSlice()
                   : ((isQuoteContinuation && quotePrevEntry != null)
                         ? <ContextSentenceEntry>[quotePrevEntry]
                         : const <ContextSentenceEntry>[]));
         final PromptBuildResult livePrompt;
         if (sIdx == 0 ||
-            (maxCtx <= 0 && (!isQuoteContinuation || quotePrevEntry == null))) {
+            (maxCtxChars <= 0 &&
+                (!isQuoteContinuation || quotePrevEntry == null))) {
           livePrompt = plan.prompt;
         } else {
           livePrompt = _promptBuilder.build(
@@ -1462,6 +1477,7 @@ class TranslationService {
             worldbookText: effectiveWorldbook,
             worldbookMaxChars: fixedWorldbookMaxChars,
             contextEntries: liveContextUsed,
+            contextMaxChars: maxCtxChars > 0 ? maxCtxChars : PromptBudget.slidingContextMaxChars,
             preferences: activePreferences,
             customPromptTemplate: activeCustomTemplate,
             contextSize: _runtimeConfig.contextSize,
@@ -1705,8 +1721,9 @@ class TranslationService {
         } else {
           quotePrevEntry = null;
         }
-        if (maxCtx > 0) {
+        if (maxCtxChars > 0) {
           appendFineContextSentences(rollingContext, plan.slice.text);
+          trimRolling();
         }
 
         if (onSentenceProgress != null) {

@@ -72,7 +72,7 @@
 ### 3.1 默认 Prompt 拼装顺序（`promptVersion = 'p0.2-v5'`）
 无默认 system prompt，全部作为单条 user message 发送：
 1. `【背景信息】`（世界书 ≤ `1000` 字符，固定放最顶部以复用 KV Prefix Cache）
-2. `前文参考：`（滑动上下文已统一为**仅原文** `sourceOnly` / 关闭 `off`，默认 2 句，可调上限 **`6` 句 / `800` 字符**；`source_and_target` 旧配置自动迁移为 `sourceOnly`；**严格按 `SentenceSplitter.splitFineSentences` 独立句计数**，确保合并长块不放大注入句数）
+2. `前文参考：`（滑动上下文已统一为**仅原文** `sourceOnly` / 关闭 `off`；`source_and_target` 旧配置自动迁移为 `sourceOnly`；**按字符预算从近到远整句截断** `slidingContextMaxChars`，默认 **`300`**、范围 **`100–800`**、步长 `50`，旧配置无该字段时按 `(slidingContextSentences * 150).clamp(100, 800)` 自动迁移；单句超预算但在 **`1.35×`** 弹性上限内时保留整句，超过则按空白词边界保留尾部 `maxChars` 字符；严格先经 `SentenceSplitter.splitFineSentences` 切为独立句，确保合并长块不放大注入）
 3. `参考下面的翻译：`（`fixed` 固定术语）
 4. `参考译法（按语境灵活选择）：`（`guidance` 建议条目，`PromptBuilder.guidanceHeader`）
 5. `【待翻译文本】`
@@ -114,7 +114,7 @@
 - **界面字体缩放（`reader.ui_font_scale`）**：范围 `0.85–1.25`（步长 `0.05`，默认 `1.00`），通过 `MaterialApp.builder` 全局 `TextScaler.linear(uiFontScale)` 生效；阅读器滚动与翻页正文化布强制隔离为 `TextScaler.noScaling`，避免影响书籍排版与分页几何。
 - **分栏「恢复默认」资产保护契约**：`BookRepository.resetReadingSettings()` / `resetTypographySettings()` / `resetTranslationSettings()` 仅原子重置所属页签的全部字段——保留已导入字体列表（`customFonts`）、自定义主题配色（`customTheme`）、本地 GGUF 模型、术语库、世界书、自定义 Prompt 模板（`customPromptTemplate` / `modelPromptTemplates` / `modelFamilyOverrides`）及译文缓存；跨页签字段（如「阅读」中的字体选择与「排版」中的 `sentenceInterleaveDisplay` / `retranslateSingleSentence` / `preserveInlineFormatTags`）互不覆盖。
 - **缓存键组成**：`TranslationCacheKey` 综合 `bookId`、`sourceHash`、`glossaryFingerprint`、`promptVersion`、`modelId`、`styleId`。  
-  `blockFingerprintRaw` 包含 `split`、`merge`、`splitAlgo: 'dp_v2'`、`safeTerms`（启用分句时）、`tags`、`worldbook`、`preferences`、`template`、`ctxEnabled`、`ctxMode`、`ctxN`、`ctxSeed`、`invertItalicMask` / `invertBoldMask` / `coupledBoldToItalicMask`（若有）、各句 `prompt.fingerprint`（含 `inlineTagWire: 'corner_v2'` 当句含标记时）。
+  `blockFingerprintRaw` 包含 `split`、`merge`、`splitAlgo: 'dp_v2'`、`safeTerms`（启用分句时）、`tags`、`worldbook`、`preferences`、`template`、`ctxEnabled`、`ctxMode`、`ctxMaxChars`、`ctxSeed`、`invertItalicMask` / `invertBoldMask` / `coupledBoldToItalicMask`（若有）、各句 `prompt.fingerprint`（含 `inlineTagWire: 'corner_v2'` 当句含标记时）。
 
 ### 3.7 统一单阶段 DP 拆句与安全术语上限（`dp_v2`）
 源码：[sentence_splitter.dart](../lib/domain/translation/sentence_splitter.dart)、[term_matcher.dart](../lib/domain/glossary/term_matcher.dart)。

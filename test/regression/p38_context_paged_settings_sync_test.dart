@@ -88,7 +88,7 @@ void main() {
       ]);
     });
 
-    test('TranslationService injects at most N true sentences across merged blocks', () async {
+    test('TranslationService packs newest whole sentences within slidingContextMaxChars across merged blocks', () async {
       final db = AppDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
       final dir = await Directory.systemTemp.createTemp('anchor_ctx_strict_');
@@ -116,32 +116,38 @@ void main() {
         initialOptionsConfig: const TranslationOptionsConfig(
           sentenceMergeMode: SentenceMergeMode.longChunk,
           slidingContextMode: SlidingContextMode.sourceOnly,
-          slidingContextSentences: 2,
+          slidingContextMaxChars: 100,
         ),
       );
+
+      const s1 = 'Seed sentence one carries plenty of earlier detail.';
+      const s2 = 'Seed sentence two follows closely behind it.';
+      const s3 = 'Seed sentence three ends the opening block.';
+      const b1s1 = 'First alpha clause sets up the quiet room outside.';
+      const b1s2 = 'Second beta clause pauses beside the wooden door.';
+      const b1s3 = 'Third gamma clause listens for a soft footstep.';
 
       await service.translateBlocks(
         bookId: 'b-ctx',
         blocks: const [
-          'First alpha. Second beta. Third gamma. Fourth delta.',
+          '$b1s1 $b1s2 $b1s3',
           'Target epsilon.',
         ],
         precedingContext: const [
-          ContextSentenceEntry(source: 'Seed one. Seed two. Seed three.'),
+          ContextSentenceEntry(source: '$s1 $s2 $s3'),
         ],
       );
 
       expect(engine.prompts.length, 2);
       final firstPrompt = engine.prompts[0];
-      expect(firstPrompt, contains('Seed two.'));
-      expect(firstPrompt, contains('Seed three.'));
-      expect(firstPrompt, isNot(contains('Seed one.')));
+      expect(firstPrompt, contains(s2));
+      expect(firstPrompt, contains(s3));
+      expect(firstPrompt, isNot(contains(s1)));
 
       final secondPrompt = engine.prompts[1];
-      expect(secondPrompt, contains('Third gamma.'));
-      expect(secondPrompt, contains('Fourth delta.'));
-      expect(secondPrompt, isNot(contains('First alpha.')));
-      expect(secondPrompt, isNot(contains('Second beta.')));
+      expect(secondPrompt, contains(b1s2));
+      expect(secondPrompt, contains(b1s3));
+      expect(secondPrompt, isNot(contains(b1s1)));
     });
   });
 
@@ -374,7 +380,26 @@ void main() {
         expect(find.text('正文字体'), findsOneWidget);
         expect(find.text('译文字体'), findsOneWidget);
         expect(find.text('导入本地字体…'), findsOneWidget);
+        expect(find.text('屏蔽过短文内链接'), findsOneWidget);
         expect(find.byKey(const ValueKey<String>('reset_section_阅读')), findsOneWidget);
+
+        // Verify all 3 font pickers + import button precede the sliders.
+        final yUiFont = tester.getTopLeft(find.text('界面字体')).dy;
+        final yBodyFont = tester.getTopLeft(find.text('正文字体')).dy;
+        final yTransFont = tester.getTopLeft(find.text('译文字体')).dy;
+        final yImportFont = tester.getTopLeft(find.text('导入本地字体…')).dy;
+        final yUiScale = tester.getTopLeft(find.textContaining('界面字体大小：')).dy;
+        final yFontSize = tester.getTopLeft(find.textContaining('字号：')).dy;
+        expect(yUiFont, lessThan(yBodyFont));
+        expect(yBodyFont, lessThan(yTransFont));
+        expect(yTransFont, lessThan(yImportFont));
+        expect(yImportFont, lessThan(yUiScale));
+        expect(yUiScale, lessThan(yFontSize));
+
+        // Verify 亮度跟随系统 sits above 亮度： slider label.
+        final yFollowBrightness = tester.getTopLeft(find.text('亮度跟随系统')).dy;
+        final yBrightnessLabel = tester.getTopLeft(find.textContaining('亮度：')).dy;
+        expect(yFollowBrightness, lessThan(yBrightnessLabel));
 
         // Tab 1: 排版
         await tester.tap(find.text('排版').first);
@@ -391,8 +416,14 @@ void main() {
         // Tab 2: 翻译
         await tester.tap(find.text('翻译').first);
         await tester.pumpAndSettle();
+        expect(find.text('通用'), findsOneWidget);
+        expect(find.text('模式与范围'), findsNothing);
         expect(find.text('段落合并策略'), findsOneWidget);
         expect(find.text('上下文长度（Context Size）'), findsOneWidget);
+        expect(
+          find.textContaining('前文上下文上限：300 字符'),
+          findsOneWidget,
+        );
         expect(find.text('注入预算（硬限制）'), findsNothing);
         expect(find.byKey(const ValueKey<String>('reset_section_翻译')), findsOneWidget);
 
@@ -404,11 +435,79 @@ void main() {
         await tester.tap(find.text('取消'));
         await tester.pumpAndSettle();
         expect(find.text('恢复「翻译」默认设置'), findsNothing);
+
+        // Non-advanced mode hides 屏蔽过短文内链接.
+        prefsController.add(ReaderPreferences.defaults.copyWith(advancedMode: false));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('阅读').first);
+        await tester.pumpAndSettle();
+        expect(find.text('屏蔽过短文内链接'), findsNothing);
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();
         await tester.runAsync(db.close);
       }
+    });
+  });
+
+  group('Context char-budget truncation (v1.1.0)', () {
+    test('selectContextByCharBudget packs newest whole sentences in chronological order', () {
+      const entries = [
+        ContextSentenceEntry(source: 'First older sentence is here.'),
+        ContextSentenceEntry(source: 'Second middle sentence.'),
+        ContextSentenceEntry(source: 'Third newest sentence.'),
+      ];
+      // Budget fits only last two sentences (23 + 1 + 22 = 46 <= 55).
+      final picked = selectContextByCharBudget(entries, maxChars: 55);
+      expect(picked.map((e) => e.source).toList(), [
+        'Second middle sentence.',
+        'Third newest sentence.',
+      ]);
+      // Very small or zero maxChars returns empty.
+      expect(selectContextByCharBudget(entries, maxChars: 0), isEmpty);
+      expect(selectContextByCharBudget(const [], maxChars: 300), isEmpty);
+    });
+
+    test('selectContextByCharBudget honors 1.35x soft cap and tail-trims at word boundary beyond it', () {
+      final softSentence = 'alpha ' * 10 + 'end.'; // 64 chars <= 50 * 1.35 (67.5 -> 68)
+      final softPicked = selectContextByCharBudget(
+        [ContextSentenceEntry(source: softSentence)],
+        maxChars: 50,
+      );
+      expect(softPicked, hasLength(1));
+      expect(softPicked.single.source, softSentence.trim());
+
+      final hugeSentence =
+          'start one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen.';
+      final trimmed = selectContextByCharBudget(
+        [ContextSentenceEntry(source: hugeSentence)],
+        maxChars: 40,
+      );
+      expect(trimmed, hasLength(1));
+      expect(trimmed.single.source.length, lessThanOrEqualTo(40));
+      expect(trimmed.single.source.endsWith('sixteen.'), isTrue);
+      expect(hugeSentence.contains(trimmed.single.source), isTrue);
+    });
+
+    test('TranslationOptionsConfig migrates legacy slidingContextSentences and round-trips slidingContextMaxChars', () {
+      final migrated = TranslationOptionsConfig.parse(
+        '{"slidingContextSentences": 3}',
+      );
+      expect(migrated.slidingContextMaxChars, 450);
+
+      final clampedHigh = TranslationOptionsConfig.parse(
+        '{"slidingContextMaxChars": 2000}',
+      );
+      expect(clampedHigh.slidingContextMaxChars, 800);
+
+      final clampedLow = TranslationOptionsConfig.parse(
+        '{"slidingContextMaxChars": 20}',
+      );
+      expect(clampedLow.slidingContextMaxChars, 100);
+
+      const explicit = TranslationOptionsConfig(slidingContextMaxChars: 500);
+      final reparsed = TranslationOptionsConfig.parse(explicit.encode());
+      expect(reparsed.slidingContextMaxChars, 500);
     });
   });
 }
