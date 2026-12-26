@@ -157,7 +157,13 @@ bool _matchesQuery(GlossaryTerm term, String lowerQuery) {
   for (final alias in term.sourceAliases) {
     if (alias.toLowerCase().contains(lowerQuery)) return true;
   }
+  for (final alias in term.resolvedSourceAliases) {
+    if (alias.toLowerCase().contains(lowerQuery)) return true;
+  }
   for (final variant in term.variants) {
+    if (variant.toLowerCase().contains(lowerQuery)) return true;
+  }
+  for (final variant in term.resolvedVariants) {
     if (variant.toLowerCase().contains(lowerQuery)) return true;
   }
   for (final value in term.attributes.values) {

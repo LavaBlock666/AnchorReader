@@ -22,6 +22,25 @@ enum GlossaryTermMode {
   }
 }
 
+/// Expands a glossary wildcard token where `-` represents [baseWord]:
+/// - `'-'` -> `baseWord`
+/// - `'-s'`, `'-ed'`, `"-'s"`, `'-们'` -> `'${baseWord}s'`, etc.
+/// - `'re-'`, `'un-'`, `'大-'` -> `'re${baseWord}'`, etc.
+/// Interior hyphens (e.g. `'two-leg'`) are kept literal.
+String expandGlossaryWildcard(String rawToken, String baseWord) {
+  final token = rawToken.trim();
+  final base = baseWord.trim();
+  if (token.isEmpty || base.isEmpty) return token;
+  if (token == '-') return base;
+  if (token.startsWith('-') && token.length > 1) {
+    return '$base${token.substring(1)}';
+  }
+  if (token.endsWith('-') && token.length > 1) {
+    return '${token.substring(0, token.length - 1)}$base';
+  }
+  return token;
+}
+
 class GlossaryTerm {
   const GlossaryTerm({
     required this.id,
@@ -76,6 +95,34 @@ class GlossaryTerm {
 
   bool get isGlobal => scope == GlossaryScope.global;
   bool get isGuidance => mode == GlossaryTermMode.guidance;
+
+  /// Source aliases with `-` wildcard expanded against [source], deduplicated.
+  List<String> get resolvedSourceAliases {
+    if (sourceAliases.isEmpty) return const <String>[];
+    final seen = <String>{};
+    final out = <String>[];
+    for (final raw in sourceAliases) {
+      final expanded = expandGlossaryWildcard(raw, source);
+      if (expanded.isNotEmpty && seen.add(expanded)) {
+        out.add(expanded);
+      }
+    }
+    return out;
+  }
+
+  /// Error variants with `-` wildcard expanded against [target], deduplicated.
+  List<String> get resolvedVariants {
+    if (variants.isEmpty) return const <String>[];
+    final seen = <String>{};
+    final out = <String>[];
+    for (final raw in variants) {
+      final expanded = expandGlossaryWildcard(raw, target);
+      if (expanded.isNotEmpty && seen.add(expanded)) {
+        out.add(expanded);
+      }
+    }
+    return out;
+  }
 
   String get scopeLabel => switch (scope) {
     GlossaryScope.book => '本书',

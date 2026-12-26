@@ -667,5 +667,26 @@ void main() {
       expect(html, contains('id="paneSplit"'));
       expect(html, contains('/api/split_preview'));
     });
+
+    test('buildPlaygroundPreview converts literal HTML <i> tags and auto-folds inverted italic', () {
+      const cfg = PlaygroundSessionConfig(
+        glossary: <PlaygroundGlossaryEntry>[
+          PlaygroundGlossaryEntry(
+            id: 't1',
+            source: 'junior scholar',
+            target: '初级学者',
+            active: true,
+          ),
+        ],
+      );
+      const tc = PlaygroundCase(
+        id: 'inv1',
+        label: '反相斜体',
+        source: "<i>Isn't she a</i> junior <i>scholar now?</i>",
+      );
+      final preview = buildPlaygroundPreview(cfg, testCase: tc);
+      expect(preview.effectiveInvertItalic, isTrue);
+      expect(preview.sourceText, "Isn't she a 「junior」 scholar now?");
+    });
   });
 }

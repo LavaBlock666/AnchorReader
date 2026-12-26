@@ -73,12 +73,13 @@ class TranslationPostprocessor {
     final replacements = <({String wrong, String right, String termId})>[];
     for (final term in matchedTerms) {
       if (term.isGuidance) continue;
-      for (final wrong in variantsByTerm[term.id] ?? const <String>[]) {
-        if (wrong.trim().isEmpty || wrong.trim() == term.target.trim()) {
+      for (final rawWrong in variantsByTerm[term.id] ?? const <String>[]) {
+        final wrong = expandGlossaryWildcard(rawWrong, term.target);
+        if (wrong.isEmpty || wrong == term.target.trim()) {
           continue;
         }
         replacements.add((
-          wrong: wrong.trim(),
+          wrong: wrong,
           right: term.target.trim(),
           termId: term.id,
         ));

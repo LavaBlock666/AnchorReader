@@ -214,23 +214,24 @@ String stripWireInlineMarkers(String text) {
   bridgeWhitespaceGaps(italicFlags);
   bridgeWhitespaceGaps(boldFlags);
 
-  // #18 Intra-word italic/bold glossary protection: do not insert wire markers
-  // strictly inside a matched glossary term (e.g. `Word<i>part</i>` stays
-  // `Wordpart` so the model matches the compound glossary entry cleanly).
+  // #18 Intra-word italic/bold glossary protection: only clear markers when
+  // a style transition occurs strictly inside a single word (no whitespace
+  // separating the styled and unstyled sides, e.g. `<i>Star</i>Clan`).
+  // Whole-word upright/italic contrasts inside space-separated multi-word
+  // phrases (e.g. `<i>Isn't she a</i> warrior <i>apprentice now?</i>`) must
+  // stay intact so inverted-italic folding works accurately.
   if (matchedTerms.isNotEmpty) {
-    void clearPartialInsideSpan(List<bool> arr, int s, int e) {
-      var hasTrue = false;
-      var hasFalse = false;
-      for (var p = s; p < e; p++) {
-        if (!_wordCharRegex.hasMatch(slice[p])) continue;
-        if (arr[p]) {
-          hasTrue = true;
-        } else {
-          hasFalse = true;
+    void clearIntraWordTransitions(List<bool> arr, int s, int e) {
+      var hasIntraWordTransition = false;
+      for (var p = s; p + 1 < e; p++) {
+        if (arr[p] != arr[p + 1] &&
+            _wordCharRegex.hasMatch(slice[p]) &&
+            _wordCharRegex.hasMatch(slice[p + 1])) {
+          hasIntraWordTransition = true;
+          break;
         }
-        if (hasTrue && hasFalse) break;
       }
-      if (hasTrue && hasFalse) {
+      if (hasIntraWordTransition) {
         arr.fillRange(s, e, false);
       }
     }
@@ -239,8 +240,8 @@ String stripWireInlineMarkers(String text) {
       final s = match.start.clamp(0, len);
       final e = match.end.clamp(0, len);
       if (e <= s) continue;
-      if (trackItalic) clearPartialInsideSpan(italicFlags, s, e);
-      if (trackBold) clearPartialInsideSpan(boldFlags, s, e);
+      if (trackItalic) clearIntraWordTransitions(italicFlags, s, e);
+      if (trackBold) clearIntraWordTransitions(boldFlags, s, e);
     }
   }
 
@@ -303,6 +304,185 @@ String stripWireInlineMarkers(String text) {
   );
 }
 
+/// Folds majority-italic wire-marked text (`「...」`) into inverted upright
+/// emphasis markers (e.g. `「Isn't she a」 warrior 「apprentice now?」` ->
+/// `Isn't she a 「warrior」 apprentice now?`, `inverted: true`).
+({String text, bool inverted}) foldInvertedItalicWireMarkers(String wireText) {
+  if (!wireText.contains(inlineItalicWireOpen) ||
+      !wireText.contains(inlineItalicWireClose)) {
+    return (text: wireText, inverted: false);
+  }
+
+  // Parse non-italic-marker characters along with italic & bold flags.
+  final chars = <String>[];
+  final italicFlags = <bool>[];
+  final boldFlags = <bool>[];
+  var inItalic = false;
+  var inBold = false;
+  var seenItalicOpen = false;
+  var balanced = true;
+  for (var i = 0; i < wireText.length; i++) {
+    final ch = wireText[i];
+    if (ch == inlineItalicWireOpen) {
+      if (inItalic) {
+        balanced = false;
+        break;
+      }
+      inItalic = true;
+      seenItalicOpen = true;
+    } else if (ch == inlineItalicWireClose) {
+      if (!inItalic) {
+        balanced = false;
+        break;
+      }
+      inItalic = false;
+    } else if (ch == inlineBoldWireOpen) {
+      if (inBold) {
+        balanced = false;
+        break;
+      }
+      inBold = true;
+    } else if (ch == inlineBoldWireClose) {
+      if (!inBold) {
+        balanced = false;
+        break;
+      }
+      inBold = false;
+    } else {
+      chars.add(ch);
+      italicFlags.add(inItalic);
+      boldFlags.add(inBold);
+    }
+  }
+  if (!balanced || inItalic || inBold || !seenItalicOpen || chars.isEmpty) {
+    return (text: wireText, inverted: false);
+  }
+
+  final len = chars.length;
+  final slice = chars.join();
+
+  void sanitizeFlagArray(List<bool> arr) {
+    var i = 0;
+    while (i < len) {
+      if (!arr[i]) {
+        i++;
+        continue;
+      }
+      var j = i + 1;
+      while (j < len && arr[j]) {
+        j++;
+      }
+      var lead = i;
+      while (lead < j && slice[lead].trim().isEmpty) {
+        arr[lead] = false;
+        lead++;
+      }
+      var trail = j;
+      while (trail > lead && slice[trail - 1].trim().isEmpty) {
+        arr[trail - 1] = false;
+        trail--;
+      }
+      final sub = lead < trail ? slice.substring(lead, trail) : '';
+      if (!_wordCharRegex.hasMatch(sub)) {
+        arr.fillRange(lead, trail, false);
+      }
+      i = j;
+    }
+  }
+
+  void bridgeWhitespaceGaps(List<bool> arr) {
+    var i = 0;
+    while (i < len) {
+      if (!arr[i]) {
+        i++;
+        continue;
+      }
+      var endTrue = i + 1;
+      while (endTrue < len && arr[endTrue]) {
+        endTrue++;
+      }
+      var gapEnd = endTrue;
+      while (gapEnd < len &&
+          !arr[gapEnd] &&
+          slice[gapEnd] != '\n' &&
+          slice[gapEnd].trim().isEmpty) {
+        gapEnd++;
+      }
+      if (gapEnd > endTrue && gapEnd < len && arr[gapEnd]) {
+        arr.fillRange(endTrue, gapEnd, true);
+        i = gapEnd;
+      } else {
+        i = endTrue;
+      }
+    }
+  }
+
+  int countWordSpans(List<bool> arr) {
+    var count = 0;
+    var i = 0;
+    while (i < len) {
+      if (!arr[i]) {
+        i++;
+        continue;
+      }
+      count++;
+      while (i < len && arr[i]) {
+        i++;
+      }
+    }
+    return count;
+  }
+
+  int countWordChars(List<bool> arr) {
+    var count = 0;
+    for (var i = 0; i < len; i++) {
+      if (arr[i] && _wordCharRegex.hasMatch(slice[i])) count++;
+    }
+    return count;
+  }
+
+  sanitizeFlagArray(italicFlags);
+  bridgeWhitespaceGaps(italicFlags);
+  final uprightFlags = List<bool>.generate(len, (i) => !italicFlags[i]);
+  sanitizeFlagArray(uprightFlags);
+  bridgeWhitespaceGaps(uprightFlags);
+
+  final italicSpanCount = countWordSpans(italicFlags);
+  final uprightSpanCount = countWordSpans(uprightFlags);
+  final italicWordChars = countWordChars(italicFlags);
+  final uprightWordChars = countWordChars(uprightFlags);
+  final shouldInvert = uprightSpanCount > 0 &&
+      (uprightSpanCount < italicSpanCount ||
+          (uprightSpanCount == italicSpanCount &&
+              italicWordChars >= uprightWordChars * 2));
+  if (!shouldInvert) {
+    return (text: wireText, inverted: false);
+  }
+
+  final out = StringBuffer();
+  var idx = 0;
+  while (idx < len) {
+    final b = boldFlags[idx];
+    final it = uprightFlags[idx];
+    var next = idx + 1;
+    while (next < len && boldFlags[next] == b && uprightFlags[next] == it) {
+      next++;
+    }
+    final part = slice.substring(idx, next);
+    if (!b && !it) {
+      out.write(part);
+    } else {
+      if (b) out.write(inlineBoldWireOpen);
+      if (it) out.write(inlineItalicWireOpen);
+      out.write(part);
+      if (it) out.write(inlineItalicWireClose);
+      if (b) out.write(inlineBoldWireClose);
+    }
+    idx = next;
+  }
+  return (text: out.toString(), inverted: true);
+}
+
 /// Strips intra-word wire markers (`「」`/`『』`) when they split a matched
 /// glossary term (used by PC Playground shorthand parity with App `#18`).
 String stripIntraWordWireMarkersForMatchedTerms(
@@ -337,6 +517,29 @@ String stripIntraWordWireMarkersForMatchedTerms(
     }
     final firstWireIdx = plainToWire[m.start];
     final lastWireIdx = plainToWire[m.end - 1];
+    // Skip multi-word phrases whose markers only sit at whole-word boundaries
+    // separated by whitespace (e.g. `「Isn't she a」 warrior 「apprentice now?」`).
+    var hasIntraWordTransition = false;
+    for (var i = firstWireIdx + 1; i < lastWireIdx; i++) {
+      final ch = wireText[i];
+      if (ch != inlineItalicWireOpen &&
+          ch != inlineItalicWireClose &&
+          ch != inlineBoldWireOpen &&
+          ch != inlineBoldWireClose) {
+        continue;
+      }
+      final prevNonMarker = i > firstWireIdx ? wireText[i - 1] : '';
+      final nextNonMarker = i + 1 <= lastWireIdx ? wireText[i + 1] : '';
+      if (prevNonMarker.isNotEmpty &&
+          nextNonMarker.isNotEmpty &&
+          _wordCharRegex.hasMatch(prevNonMarker) &&
+          _wordCharRegex.hasMatch(nextNonMarker)) {
+        hasIntraWordTransition = true;
+        break;
+      }
+    }
+    if (!hasIntraWordTransition) continue;
+
     var interiorItalicDelta = 0;
     var interiorBoldDelta = 0;
     var foundInteriorMarker = false;

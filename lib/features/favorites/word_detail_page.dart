@@ -48,9 +48,9 @@ class _WordDetailPageState extends State<WordDetailPage> {
       if (!item.active) continue;
       final word = widget.word;
       final matched = item.caseSensitive
-          ? (item.source == word || item.sourceAliases.contains(word))
+          ? (item.source == word || item.resolvedSourceAliases.contains(word))
           : (item.source.toLowerCase() == word.toLowerCase() ||
-              item.sourceAliases.any(
+              item.resolvedSourceAliases.any(
                 (alias) => alias.toLowerCase() == word.toLowerCase(),
               ));
       if (matched) {

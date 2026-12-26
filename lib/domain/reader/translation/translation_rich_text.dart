@@ -188,7 +188,7 @@ List<({int start, int end})> _findTermOccurrencesInRange(
       term.source,
       caseSensitive: term.caseSensitive,
     ),
-    for (final alias in term.sourceAliases)
+    for (final alias in term.resolvedSourceAliases)
       ..._findCandidateMatchesInRange(
         sourceText,
         rangeStart,

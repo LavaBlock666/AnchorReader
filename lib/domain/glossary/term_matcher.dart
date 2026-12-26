@@ -127,7 +127,7 @@ class TermMatcher {
     for (final term in terms) {
       if (!term.active) continue;
       insertCandidate(term, term.source);
-      for (final alias in term.sourceAliases) {
+      for (final alias in term.resolvedSourceAliases) {
         insertCandidate(term, alias);
       }
     }

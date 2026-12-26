@@ -360,10 +360,15 @@ class SelectionDragHandle extends StatelessWidget {
   static Offset positionForAnchor({
     required Rect anchorRect,
     required bool isStart,
+    double? maxViewportWidth,
   }) {
-    return isStart
-        ? Offset(anchorRect.left - 30, anchorRect.bottom - 4)
-        : Offset(anchorRect.right - 14, anchorRect.bottom - 4);
+    final rawDx = isStart ? anchorRect.left - 30 : anchorRect.right - 14;
+    final dx = (maxViewportWidth != null && maxViewportWidth > 0)
+        ? rawDx
+            .clamp(0.0, math.max(0.0, maxViewportWidth - hitBoxSize.width))
+            .toDouble()
+        : rawDx;
+    return Offset(dx, anchorRect.bottom - 4);
   }
 
   @override
@@ -1037,6 +1042,71 @@ class SelectableRegionRegistry {
       }
     }
     return rects;
+  }
+
+  /// Computes the bounding [Rect] (in [overlayContext] coordinates) covering
+  /// original character span `[start, end)` of [blockId], or `null` if the
+  /// corresponding sentence/block region is not currently laid out.
+  Rect? computeBlockSpanRect(
+    String blockId,
+    int start,
+    int end,
+    BuildContext? overlayContext,
+  ) {
+    if (overlayContext == null || !overlayContext.mounted || end <= start) {
+      return null;
+    }
+    final overlayBox = overlayContext.findRenderObject() as RenderBox?;
+    if (overlayBox == null || !overlayBox.attached || !overlayBox.hasSize) {
+      return null;
+    }
+
+    Rect? union;
+    for (final entry in _entries.values) {
+      if (entry.ref.id != blockId || !entry.context.mounted) continue;
+      final paragraph = findRenderParagraph(entry.context.findRenderObject());
+      if (paragraph == null || !paragraph.attached || !paragraph.hasSize) {
+        continue;
+      }
+      final maxExclusive =
+          math.min(entry.ref.sliceEnd, entry.ref.sourceText.length);
+      final s = math.max(start, entry.ref.sliceStart);
+      final e = math.min(end, maxExclusive);
+      if (e <= s) continue;
+
+      final renderedPlain = paragraph.text.toPlainText();
+      final safeIndent =
+          entry.ref.leadingIndentChars.clamp(0, renderedPlain.length);
+      final displayWithoutIndent = renderedPlain.substring(safeIndent);
+      if (displayWithoutIndent.isEmpty) continue;
+
+      final dStart = originalOffsetToDisplay(
+            displayWithoutIndent,
+            s - entry.ref.sliceStart,
+            preferAfterSoftHyphen: true,
+          ) +
+          safeIndent;
+      final dEnd = originalOffsetToDisplay(
+            displayWithoutIndent,
+            e - entry.ref.sliceStart,
+            preferAfterSoftHyphen: false,
+          ) +
+          safeIndent;
+      if (dEnd <= dStart || dEnd > renderedPlain.length) continue;
+
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: dStart, extentOffset: dEnd),
+      );
+      if (boxes.isEmpty) continue;
+      final transform = paragraph.getTransformTo(overlayBox);
+      for (final box in boxes) {
+        final rect = box.toRect();
+        if (rect.width <= 0.5 && rect.height <= 0.5) continue;
+        final mapped = MatrixUtils.transformRect(transform, rect);
+        union = union == null ? mapped : union.expandToInclude(mapped);
+      }
+    }
+    return union;
   }
 
   /// Computes visible anchor rects for the start and end drag handles of

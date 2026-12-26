@@ -55,11 +55,11 @@ class _WordFavoritesPageState extends ConsumerState<WordFavoritesPage> {
 
   bool _termMatches(GlossaryTerm term, String word) {
     if (term.caseSensitive) {
-      return term.source == word || term.sourceAliases.contains(word);
+      return term.source == word || term.resolvedSourceAliases.contains(word);
     }
     final lower = word.toLowerCase();
     return term.source.toLowerCase() == lower ||
-        term.sourceAliases.any((alias) => alias.toLowerCase() == lower);
+        term.resolvedSourceAliases.any((alias) => alias.toLowerCase() == lower);
   }
 
   Future<void> _loadInfo(List<WordFavoriteRow> rows) async {

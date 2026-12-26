@@ -253,6 +253,14 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       <String, ValueNotifier<int>>{};
   Timer? _autoRepaginateTimer;
   int _lastTranslationErrorAt = 0;
+  bool _appLifecyclePaused = false;
+  bool _switchingViewMode = false;
+  Timer? _resizeDebounceTimer;
+  Timer? _resumeRefillTimer;
+  Size? _lastViewportSize;
+  final Map<String, Timer> _busyDelayTimers = <String, Timer>{};
+  String? _lastClickedHighlightId;
+  ({int chapter, int block})? _lastClickedHighlightAnchor;
   final GlobalKey _stackKey = GlobalKey();
   final SelectableRegionRegistry _bodyRegistry = SelectableRegionRegistry();
   ReaderSelectionEndpoint? _activeDragAnchor;
@@ -535,21 +543,82 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     }
   }
 
+  void _cancelAutoBusyIndicators() {
+    final keysToDrop = <String>[];
+    for (final entry in _busyDelayTimers.entries) {
+      entry.value.cancel();
+      keysToDrop.add(entry.key);
+    }
+    _busyDelayTimers.clear();
+    var changed = false;
+    for (final k in keysToDrop) {
+      if (_pending.remove(k)) changed = true;
+      if (_busy.remove(k)) changed = true;
+    }
+    if (changed && mounted) {
+      for (final k in keysToDrop) {
+        _notifyBlockState(k);
+      }
+    }
+  }
+
+  void _clearLastClickedHighlightIfFar(int chapter, int block) {
+    final anchor = _lastClickedHighlightAnchor;
+    if (anchor == null) return;
+    if (anchor.chapter != chapter || (anchor.block - block).abs() > 3) {
+      _lastClickedHighlightId = null;
+      _lastClickedHighlightAnchor = null;
+    }
+  }
+
+  bool get _isAutoTranslationSuppressed =>
+      _tocOpen ||
+      _searchDrawerOpen ||
+      _settingsSheetOpen ||
+      _appLifecyclePaused ||
+      _switchingViewMode;
+
+  ({double left, double right}) _effectiveHorizontalMargins(
+    double viewportWidth,
+  ) {
+    final rawLeft = _typography.marginLeft;
+    final rawRight = _typography.marginRight;
+    final total = rawLeft + rawRight;
+    if (viewportWidth >= 340 || total <= 0) {
+      return (left: rawLeft, right: rawRight);
+    }
+    final minContent = math.min(viewportWidth, math.max(160.0, viewportWidth * 0.78));
+    final maxTotal = math.max(0.0, viewportWidth - minContent);
+    if (total <= maxTotal) return (left: rawLeft, right: rawRight);
+    final scale = maxTotal / total;
+    return (left: rawLeft * scale, right: rawRight * scale);
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.hidden) {
+      _appLifecyclePaused = true;
+      _resumeRefillTimer?.cancel();
+      _resumeRefillTimer = null;
+      _cancelAutoBusyIndicators();
       widget.translationService.setAppBackgrounded(true);
       if (state == AppLifecycleState.paused) {
         unawaited(_savePosition());
       }
     } else if (state == AppLifecycleState.resumed) {
+      _appLifecyclePaused = false;
       widget.translationService.setAppBackgrounded(false);
       if (_brightness >= 0) unawaited(_setBrightness(_brightness));
       unawaited(widget.tokenRulesStore?.load());
       if (_translationMode) {
-        unawaited(_autoTranslateAhead());
+        _resumeRefillTimer?.cancel();
+        _resumeRefillTimer = Timer(const Duration(milliseconds: 160), () {
+          if (mounted && _translationMode && !_isAutoTranslationSuppressed) {
+            _scheduleQueueRefill();
+          }
+        });
       }
     }
   }
@@ -577,6 +646,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     _toolbarTimer?.cancel();
     _tapTimer?.cancel();
     _autoRepaginateTimer?.cancel();
+    _resizeDebounceTimer?.cancel();
+    _resumeRefillTimer?.cancel();
+    for (final timer in _busyDelayTimers.values) {
+      timer.cancel();
+    }
+    _busyDelayTimers.clear();
     _edgeAutoScrollTimer?.cancel();
     _edgePageTurnTimer?.cancel();
     _itemPositionsListener.itemPositions.removeListener(_onScrollPositionsChanged);
@@ -3124,11 +3199,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   void _scheduleQueueRefill() {
-    if (!_translationMode || _refillScheduled || !mounted) return;
+    if (!_translationMode ||
+        _isAutoTranslationSuppressed ||
+        _refillScheduled ||
+        !mounted) {
+      return;
+    }
     _refillScheduled = true;
     Future<void>.delayed(const Duration(milliseconds: 20), () {
       _refillScheduled = false;
-      if (mounted && _translationMode) {
+      if (mounted && _translationMode && !_isAutoTranslationSuppressed) {
         unawaited(_autoTranslateAhead());
       }
     });
@@ -3198,6 +3278,94 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     }
   }
 
+  ({List<String> targets, String joined, bool allExpanded})?
+      _buildPartiallyExpandedSentenceTargets({
+    required String key,
+    required int chapterIndex,
+    required int blockIndex,
+    required String fullTranslation,
+    required List<String> fullSentenceTargets,
+  }) {
+    if (!_verticalScroll || !_translationOptions.sentenceInterleaveDisplay) {
+      return null;
+    }
+    final doc = _doc;
+    if (doc == null ||
+        chapterIndex < 0 ||
+        chapterIndex >= doc.chapters.length) {
+      return null;
+    }
+    final chapter = doc.chapters[chapterIndex];
+    if (blockIndex < 0 || blockIndex >= chapter.blocks.length) return null;
+    final blockText = chapter.blocks[blockIndex].text;
+    if (blockText.trim().isEmpty) return null;
+
+    final fixedSpans = _bookGlossaryTerms.isEmpty
+        ? const <({int start, int end})>[]
+        : fixedTermSpansForText(blockText, _bookGlossaryTerms);
+    final enSents = SentenceSplitter.split(
+      blockText,
+      mergeMode: _translationOptions.sentenceMergeMode,
+      fixedTermSpans: fixedSpans,
+    );
+    if (enSents.length < 2) return null;
+
+    List<String> resolvedFull;
+    if (fullSentenceTargets.length == enSents.length) {
+      resolvedFull = fullSentenceTargets;
+    } else {
+      final items = _translationRenderCache.resolveInterleave(
+        blockKey: key,
+        sourceText: blockText,
+        fullTranslation: fullTranslation,
+        sentenceTargets: fullSentenceTargets.isEmpty ? null : fullSentenceTargets,
+        mergeMode: _translationOptions.sentenceMergeMode,
+        activeTerms: _bookGlossaryTerms,
+        glossaryVersion: _glossaryVersion,
+      );
+      if (items == null || items.length != enSents.length) return null;
+      resolvedFull = [for (final item in items) item.translation];
+    }
+
+    final viewportTop = _readerLocalClipRect()?.top ?? 0.0;
+    final existing = _sentenceTranslations[key];
+    final nextTargets = List<String>.filled(enSents.length, '');
+    var expandedCount = 0;
+    var anyChanged = false;
+    final blockId = 'ch${chapterIndex}_b${blockIndex}_c0';
+
+    for (var i = 0; i < enSents.length; i++) {
+      final prev =
+          (existing != null && i < existing.length) ? existing[i] : '';
+      if (prev.trim().isNotEmpty) {
+        nextTargets[i] = prev;
+        expandedCount++;
+        continue;
+      }
+      final candidate = resolvedFull[i];
+      if (candidate.trim().isEmpty) continue;
+      final rect = _bodyRegistry.computeBlockSpanRect(
+        blockId,
+        enSents[i].start,
+        enSents[i].end,
+        _stackKey.currentContext,
+      );
+      if (rect != null && rect.top >= viewportTop - 1.0) {
+        nextTargets[i] = candidate;
+        expandedCount++;
+        anyChanged = true;
+      }
+    }
+
+    if (!anyChanged && expandedCount == 0) return null;
+    if (!anyChanged && expandedCount < enSents.length) return null;
+    return (
+      targets: nextTargets,
+      joined: nextTargets.where((t) => t.trim().isNotEmpty).join(' '),
+      allExpanded: expandedCount >= enSents.length,
+    );
+  }
+
   bool _applyTranslation(
     int chapterIndex,
     int blockIndex,
@@ -3210,6 +3378,34 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         ? 'canvas:$chapterIndex:$blockIndex'
         : tableCellTranslationKey(chapterIndex, blockIndex, cellIndex);
     if (allowDefer && !_isKeyVisibleForStreaming(chapterIndex, blockIndex)) {
+      if (cellIndex == null) {
+        final partial = _buildPartiallyExpandedSentenceTargets(
+          key: key,
+          chapterIndex: chapterIndex,
+          blockIndex: blockIndex,
+          fullTranslation: targetText,
+          fullSentenceTargets: sentenceTargets,
+        );
+        if (partial != null) {
+          _translations[key] = partial.allExpanded ? targetText : partial.joined;
+          _sentenceTranslations[key] =
+              partial.allExpanded && sentenceTargets.isNotEmpty
+                  ? sentenceTargets
+                  : partial.targets;
+          if (partial.allExpanded) {
+            _deferredTranslations.remove(key);
+            _deferredSentenceTranslations.remove(key);
+          } else {
+            _deferredTranslations[key] = targetText;
+            if (sentenceTargets.isNotEmpty) {
+              _deferredSentenceTranslations[key] = sentenceTargets;
+            }
+          }
+          _refreshTranslationTargetUi(key);
+          _scheduleSelectionBarRefresh();
+          return true;
+        }
+      }
       _deferredTranslations[key] = targetText;
       if (sentenceTargets.isNotEmpty) {
         _deferredSentenceTranslations[key] = sentenceTargets;
@@ -3235,7 +3431,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     if (_deferredTranslations.isEmpty || !mounted) return;
     if (_verticalScroll) {
       if (!_itemScrollController.isAttached) return;
-      final visible = _itemPositionsListener.itemPositions.value.map(
+      final positions = _itemPositionsListener.itemPositions.value;
+      final visible = positions.map(
         (pos) => (
           index: pos.index,
           leadingEdge: pos.itemLeadingEdge,
@@ -3246,23 +3443,52 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       if (anchorIndex == null) return;
       final toPromote = <String, String>{};
       final toPromoteSent = <String, List<String>>{};
+      final partialUpdated = <String>{};
+      final partialDone = <String>{};
       for (final entry in _deferredTranslations.entries) {
         final loc = _parseCanvasTargetKey(entry.key);
         if (loc == null) continue;
-        if (_globalBlockIndex(loc.chapter, loc.block) >= anchorIndex) {
+        final gIdx = _globalBlockIndex(loc.chapter, loc.block);
+        if (gIdx >= anchorIndex) {
           toPromote[entry.key] = entry.value;
           final sent = _deferredSentenceTranslations[entry.key];
           if (sent != null) toPromoteSent[entry.key] = sent;
+        } else if (_translationOptions.sentenceInterleaveDisplay &&
+            !entry.key.contains(':cell:')) {
+          final isStraddling = positions.any(
+            (p) => p.index == gIdx && p.itemTrailingEdge > 0.0,
+          );
+          if (!isStraddling) continue;
+          final partial = _buildPartiallyExpandedSentenceTargets(
+            key: entry.key,
+            chapterIndex: loc.chapter,
+            blockIndex: loc.block,
+            fullTranslation: entry.value,
+            fullSentenceTargets:
+                _deferredSentenceTranslations[entry.key] ?? const <String>[],
+          );
+          if (partial == null) continue;
+          _translations[entry.key] =
+              partial.allExpanded ? entry.value : partial.joined;
+          _sentenceTranslations[entry.key] = partial.targets;
+          partialUpdated.add(entry.key);
+          if (partial.allExpanded) {
+            partialDone.add(entry.key);
+          }
         }
       }
-      if (toPromote.isEmpty) return;
+      if (toPromote.isEmpty && partialUpdated.isEmpty) return;
       for (final key in toPromote.keys) {
+        _deferredTranslations.remove(key);
+        _deferredSentenceTranslations.remove(key);
+      }
+      for (final key in partialDone) {
         _deferredTranslations.remove(key);
         _deferredSentenceTranslations.remove(key);
       }
       _translations.addAll(toPromote);
       _sentenceTranslations.addAll(toPromoteSent);
-      for (final key in toPromote.keys) {
+      for (final key in {...toPromote.keys, ...partialUpdated}) {
         _notifyBlockState(key);
       }
       _scheduleSelectionBarRefresh();
@@ -3298,7 +3524,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   }
 
   Future<void> _autoTranslateAhead() async {
-    if (!_translationMode || !mounted) return;
+    if (!_translationMode || _isAutoTranslationSuppressed || !mounted) return;
     if (_modelRuntimeConfig.loadPolicy == ModelLoadPolicy.manual &&
         !widget.translationService.isModelLoaded) {
       return;
@@ -3465,21 +3691,24 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final prevSentences = force ? _sentenceTranslations[key] : null;
 
     if (force) {
+      _busyDelayTimers.remove(key)?.cancel();
       _retranslateBusy.add(key);
       _refreshTranslationTargetUi(key);
-    } else if (manual) {
-      _pending.add(key);
-      Timer(const Duration(milliseconds: 220), () {
-        if (mounted && _pending.contains(key)) {
-          _busy.add(key);
-          _refreshTranslationTargetUi(key);
-        }
-      });
     } else {
-      _busy.add(key);
-      if (_isKeyVisibleForStreaming(chapter, block)) {
+      _busyDelayTimers.remove(key)?.cancel();
+      _pending.add(key);
+      _busyDelayTimers[key] = Timer(const Duration(milliseconds: 240), () {
+        _busyDelayTimers.remove(key);
+        if (!mounted || !_pending.contains(key)) return;
+        if (!manual &&
+            (_isAutoTranslationSuppressed ||
+                !_translationMode ||
+                !_isKeyVisibleForStreaming(chapter, block))) {
+          return;
+        }
+        _busy.add(key);
         _refreshTranslationTargetUi(key);
-      }
+      });
     }
 
     try {
@@ -3503,10 +3732,38 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         ) {
           if (!mounted || totalSentences <= 1) return;
           if (!manual &&
-              (!_translationMode || !_isKeyVisibleForStreaming(chapter, block))) {
+              (!_translationMode || _isAutoTranslationSuppressed)) {
             return;
           }
-          if (manual && !force) {
+          final fullyVisible = _isKeyVisibleForStreaming(chapter, block);
+          if (!manual && !fullyVisible) {
+            if (_verticalScroll &&
+                _translationOptions.sentenceInterleaveDisplay &&
+                cellIndex == null) {
+              final partial = _buildPartiallyExpandedSentenceTargets(
+                key: key,
+                chapterIndex: chapter,
+                blockIndex: block,
+                fullTranslation: partialText,
+                fullSentenceTargets: sentenceTargets,
+              );
+              if (partial == null) return;
+              _pending.remove(key);
+              _busyDelayTimers.remove(key)?.cancel();
+              _busy.add(key);
+              _translations[key] = partial.joined;
+              _sentenceTranslations[key] = partial.targets;
+              _streamingKeys.add(key);
+              _streamingProgress[key] = (
+                done: completedSentences,
+                total: totalSentences,
+              );
+              _refreshTranslationTargetUi(key);
+            }
+            return;
+          }
+          _busyDelayTimers.remove(key)?.cancel();
+          if (!force) {
             _pending.remove(key);
             _busy.add(key);
           }
@@ -3523,7 +3780,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         },
       );
       final result = results.isEmpty ? null : results.first;
-      if (manual && !force) _pending.remove(key);
+      _busyDelayTimers.remove(key)?.cancel();
+      if (!force) _pending.remove(key);
       _streamingKeys.remove(key);
       _streamingProgress.remove(key);
       if (!mounted) return result;
@@ -3564,7 +3822,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       }
       return result;
     } catch (error) {
-      if (manual && !force) _pending.remove(key);
+      _busyDelayTimers.remove(key)?.cancel();
+      if (!force) _pending.remove(key);
       if (_streamingKeys.remove(key)) {
         _streamingProgress.remove(key);
         if (force) {
@@ -3786,7 +4045,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
 
   Future<void> _toggleFlow() async {
+    _switchingViewMode = true;
     _pinnedTocIndex = null;
+    _cancelAutoBusyIndicators();
+    _streamingKeys.clear();
+    _streamingProgress.clear();
+    widget.translationService.cancelPending(abortActive: false);
     final locator = _settingsAnchorLocator ?? _captureLocator();
     _pendingLocator = locator;
     _pendingScrollOriginFraction =
@@ -3801,10 +4065,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       _pagingRevision = -1;
     });
     _pruneDistantTranslationTasks();
-    if (_translationMode) _scheduleQueueRefill();
     await widget.repository.setVerticalScroll(_verticalScroll);
     await _saveLocator(locator);
     _syncVolumeKeys();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _switchingViewMode = false;
+      if (_translationMode && !_isAutoTranslationSuppressed) {
+        _scheduleQueueRefill();
+      }
+    });
   }
 
 
@@ -4379,7 +4649,32 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                   config: _lookupMenus,
                   tokenRules: _tokenRules,
                   fontSize: _fontSize,
-                  initialSize: _lookupSize,
+                  initialSize: Size(
+                    _lookupSize.width
+                        .clamp(
+                          math.min(
+                            240.0,
+                            MediaQuery.sizeOf(outerContext).width - 16,
+                          ),
+                          math.max(
+                            240.0,
+                            MediaQuery.sizeOf(outerContext).width - 16,
+                          ),
+                        )
+                        .toDouble(),
+                    _lookupSize.height
+                        .clamp(
+                          math.min(
+                            140.0,
+                            MediaQuery.sizeOf(outerContext).height - 48,
+                          ),
+                          math.max(
+                            140.0,
+                            MediaQuery.sizeOf(outerContext).height - 48,
+                          ),
+                        )
+                        .toDouble(),
+                  ),
                   onSizeChanged: (size) {
                     _lookupSize = size;
                     unawaited(
@@ -4515,15 +4810,25 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             : null);
     if (effectiveRect == null) return const SizedBox.shrink();
 
+    final viewportWidth =
+        (_stackKey.currentContext?.findRenderObject() as RenderBox?)?.size.width ??
+            MediaQuery.sizeOf(context).width;
     final pos = SelectionDragHandle.positionForAnchor(
       anchorRect: effectiveRect,
       isStart: isStart,
+      maxViewportWidth: viewportWidth,
     );
     final handleDx = holdingThisSlot ? 0.0 : dx;
     final handleDy = holdingThisSlot ? 0.0 : dy;
+    final clampedLeft = (pos.dx + handleDx)
+        .clamp(
+          0.0,
+          math.max(0.0, viewportWidth - SelectionDragHandle.hitBoxSize.width),
+        )
+        .toDouble();
     return Positioned(
       key: ValueKey(isStart ? 'body_handle_start' : 'body_handle_end'),
-      left: pos.dx + handleDx,
+      left: clampedLeft,
       top: pos.dy + handleDy,
       child: Visibility(
         visible: liveRect != null,
@@ -5671,11 +5976,15 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
 
   Widget _buildToc(EpubDocument doc, ThemeData theme) {
     final activeIndex = _currentTocIndexForReader(doc);
+    final curLoc = _captureLocator();
     return _TocDrawer(
       doc: doc,
       bookTitle: _bookTitle,
       bookAuthor: _bookAuthor,
       activeIndex: activeIndex,
+      currentChapter: curLoc.chapter,
+      currentBlock: curLoc.block,
+      lastClickedHighlightId: _lastClickedHighlightId,
       isOpen: _tocOpen,
       selectedTab: _drawerTab,
       onTabChanged: (tab) => setState(() => _drawerTab = tab),
@@ -5687,6 +5996,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         final block = entry.chapter >= 0 && entry.chapter < doc.chapters.length
             ? resolveTocBlockIndex(doc.chapters[entry.chapter], entry.anchor)
             : 0;
+        _lastClickedHighlightId = null;
+        _lastClickedHighlightAnchor = null;
         _jumpToBlock(
           entry.chapter,
           block,
@@ -5717,6 +6028,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             ]),
           );
         }
+        _lastClickedHighlightId = null;
+        _lastClickedHighlightAnchor = null;
         _jumpToLocator(
           ReadingLocator(
             chapter: resolved.chapter,
@@ -5767,6 +6080,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               ]),
             );
           }
+          _lastClickedHighlightId = highlight.id;
+          _lastClickedHighlightAnchor = (
+            chapter: resolved.chapter,
+            block: resolved.startBlock,
+          );
           _jumpToLocator(
             ReadingLocator(
               chapter: resolved.chapter,
@@ -5776,6 +6094,11 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           );
         } else {
           showAppToast(context, '未找到对应原文位置，已跳转至原记录处');
+          _lastClickedHighlightId = highlight.id;
+          _lastClickedHighlightAnchor = (
+            chapter: highlight.chapter,
+            block: highlight.startBlock,
+          );
           _jumpToLocator(
             ReadingLocator(
               chapter: highlight.chapter,
@@ -6243,6 +6566,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
   void _applySearchMatchAt(int index) {
     if (index < 0 || index >= _searchMatches.length) return;
     final hit = _searchMatches[index];
+    _lastClickedHighlightId = null;
+    _lastClickedHighlightAnchor = null;
     _jumpToLocator(
       ReadingLocator(chapter: hit.chapter, block: hit.block, offset: hit.start),
       tocTitleOverride: hit.chapterTitle,
@@ -6811,8 +7136,24 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          _lastScrollViewportWidth = constraints.maxWidth;
-          _lastScrollViewportHeight = constraints.maxHeight;
+        final nextSize = Size(constraints.maxWidth, constraints.maxHeight);
+        final prevSize = _lastViewportSize;
+        if (prevSize != null &&
+            ((prevSize.width - nextSize.width).abs() > 2.0 ||
+                (prevSize.height - nextSize.height).abs() > 2.0)) {
+          _resizeDebounceTimer?.cancel();
+          _resizeDebounceTimer = Timer(const Duration(milliseconds: 140), () {
+            if (!mounted) return;
+            _scheduleSelectionBarRefresh();
+            if (_translationMode && !_isAutoTranslationSuppressed) {
+              _scheduleQueueRefill();
+            }
+          });
+        }
+        _lastViewportSize = nextSize;
+        final hMargins = _effectiveHorizontalMargins(constraints.maxWidth);
+        _lastScrollViewportWidth = constraints.maxWidth;
+        _lastScrollViewportHeight = constraints.maxHeight;
           double verifyAlignment = _pendingScrollVerifyAlignment;
           if (_pendingLocator != null) {
             final locator = _pendingLocator!;
@@ -6958,6 +7299,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 _updateScrollProgress();
                 _updateScrollBookmarkTarget();
                 final locator = _captureLocator();
+                _clearLastClickedHighlightIfFar(locator.chapter, locator.block);
                 if (locator.chapter != _chapterIndex) {
                   final currentDoc = _doc;
                   _pinnedTocIndex = null;
@@ -6983,8 +7325,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
             },
             child: ClipRect(
               clipper: _MarginClipper(
-                left: _typography.marginLeft,
-                right: _typography.marginRight,
+                left: hMargins.left,
+                right: hMargins.right,
               ),
               child: ScrollablePositionedList.builder(
                 itemCount: _totalBlocks + 1,
@@ -6995,8 +7337,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
                 scrollOffsetController: _scrollOffsetController,
                 itemPositionsListener: _itemPositionsListener,
                 padding: EdgeInsets.only(
-                  left: _typography.marginLeft,
-                  right: _typography.marginRight,
+                  left: hMargins.left,
+                  right: hMargins.right,
                 ),
                 physics: SmoothScrollPhysics(
                   jitterFilter: _scrollJitterFilter,
@@ -7045,7 +7387,8 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     final vw = _lastScrollViewportWidth > 40
         ? _lastScrollViewportWidth
         : MediaQuery.sizeOf(context).width;
-    return (vw - _typography.marginLeft - _typography.marginRight)
+    final hMargins = _effectiveHorizontalMargins(vw);
+    return (vw - hMargins.left - hMargins.right)
         .clamp(40.0, vw)
         .toDouble();
   }
@@ -11198,9 +11541,11 @@ class _WordPopupState extends State<_WordPopup> {
             : null);
     if (effectiveRect == null) return const SizedBox.shrink();
 
+    final viewportWidth = MediaQuery.sizeOf(context).width;
     final pos = SelectionDragHandle.positionForAnchor(
       anchorRect: effectiveRect,
       isStart: isStart,
+      maxViewportWidth: viewportWidth,
     );
     final handleDy = holdingThisSlot ? 0.0 : dy;
     return Positioned(
@@ -11439,6 +11784,9 @@ class _TocDrawer extends StatefulWidget {
     required this.bookTitle,
     required this.bookAuthor,
     required this.activeIndex,
+    this.currentChapter = 0,
+    this.currentBlock = 0,
+    this.lastClickedHighlightId,
     required this.isOpen,
     required this.selectedTab,
     required this.onTabChanged,
@@ -11460,6 +11808,9 @@ class _TocDrawer extends StatefulWidget {
   final String bookTitle;
   final String bookAuthor;
   final int activeIndex;
+  final int currentChapter;
+  final int currentBlock;
+  final String? lastClickedHighlightId;
   final bool isOpen;
   final int selectedTab;
   final ValueChanged<int> onTabChanged;
@@ -11486,6 +11837,11 @@ enum _ReadingNoteSortField { time, chapter }
 class _TocDrawerState extends State<_TocDrawer> {
   static const double _itemExtent = 50.0;
   final ScrollController _controller = ScrollController();
+  final ItemScrollController _notesScrollController = ItemScrollController();
+  String? _focusedHighlightId;
+  List<TextHighlight> _lastSortedHighlights = const <TextHighlight>[];
+  Map<String, ResolvedHighlightRange?> _lastResolvedHighlights =
+      const <String, ResolvedHighlightRange?>{};
   _ReadingNoteSortField _noteSortField = _ReadingNoteSortField.time;
   bool _noteSortDescending = true;
   HighlightColor? _noteColorFilter;
@@ -11496,6 +11852,7 @@ class _TocDrawerState extends State<_TocDrawer> {
   void initState() {
     super.initState();
     _scheduleCenterScroll();
+    _scheduleNotesCenterScroll();
   }
 
   @override
@@ -11505,6 +11862,13 @@ class _TocDrawerState extends State<_TocDrawer> {
         oldWidget.activeIndex != widget.activeIndex ||
         (oldWidget.selectedTab != 0 && widget.selectedTab == 0)) {
       _scheduleCenterScroll();
+    }
+    if ((!oldWidget.isOpen && widget.isOpen && widget.selectedTab == 2) ||
+        (oldWidget.selectedTab != 2 && widget.selectedTab == 2) ||
+        (widget.isOpen &&
+            widget.selectedTab == 2 &&
+            oldWidget.lastClickedHighlightId != widget.lastClickedHighlightId)) {
+      _scheduleNotesCenterScroll();
     }
     if ((oldWidget.isOpen && !widget.isOpen) ||
         (oldWidget.selectedTab == 2 && widget.selectedTab != 2) ||
@@ -11605,6 +11969,76 @@ class _TocDrawerState extends State<_TocDrawer> {
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  int _globalBlockOrder(int chapter, int block) {
+    var sum = 0;
+    final chapters = widget.doc.chapters;
+    final safeCh = chapter.clamp(0, chapters.length - 1);
+    for (var i = 0; i < safeCh; i++) {
+      sum += chapters[i].blocks.length;
+    }
+    return sum + block;
+  }
+
+  int? _resolveTargetHighlightIndex(
+    List<TextHighlight> sorted,
+    Map<String, ResolvedHighlightRange?> resolvedById,
+  ) {
+    if (sorted.isEmpty) return null;
+    final lastId = widget.lastClickedHighlightId;
+    if (lastId != null && lastId.isNotEmpty) {
+      final hitIdx = sorted.indexWhere((h) => h.id == lastId);
+      if (hitIdx >= 0) return hitIdx;
+    }
+    if (widget.doc.chapters.isEmpty) return null;
+    final curGlobal =
+        _globalBlockOrder(widget.currentChapter, widget.currentBlock);
+    int? bestIdx;
+    var bestDist = 1 << 30;
+    var bestIsAhead = false;
+    for (var i = 0; i < sorted.length; i++) {
+      final h = sorted[i];
+      if (h.isUnlocated) continue;
+      final r = resolvedById[h.id];
+      final hGlobal = _globalBlockOrder(
+        r?.chapter ?? h.chapter,
+        r?.startBlock ?? h.startBlock,
+      );
+      final dist = (hGlobal - curGlobal).abs();
+      final isAhead = hGlobal >= curGlobal;
+      if (bestIdx == null ||
+          dist < bestDist ||
+          (dist == bestDist && isAhead && !bestIsAhead)) {
+        bestIdx = i;
+        bestDist = dist;
+        bestIsAhead = isAhead;
+      }
+    }
+    return bestIdx;
+  }
+
+  void _scheduleNotesCenterScroll() {
+    if (widget.selectedTab != 2 || widget.highlights.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.selectedTab != 2) return;
+      final targetIdx = _resolveTargetHighlightIndex(
+        _lastSortedHighlights,
+        _lastResolvedHighlights,
+      );
+      if (targetIdx == null) return;
+      final targetId = _lastSortedHighlights[targetIdx].id;
+      if (_focusedHighlightId != targetId) {
+        setState(() => _focusedHighlightId = targetId);
+      }
+      if (_notesScrollController.isAttached &&
+          targetIdx < _lastSortedHighlights.length) {
+        _notesScrollController.jumpTo(
+          index: targetIdx,
+          alignment: 0.22,
+        );
+      }
+    });
   }
 
   void _scheduleCenterScroll() {
@@ -11904,6 +12338,8 @@ class _TocDrawerState extends State<_TocDrawer> {
       }
       return _noteSortDescending ? -cmp : cmp;
     });
+    _lastSortedHighlights = sorted;
+    _lastResolvedHighlights = resolvedById;
     return Column(
       children: [
         if (_selectionMode)
@@ -12102,7 +12538,8 @@ class _TocDrawerState extends State<_TocDrawer> {
                     ],
                   ),
                 )
-              : ListView.separated(
+              : ScrollablePositionedList.separated(
+                  itemScrollController: _notesScrollController,
                   itemCount: sorted.length,
                   separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (context, index) {
@@ -12111,6 +12548,8 @@ class _TocDrawerState extends State<_TocDrawer> {
                     final chapterLabel =
                         _highlightChapterTitle(highlight, resolved);
                     final isSelected = _selectedIds.contains(highlight.id);
+                    final isFocused =
+                        !_selectionMode && highlight.id == _focusedHighlightId;
                     return InkWell(
                       onTap: _selectionMode
                           ? () => _toggleSelected(highlight.id)
@@ -12124,7 +12563,10 @@ class _TocDrawerState extends State<_TocDrawer> {
                       child: Container(
                         color: _selectionMode && isSelected
                             ? scheme.primaryContainer.withValues(alpha: 0.28)
-                            : null,
+                            : (isFocused
+                                ? scheme.secondaryContainer
+                                    .withValues(alpha: 0.35)
+                                : null),
                         padding: EdgeInsets.fromLTRB(
                           _selectionMode ? 4 : 16,
                           12,

@@ -216,6 +216,29 @@ bool _isWireMarkerLiteral(String open, String close) {
     }
   }
 
+  // Also convert literal HTML <i>/<b> pairs even when the shorthand preset is
+  // Markdown/custom, so pasted EPUB snippets convert & fold seamlessly.
+  if (out.contains('<')) {
+    final htmlBold = replacePair(
+      out,
+      '<b>',
+      '</b>',
+      inlineBoldWireOpen,
+      inlineBoldWireClose,
+    );
+    out = htmlBold.text;
+    if (htmlBold.hit) convertedBold = true;
+    final htmlItalic = replacePair(
+      out,
+      '<i>',
+      '</i>',
+      inlineItalicWireOpen,
+      inlineItalicWireClose,
+    );
+    out = htmlItalic.text;
+    if (htmlItalic.hit) convertedItalic = true;
+  }
+
   return (
     text: out,
     convertedItalic: convertedItalic,
@@ -1283,6 +1306,7 @@ class PlaygroundPreviewResult {
     required this.effectiveContextSize,
     required this.usedRawPrompt,
     this.splitSlices = const <String>[],
+    this.effectiveInvertItalic = false,
   });
 
   final String promptSystem;
@@ -1296,6 +1320,7 @@ class PlaygroundPreviewResult {
   final int effectiveContextSize;
   final bool usedRawPrompt;
   final List<String> splitSlices;
+  final bool effectiveInvertItalic;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'promptUser': promptUser,
@@ -1304,6 +1329,7 @@ class PlaygroundPreviewResult {
     'matchedGuidanceTerms': matchedGuidanceTerms,
     'effectiveContextSize': effectiveContextSize,
     'usedRawPrompt': usedRawPrompt,
+    'effectiveInvertItalic': effectiveInvertItalic,
     'splitSlices': splitSlices,
     'report': report.toJson(),
   };
@@ -1666,10 +1692,18 @@ PlaygroundPreviewResult buildPlaygroundPreview(
 
   final converted = convertInputMarkupToWire(sourceText, cfg.inputMarkup);
   // #18 parity: strip intra-word markers when they split a matched glossary term.
-  final wireSource = stripIntraWordWireMarkersForMatchedTerms(
+  final strippedWire = stripIntraWordWireMarkersForMatchedTerms(
     converted.text,
     glossaryTerms,
   );
+  // Auto-fold majority-italic sentences (e.g. `「Isn't she a」 warrior 「apprentice now?」`)
+  // into upright emphasis markers unless the user already marked `invertItalic`.
+  final folded = testCase?.invertItalic == true
+      ? (text: strippedWire, inverted: true)
+      : foldInvertedItalicWireMarkers(strippedWire);
+  final wireSource = folded.text;
+  final effectiveInvertItalic =
+      testCase?.invertItalic == true || folded.inverted;
 
   final matches = matcher.match(
     stripWireInlineMarkers(wireSource),
@@ -1821,6 +1855,7 @@ PlaygroundPreviewResult buildPlaygroundPreview(
     effectiveContextSize: effectiveContextSize,
     usedRawPrompt: false,
     splitSlices: splitSlices,
+    effectiveInvertItalic: effectiveInvertItalic,
   );
 }
 
@@ -2082,7 +2117,7 @@ class PlaygroundEngineHost {
           testCase.expectBold ||
           preview.sourceText.contains(inlineBoldWireOpen) ||
           preview.sourceText.contains('<b>'),
-      invertItalic: testCase.invertItalic,
+      invertItalic: preview.effectiveInvertItalic,
       sourceText: plainSourceForCheck,
       stripThinking: activeProfile.stripThinkingTags,
     );

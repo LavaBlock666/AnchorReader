@@ -478,7 +478,8 @@ class GlossaryRepository {
     GlossaryTerm? findIn(Iterable<GlossaryTerm> pool) {
       // 1. Exact case-sensitive match.
       for (final term in pool) {
-        if (term.source == clean || term.sourceAliases.contains(clean)) {
+        if (term.source == clean ||
+            term.resolvedSourceAliases.contains(clean)) {
           return term;
         }
       }
@@ -486,7 +487,7 @@ class GlossaryRepository {
       if (sensitiveCompact.isNotEmpty) {
         for (final term in pool) {
           if (matchesNormalized(term.source, caseSensitive: true) ||
-              term.sourceAliases.any(
+              term.resolvedSourceAliases.any(
                 (alias) => matchesNormalized(alias, caseSensitive: true),
               )) {
             return term;
@@ -498,9 +499,10 @@ class GlossaryRepository {
       for (final term in pool) {
         if (term.caseSensitive) continue;
         if (term.source.toLowerCase() == lower ||
-            term.sourceAliases.any((alias) => alias.toLowerCase() == lower) ||
+            term.resolvedSourceAliases
+                .any((alias) => alias.toLowerCase() == lower) ||
             matchesNormalized(term.source, caseSensitive: false) ||
-            term.sourceAliases.any(
+            term.resolvedSourceAliases.any(
               (alias) => matchesNormalized(alias, caseSensitive: false),
             )) {
           return term;

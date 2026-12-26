@@ -144,7 +144,7 @@
 - **导入 App 调试 JSON**：直接粘贴 App「翻译调试 → 复制 JSON」输出（`TranslationDebugRecord`），自动还原 `sourceText`、`taggedSourceText`、`promptUser`、`contextEntries`、`styleId` 与采样参数。
 - **导出 App 兼容配置 JSON**：`schema: 'anchor_reader_playground_export_v1'`，含 `modelRuntimeConfig`、`translationOptionsConfig`、`sampling`、`customPromptTemplate`、`worldbook`、`preferences`、`glossary`；会话与 `.xlsx` 导入同时同步 `postReplace` 无损替换规则与排除词，预览与运行链路对齐 App `#18` / `#8` / `#6` / `#21` 护栏。
 - **保存评估对比结果 JSON**：`type: 'playground_eval_results_v2'`，保存于 `.gitignore` 排除的 `tool/playground_local/`；**不转储完整术语库与完整 Prompt**，仅保留紧凑 `summary`（含 `glossaryCount`、模型/采样/风格/世界书/偏好/模板）与每轮 `items`（`context`、`source`、`wireSource`［若不同］、`matchedFixedTerms`/`matchedGuidanceTerms`、`output`、`rawOutput`［若不同］、`expected`、`reviewNote`、`warnings`/`repairs`、`baselineOutput`、`metrics`）。加载接口同时兼容 `v1`、`v2` 与完整会话配置 JSON。
-- **输入标注简写转换（`InputMarkupConfig`）**：默认开启 `*...*` → `「...」`、`**...**` → `『...』`、`***...***` → `『「...」』`，支持用户自定义任意起止符或预设（Markdown/HTML/方括号/`~`/`#`）。
+- **输入标注简写转换（`InputMarkupConfig`）**：默认开启 `*...*` → `「...」`、`**...**` → `『...』`、`***...***` → `『「...」』`，并兼容直接粘贴 `<i>...</i>`/`<b>...</b>`；送模前自动执行 `foldInvertedItalicWireMarkers` 反相斜体折叠（多词空格术语不误伤整词正斜体对比）。
 - **拆句模拟与后文前瞻实验（`PlaygroundSplitConfig` / `PlaygroundLookaheadConfig`）**：工作台右半区拆分为 **「翻译测试」 / 「拆句测试」** 双标签页（独立维护 `cases` 与 `splitCases`）。支持 `splitConfig`（`off` / `app_current` / `no_isolation` / `fine` / `long_chunk`、`targetMergeChars`、`maxSentenceChars`、`minFragmentChars`）、`lookaheadConfig`（`off` / `fallback_when_no_prev` / `always`、`header`、`maxChars`）及每条样例可选 `nextContext`；新增 `POST /api/split_preview`（无模型多策略对比）与 `POST /api/import_notes_text`（批量导入阅读笔记纯文本）。
 
 ---
