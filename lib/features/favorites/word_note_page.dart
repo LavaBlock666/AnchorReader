@@ -1,17 +1,20 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/widgets/keyboard_inset_padding.dart';
+import '../../domain/reader/navigation/reader_annotations.dart';
 
-/// 笔记编辑页返回结果，包含文本与可选的自定义修改时间。
+/// 笔记编辑页返回结果，包含文本与可选的自定义修改时间及高亮颜色。
 @immutable
 class WordNoteEditResult {
   const WordNoteEditResult({
     required this.text,
     this.timestamp,
+    this.color,
   });
 
   final String text;
   final DateTime? timestamp;
+  final HighlightColor? color;
 }
 
 class WordNotePage extends StatefulWidget {
@@ -20,12 +23,14 @@ class WordNotePage extends StatefulWidget {
     required this.word,
     required this.initialNote,
     this.initialTimestamp,
+    this.initialColor,
     this.returnDetailedResult = false,
   });
 
   final String word;
   final String initialNote;
   final DateTime? initialTimestamp;
+  final HighlightColor? initialColor;
   final bool returnDetailedResult;
 
   @override
@@ -36,11 +41,13 @@ class _WordNotePageState extends State<WordNotePage> {
   late final TextEditingController _controller =
       TextEditingController(text: widget.initialNote);
   DateTime? _timestamp;
+  HighlightColor? _color;
 
   @override
   void initState() {
     super.initState();
     _timestamp = widget.initialTimestamp;
+    _color = widget.initialColor;
   }
 
   @override
@@ -93,6 +100,7 @@ class _WordNotePageState extends State<WordNotePage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final timestamp = _timestamp;
+    final activeColor = _color;
     return Scaffold(
       resizeToAvoidBottomInset: false,
       appBar: AppBar(
@@ -109,6 +117,7 @@ class _WordNotePageState extends State<WordNotePage> {
                   WordNoteEditResult(
                     text: _controller.text,
                     timestamp: _timestamp,
+                    color: _color,
                   ),
                 );
               } else {
@@ -174,6 +183,81 @@ class _WordNotePageState extends State<WordNotePage> {
               ),
               const SizedBox(height: 12),
             ],
+            if (activeColor != null) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest
+                      .withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: theme.colorScheme.outlineVariant,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      '颜色',
+                      style: theme.textTheme.bodyMedium,
+                    ),
+                    const SizedBox(width: 10),
+                    for (final option in HighlightColor.values) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: Semantics(
+                          button: true,
+                          selected: activeColor == option,
+                          label: option.label,
+                          child: InkWell(
+                            key: ValueKey<String>(
+                              'note_editor_color_${option.id}',
+                            ),
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () => setState(() => _color = option),
+                            child: Container(
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                color: option.swatchColor,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: activeColor == option
+                                      ? theme.colorScheme.primary
+                                      : theme.colorScheme.outlineVariant,
+                                  width: activeColor == option ? 2.5 : 1,
+                                ),
+                              ),
+                              child: activeColor == option
+                                  ? Icon(
+                                      Icons.check_rounded,
+                                      size: 13,
+                                      color: theme.colorScheme.onSurface,
+                                    )
+                                  : null,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                    const Spacer(),
+                    Flexible(
+                      child: Text(
+                        activeColor.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             Expanded(
               child: TextField(
                 controller: _controller,
@@ -183,7 +267,7 @@ class _WordNotePageState extends State<WordNotePage> {
                 textAlignVertical: TextAlignVertical.top,
                 decoration: const InputDecoration(
                   border: OutlineInputBorder(),
-                  hintText: '记录笔记内容…',
+                  hintText: '记录笔记内容（可留空，仅保存高亮）…',
                 ),
               ),
             ),

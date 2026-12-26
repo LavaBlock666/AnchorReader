@@ -532,4 +532,96 @@ void main() {
       }
     });
   });
+
+  group('Split simulator, lookahead, and reading notes import', () {
+    test('splitPlaygroundSource toggles off / app_current / no_isolation with targetMergeChars', () {
+      const source =
+          'Alden lit the lantern by the gate. Rain hammered softly against the stone wall. '
+          'He paused and listened to the wind passing through the empty yard.';
+      const term = PlaygroundGlossaryEntry(
+        id: 't1',
+        source: 'Alden',
+        target: '奥登',
+        active: true,
+      );
+      const base = PlaygroundSessionConfig(glossary: <PlaygroundGlossaryEntry>[term]);
+
+      final off = splitPlaygroundSource(source, base);
+      expect(off, hasLength(1));
+
+      final appCurrent = splitPlaygroundSource(
+        source,
+        base.copyWith(splitConfig: const PlaygroundSplitConfig(mode: 'app_current')),
+      );
+      expect(appCurrent.length, greaterThanOrEqualTo(2));
+      expect(appCurrent.first, contains('Alden'));
+
+      final noIsolation = splitPlaygroundSource(
+        source,
+        base.copyWith(
+          splitConfig: const PlaygroundSplitConfig(
+            mode: 'no_isolation',
+            targetMergeChars: 500,
+            maxSentenceChars: 600,
+          ),
+        ),
+      );
+      expect(noIsolation, hasLength(1));
+    });
+
+    test('buildPlaygroundPreview injects lookahead according to mode', () {
+      const tcNoPrev = PlaygroundCase(
+        id: 'c1',
+        label: '章首',
+        source: 'They waited.',
+        nextContext: 'The door burst open.',
+      );
+      const tcWithPrev = PlaygroundCase(
+        id: 'c2',
+        label: '章中',
+        source: 'They waited.',
+        contextEntries: <ContextSentenceEntry>[
+          ContextSentenceEntry(source: 'Silence filled the hall.'),
+        ],
+        nextContext: 'The door burst open.',
+      );
+
+      const fallbackCfg = PlaygroundSessionConfig(
+        lookaheadConfig: PlaygroundLookaheadConfig(
+          mode: 'fallback_when_no_prev',
+        ),
+      );
+      final fallbackNoPrev = buildPlaygroundPreview(fallbackCfg, testCase: tcNoPrev);
+      expect(fallbackNoPrev.promptUser, contains('后文参考'));
+      expect(fallbackNoPrev.promptUser, contains('The door burst open.'));
+
+      final fallbackWithPrev = buildPlaygroundPreview(fallbackCfg, testCase: tcWithPrev);
+      expect(fallbackWithPrev.promptUser, isNot(contains('后文参考')));
+
+      const alwaysCfg = PlaygroundSessionConfig(
+        lookaheadConfig: PlaygroundLookaheadConfig(mode: 'always'),
+      );
+      final alwaysWithPrev = buildPlaygroundPreview(alwaysCfg, testCase: tcWithPrev);
+      expect(alwaysWithPrev.promptUser, contains('后文参考'));
+    });
+
+    test('importCasesFromReadingNotesText parses plain-text notes into cases', () {
+      const raw = '''
+2026-12-26 18:00:00
+天蓝
+原文：“They paused at the door.”
+笔记：“章首缺前文”
+
+2026-12-26
+“Only highlight.”
+“”
+''';
+      final cases = importCasesFromReadingNotesText(raw);
+      expect(cases, hasLength(2));
+      expect(cases[0].source, 'They paused at the door.');
+      expect(cases[0].reviewNote, '章首缺前文');
+      expect(cases[1].source, 'Only highlight.');
+      expect(cases[1].reviewNote, isEmpty);
+    });
+  });
 }

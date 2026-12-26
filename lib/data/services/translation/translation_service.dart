@@ -1694,9 +1694,6 @@ class TranslationService {
     return results;
   }
 
-  Future<Map<String, String>> loadCachedTargetsByBlockKey(String bookId) =>
-      _translations.latestTargetsByCfiForBook(bookId);
-
   Future<void> clearBookCache(String bookId) =>
       _translations.clearBook(bookId);
 

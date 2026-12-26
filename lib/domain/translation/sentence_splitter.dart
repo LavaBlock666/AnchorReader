@@ -547,11 +547,13 @@ class SentenceSplitter {
     String text, {
     SentenceMergeMode mergeMode = SentenceMergeMode.balanced,
     int? minFragmentChars,
+    int? targetMergeChars,
     int? maxSentenceChars,
     List<({int start, int end})> fixedTermSpans = const <({int start, int end})>[],
   }) {
     if (text.trim().isEmpty) return const <SentenceSlice>[];
     final effectiveMin = minFragmentChars ?? defaultMinFragmentChars;
+    final effectiveTarget = targetMergeChars ?? mergeMode.targetMergeChars;
     final effectiveMax = maxSentenceChars ?? mergeMode.maxSentenceChars;
     final protectLimit = math.max(effectiveMax, defaultProtectedPairMaxChars);
     final n = text.length;
@@ -778,7 +780,7 @@ class SentenceSplitter {
           _partitionRunBalanced(
             text,
             runSlice,
-            targetMergeChars: mergeMode.targetMergeChars,
+            targetMergeChars: effectiveTarget,
           ),
         );
         runStart = runEnd;

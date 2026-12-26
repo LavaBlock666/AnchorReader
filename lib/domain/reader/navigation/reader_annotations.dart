@@ -38,6 +38,9 @@ enum HighlightColor {
 /// 持久化正文高亮与关联笔记模型。
 @immutable
 class TextHighlight {
+  static const int unlocatedChapter = -1;
+  static const int unlocatedBlock = -1;
+
   const TextHighlight({
     required this.id,
     required this.bookId,
@@ -69,6 +72,10 @@ class TextHighlight {
   final String? noteId;
   final DateTime createdAt;
   final DateTime updatedAt;
+
+  /// True when an imported note could not be matched to any location inside the
+  /// current book and is preserved for manual lookup.
+  bool get isUnlocated => chapter < 0 || startBlock < 0;
 }
 
 /// 书签数据模型。

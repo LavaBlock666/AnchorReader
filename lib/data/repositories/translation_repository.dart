@@ -30,22 +30,6 @@ class TranslationRepository {
         .getSingleOrNull();
   }
 
-  /// Returns the latest cached `targetText` keyed by non-empty `cfiStart`
-  /// (e.g. `canvas:<chapter>:<block>`) for a given [bookId].
-  Future<Map<String, String>> latestTargetsByCfiForBook(String bookId) async {
-    final query = _db.select(_db.translations)
-      ..where((t) => t.bookId.equals(bookId) & t.cfiStart.isNotNull())
-      ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)]);
-    final rows = await query.get();
-    final map = <String, String>{};
-    for (final row in rows) {
-      final key = row.cfiStart?.trim() ?? '';
-      if (key.isEmpty || map.containsKey(key)) continue;
-      map[key] = row.targetText;
-    }
-    return map;
-  }
-
   Future<void> save({
     required String id,
     required String bookId,

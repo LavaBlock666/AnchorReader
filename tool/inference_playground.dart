@@ -278,6 +278,17 @@ Future<void> _handleRequest(
       return;
     }
 
+    if (req.method == 'POST' && path == '/api/import_notes_text') {
+      final body = await _readJsonBody(req);
+      final rawText = (body['rawText'] as String?) ?? '';
+      final imported = importCasesFromReadingNotesText(rawText);
+      await _sendJson(req.response, 200, {
+        'cases': [for (final c in imported) c.toJson()],
+        'importedCount': imported.length,
+      });
+      return;
+    }
+
     if (req.method == 'POST' && path == '/api/import_xlsx') {
       final body = await _readJsonBody(req);
       final b64 = (body['base64'] as String?) ?? '';

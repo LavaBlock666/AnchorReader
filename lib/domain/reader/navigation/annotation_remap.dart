@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 
 import '../epub/epub_document.dart';
+import 'book_search.dart';
 import 'reader_annotations.dart';
+import 'reading_notes_codec.dart';
 import 'scroll_chapter_progress.dart';
 import '../epub/toc_helper.dart';
 import '../translation/translation_remap.dart';
@@ -345,7 +347,7 @@ ResolvedHighlightRange? resolveHighlightRange(
   EpubDocument doc,
   TextHighlight highlight,
 ) {
-  if (doc.chapters.isEmpty) return null;
+  if (highlight.isUnlocated || doc.chapters.isEmpty) return null;
   final normalizedNeedle = _normalizeWs(highlight.selectedText.trim());
   if (highlight.chapter >= 0 && highlight.chapter < doc.chapters.length) {
     final blocks = doc.chapters[highlight.chapter].blocks;
@@ -686,4 +688,162 @@ String? resolveOptionalChapterHint(
 ) {
   if (doc.chapters.isEmpty) return null;
   return resolveLogicalChapterTitleForLocation(doc, chapter, block);
+}
+
+({String normalized, List<int> rawStarts, List<int> rawEnds})
+    _normalizeWithIndexMap(String raw) {
+  final buf = StringBuffer();
+  final rawStarts = <int>[];
+  final rawEnds = <int>[];
+  var prevWs = true;
+  var i = 0;
+  while (i < raw.length) {
+    final code = raw.codeUnitAt(i);
+    final isWs = code == 0x20 ||
+        code == 0x09 ||
+        code == 0x0A ||
+        code == 0x0D ||
+        code == 0xA0;
+    if (isWs) {
+      if (!prevWs) {
+        buf.writeCharCode(0x20);
+        rawStarts.add(i);
+        rawEnds.add(i + 1);
+        prevWs = true;
+      } else if (rawEnds.isNotEmpty) {
+        rawEnds[rawEnds.length - 1] = i + 1;
+      }
+      i++;
+      continue;
+    }
+    final mapped = switch (code) {
+      0x2018 || 0x2019 => 0x27,
+      0x201C || 0x201D => 0x22,
+      0x2013 || 0x2014 => 0x2D,
+      _ => code,
+    };
+    final lower = String.fromCharCode(mapped).toLowerCase();
+    for (var j = 0; j < lower.length; j++) {
+      buf.writeCharCode(lower.codeUnitAt(j));
+      rawStarts.add(i);
+      rawEnds.add(i + 1);
+    }
+    prevWs = false;
+    i++;
+  }
+  var norm = buf.toString();
+  if (norm.endsWith(' ') && rawStarts.isNotEmpty) {
+    norm = norm.substring(0, norm.length - 1);
+    rawStarts.removeLast();
+    rawEnds.removeLast();
+  }
+  return (normalized: norm, rawStarts: rawStarts, rawEnds: rawEnds);
+}
+
+/// Locates an imported reading note quote inside [doc]:
+/// 1. Exact case-insensitive search via [searchEpubDocument];
+/// 2. Whitespace & quote/dash normalized fallback across all chapters.
+/// Returns the first match together with [matchCount], or `null` if unfound.
+({
+  int chapter,
+  int startBlock,
+  int startOffset,
+  int endBlock,
+  int endOffset,
+  String chapterTitle,
+  int matchCount,
+})? locateImportedHighlightInDocument(EpubDocument doc, String selectedText) {
+  final needle = selectedText.trim();
+  if (needle.isEmpty || doc.chapters.isEmpty) return null;
+
+  final exact = searchEpubDocument(doc: doc, query: needle, maxResults: 10);
+  if (exact.matches.isNotEmpty) {
+    final first = exact.matches.first;
+    final title = first.chapterTitle.trim().isNotEmpty
+        ? first.chapterTitle.trim()
+        : resolveLogicalChapterTitleForLocation(
+            doc,
+            first.chapter,
+            first.block,
+          );
+    return (
+      chapter: first.chapter,
+      startBlock: first.block,
+      startOffset: first.start,
+      endBlock: first.block,
+      endOffset: first.end,
+      chapterTitle: title,
+      matchCount: exact.matches.length,
+    );
+  }
+
+  final normNeedle = normalizeNoteMatchText(needle);
+  if (normNeedle.isEmpty) return null;
+
+  ({
+    int chapter,
+    int startBlock,
+    int startOffset,
+    int endBlock,
+    int endOffset,
+    String chapterTitle,
+  })? firstHit;
+  var count = 0;
+
+  for (var chIdx = 0; chIdx < doc.chapters.length; chIdx++) {
+    final chapter = doc.chapters[chIdx];
+    for (var blkIdx = 0; blkIdx < chapter.blocks.length; blkIdx++) {
+      final block = chapter.blocks[blkIdx];
+      if (block.type == EpubBlockType.image || block.text.isEmpty) continue;
+      final indexed = _normalizeWithIndexMap(block.text);
+      if (indexed.normalized.length < normNeedle.length) continue;
+      var cursor = 0;
+      while (cursor <= indexed.normalized.length - normNeedle.length) {
+        final hit = indexed.normalized.indexOf(normNeedle, cursor);
+        if (hit < 0) break;
+        final hitEndIdx = hit + normNeedle.length - 1;
+        if (firstHit == null) {
+          final startOff = indexed.rawStarts[hit];
+          final endOff = indexed.rawEnds[hitEndIdx];
+          final title = resolveLogicalChapterTitleForLocation(
+            doc,
+            chIdx,
+            blkIdx,
+          );
+          firstHit = (
+            chapter: chIdx,
+            startBlock: blkIdx,
+            startOffset: startOff,
+            endBlock: blkIdx,
+            endOffset: endOff,
+            chapterTitle: title,
+          );
+        }
+        count++;
+        if (count >= 10) {
+          return (
+            chapter: firstHit.chapter,
+            startBlock: firstHit.startBlock,
+            startOffset: firstHit.startOffset,
+            endBlock: firstHit.endBlock,
+            endOffset: firstHit.endOffset,
+            chapterTitle: firstHit.chapterTitle,
+            matchCount: count,
+          );
+        }
+        cursor = hit + normNeedle.length;
+      }
+    }
+  }
+
+  if (firstHit == null) return null;
+  return (
+    chapter: firstHit.chapter,
+    startBlock: firstHit.startBlock,
+    startOffset: firstHit.startOffset,
+    endBlock: firstHit.endBlock,
+    endOffset: firstHit.endOffset,
+    chapterTitle: firstHit.chapterTitle,
+    matchCount: count,
+  );
 }

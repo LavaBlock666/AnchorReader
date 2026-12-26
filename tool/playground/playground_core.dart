@@ -8,12 +8,14 @@ import 'package:anchor_reader/domain/glossary/glossary_term.dart';
 import 'package:anchor_reader/domain/glossary/glossary_xlsx_codec.dart';
 import 'package:anchor_reader/domain/glossary/term_matcher.dart';
 import 'package:anchor_reader/domain/glossary/term_type.dart';
+import 'package:anchor_reader/domain/reader/navigation/reading_notes_codec.dart';
 import 'package:anchor_reader/domain/translation/inline_format_tags.dart';
 import 'package:anchor_reader/domain/translation/model_profile.dart';
 import 'package:anchor_reader/domain/translation/model_runtime_config.dart';
 import 'package:anchor_reader/domain/translation/post_replace_rules.dart';
 import 'package:anchor_reader/domain/translation/prompt_budget.dart';
 import 'package:anchor_reader/domain/translation/prompt_builder.dart';
+import 'package:anchor_reader/domain/translation/sentence_splitter.dart';
 import 'package:anchor_reader/domain/translation/translation_options_config.dart';
 import 'package:anchor_reader/domain/translation/translation_postprocessor.dart';
 import 'package:anchor_reader/domain/translation/translation_style.dart';
@@ -435,6 +437,105 @@ class PlaygroundGlossaryEntry {
   }
 }
 
+/// Controls optional in-playground paragraph sentence splitting simulation.
+class PlaygroundSplitConfig {
+  const PlaygroundSplitConfig({
+    this.mode = 'off',
+    this.targetMergeChars = 180,
+    this.maxSentenceChars = 320,
+  });
+
+  static const defaults = PlaygroundSplitConfig();
+
+  /// `'off'` (whole block) | `'app_current'` (fixed-term isolation + 180 DP)
+  /// | `'no_isolation'` (DP merge without fixed-term hard isolation).
+  final String mode;
+  final int targetMergeChars;
+  final int maxSentenceChars;
+
+  PlaygroundSplitConfig copyWith({
+    String? mode,
+    int? targetMergeChars,
+    int? maxSentenceChars,
+  }) =>
+      PlaygroundSplitConfig(
+        mode: mode ?? this.mode,
+        targetMergeChars: targetMergeChars ?? this.targetMergeChars,
+        maxSentenceChars: maxSentenceChars ?? this.maxSentenceChars,
+      );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'mode': mode,
+    'targetMergeChars': targetMergeChars,
+    'maxSentenceChars': maxSentenceChars,
+  };
+
+  factory PlaygroundSplitConfig.fromJson(Object? raw) {
+    if (raw is! Map) return defaults;
+    final rawMode = (raw['mode'] as String?)?.trim() ?? 'off';
+    final mode = switch (rawMode) {
+      'app_current' || 'no_isolation' => rawMode,
+      _ => 'off',
+    };
+    return PlaygroundSplitConfig(
+      mode: mode,
+      targetMergeChars: ((raw['targetMergeChars'] as num?)?.toInt() ?? 180)
+          .clamp(60, 2000),
+      maxSentenceChars: ((raw['maxSentenceChars'] as num?)?.toInt() ?? 320)
+          .clamp(120, 4000),
+    );
+  }
+}
+
+/// Controls optional lookahead (`nextContext`) injection for A/B experiments.
+class PlaygroundLookaheadConfig {
+  const PlaygroundLookaheadConfig({
+    this.mode = 'off',
+    this.header = defaultHeader,
+    this.maxChars = 320,
+  });
+
+  static const String defaultHeader = '后文参考（仅作语境参考，切勿翻译）：';
+  static const defaults = PlaygroundLookaheadConfig();
+
+  /// `'off'` | `'fallback_when_no_prev'` | `'always'`.
+  final String mode;
+  final String header;
+  final int maxChars;
+
+  PlaygroundLookaheadConfig copyWith({
+    String? mode,
+    String? header,
+    int? maxChars,
+  }) =>
+      PlaygroundLookaheadConfig(
+        mode: mode ?? this.mode,
+        header: header ?? this.header,
+        maxChars: maxChars ?? this.maxChars,
+      );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'mode': mode,
+    'header': header,
+    'maxChars': maxChars,
+  };
+
+  factory PlaygroundLookaheadConfig.fromJson(Object? raw) {
+    if (raw is! Map) return defaults;
+    final rawMode = (raw['mode'] as String?)?.trim() ?? 'off';
+    final mode = switch (rawMode) {
+      'fallback_when_no_prev' || 'always' => rawMode,
+      _ => 'off',
+    };
+    final header = (raw['header'] as String?)?.trim();
+    return PlaygroundLookaheadConfig(
+      mode: mode,
+      header: (header == null || header.isEmpty) ? defaultHeader : header,
+      maxChars: ((raw['maxChars'] as num?)?.toInt() ?? 320).clamp(40, 1200),
+    );
+  }
+}
+
 class PlaygroundCase {
   const PlaygroundCase({
     required this.id,
@@ -442,6 +543,7 @@ class PlaygroundCase {
     required this.source,
     this.group = '',
     this.contextEntries = const <ContextSentenceEntry>[],
+    this.nextContext = '',
     this.rawPromptOverride,
     this.expectItalic = false,
     this.expectBold = false,
@@ -465,6 +567,7 @@ class PlaygroundCase {
   final String source;
   final String group;
   final List<ContextSentenceEntry> contextEntries;
+  final String nextContext;
   final String? rawPromptOverride;
   final bool expectItalic;
   final bool expectBold;
@@ -495,6 +598,7 @@ class PlaygroundCase {
             'target': e.target,
         },
     ],
+    if (nextContext.trim().isNotEmpty) 'nextContext': nextContext,
     if (rawPromptOverride != null) 'rawPromptOverride': rawPromptOverride,
     'expectItalic': expectItalic,
     'expectBold': expectBold,
@@ -551,6 +655,7 @@ class PlaygroundCase {
       source: (raw['source'] as String?) ?? '',
       group: (raw['group'] as String?)?.trim() ?? '',
       contextEntries: ctxList,
+      nextContext: (raw['nextContext'] as String?) ?? '',
       rawPromptOverride: raw['rawPromptOverride'] as String?,
       expectItalic: raw['expectItalic'] == true,
       expectBold: raw['expectBold'] == true,
@@ -616,6 +721,8 @@ class PlaygroundSessionConfig {
     this.rawPromptText = '',
     this.contextMaxChars = PromptBudget.slidingContextMaxChars,
     this.inputMarkup = InputMarkupConfig.defaults,
+    this.splitConfig = PlaygroundSplitConfig.defaults,
+    this.lookaheadConfig = PlaygroundLookaheadConfig.defaults,
     this.cases = const <PlaygroundCase>[],
   });
 
@@ -634,6 +741,8 @@ class PlaygroundSessionConfig {
   final String rawPromptText;
   final int contextMaxChars;
   final InputMarkupConfig inputMarkup;
+  final PlaygroundSplitConfig splitConfig;
+  final PlaygroundLookaheadConfig lookaheadConfig;
   final List<PlaygroundCase> cases;
 
   PlaygroundSessionConfig copyWith({
@@ -650,6 +759,8 @@ class PlaygroundSessionConfig {
     String? rawPromptText,
     int? contextMaxChars,
     InputMarkupConfig? inputMarkup,
+    PlaygroundSplitConfig? splitConfig,
+    PlaygroundLookaheadConfig? lookaheadConfig,
     List<PlaygroundCase>? cases,
   }) {
     return PlaygroundSessionConfig(
@@ -666,6 +777,8 @@ class PlaygroundSessionConfig {
       rawPromptText: rawPromptText ?? this.rawPromptText,
       contextMaxChars: contextMaxChars ?? this.contextMaxChars,
       inputMarkup: inputMarkup ?? this.inputMarkup,
+      splitConfig: splitConfig ?? this.splitConfig,
+      lookaheadConfig: lookaheadConfig ?? this.lookaheadConfig,
       cases: cases ?? this.cases,
     );
   }
@@ -691,6 +804,8 @@ class PlaygroundSessionConfig {
     'rawPromptText': rawPromptText,
     'contextMaxChars': contextMaxChars,
     'inputMarkup': inputMarkup.toJson(),
+    'splitConfig': splitConfig.toJson(),
+    'lookaheadConfig': lookaheadConfig.toJson(),
     'cases': [for (final c in cases) c.toJson()],
   };
 
@@ -751,6 +866,9 @@ class PlaygroundSessionConfig {
               PromptBudget.slidingContextMaxChars)
           .clamp(80, 2000),
       inputMarkup: InputMarkupConfig.fromJson(raw['inputMarkup']),
+      splitConfig: PlaygroundSplitConfig.fromJson(raw['splitConfig']),
+      lookaheadConfig:
+          PlaygroundLookaheadConfig.fromJson(raw['lookaheadConfig']),
       cases: cases,
     );
   }
@@ -1141,6 +1259,7 @@ class PlaygroundPreviewResult {
     required this.report,
     required this.effectiveContextSize,
     required this.usedRawPrompt,
+    this.splitSlices = const <String>[],
   });
 
   final String promptSystem;
@@ -1153,6 +1272,7 @@ class PlaygroundPreviewResult {
   final PromptBudgetReport report;
   final int effectiveContextSize;
   final bool usedRawPrompt;
+  final List<String> splitSlices;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'promptUser': promptUser,
@@ -1161,6 +1281,7 @@ class PlaygroundPreviewResult {
     'matchedGuidanceTerms': matchedGuidanceTerms,
     'effectiveContextSize': effectiveContextSize,
     'usedRawPrompt': usedRawPrompt,
+    'splitSlices': splitSlices,
     'report': report.toJson(),
   };
 }
@@ -1244,6 +1365,82 @@ class PlaygroundRunResult {
     if (meta.isNotEmpty) 'meta': meta,
     if (errorMessage != null) 'errorMessage': errorMessage,
   };
+}
+
+/// Splits [sourceText] according to [cfg.splitConfig] for A/B debugging.
+List<String> splitPlaygroundSource(
+  String sourceText,
+  PlaygroundSessionConfig cfg, {
+  PlaygroundCase? testCase,
+}) {
+  final clean = sourceText.trim();
+  if (clean.isEmpty) return const <String>[];
+  final splitCfg = cfg.splitConfig;
+  if (splitCfg.mode == 'off') return <String>[clean];
+
+  final glossaryEntries = testCase?.glossaryOverride ?? cfg.glossary;
+  final glossaryTerms = [
+    for (final g in glossaryEntries)
+      if (g.active && g.source.trim().isNotEmpty && g.target.trim().isNotEmpty)
+        g.toGlossaryTerm(),
+  ];
+  final fixedSpans = splitCfg.mode == 'app_current'
+      ? fixedTermSpansForText(clean, glossaryTerms)
+      : const <({int start, int end})>[];
+  final targetChars = splitCfg.mode == 'app_current'
+      ? SentenceMergeMode.balanced.targetMergeChars
+      : splitCfg.targetMergeChars;
+  final maxChars = splitCfg.mode == 'app_current'
+      ? SentenceMergeMode.balanced.maxSentenceChars
+      : splitCfg.maxSentenceChars;
+  final slices = SentenceSplitter.split(
+    clean,
+    mergeMode: SentenceMergeMode.balanced,
+    targetMergeChars: targetChars,
+    maxSentenceChars: maxChars,
+    fixedTermSpans: fixedSpans,
+  );
+  return slices.isEmpty
+      ? <String>[clean]
+      : slices.map((s) => s.text).toList(growable: false);
+}
+
+/// Converts plain-text reading notes into Playground cases for batch debugging.
+List<PlaygroundCase> importCasesFromReadingNotesText(String rawText) {
+  final records = ReadingNotesCodec.decode(rawText);
+  return [
+    for (var i = 0; i < records.length; i++)
+      PlaygroundCase(
+        id: 'note_${i + 1}',
+        label: records[i].note.trim().isNotEmpty
+            ? '笔记 ${i + 1}：${records[i].note.trim().length > 18 ? '${records[i].note.trim().substring(0, 18)}…' : records[i].note.trim()}'
+            : '笔记 ${i + 1}',
+        source: records[i].selectedText,
+        reviewNote: records[i].note,
+        group: 'imported_notes',
+      ),
+  ];
+}
+
+String _injectLookaheadBlock(
+  String promptUser,
+  String lookaheadBlock,
+) {
+  const markers = <String>[
+    '把下面的文本翻译成中文',
+    '将以下文本翻译为中文',
+    '待翻译文本',
+  ];
+  for (final marker in markers) {
+    final idx = promptUser.indexOf(marker);
+    if (idx >= 0) {
+      final before = promptUser.substring(0, idx).trimRight();
+      final after = promptUser.substring(idx);
+      if (before.isEmpty) return '$lookaheadBlock\n\n$after';
+      return '$before\n\n$lookaheadBlock\n\n$after';
+    }
+  }
+  return '$lookaheadBlock\n\n$promptUser';
 }
 
 /// Builds a prompt preview identically to AnchorReader's `PromptBuilder`.
@@ -1381,6 +1578,25 @@ PlaygroundPreviewResult buildPlaygroundPreview(
   );
 
   var promptUser = buildRes.user;
+  final lookaheadCfg = cfg.lookaheadConfig;
+  final rawNext = (testCase?.nextContext ?? '').trim();
+  final shouldInjectLookahead = rawNext.isNotEmpty &&
+      (lookaheadCfg.mode == 'always' ||
+          (lookaheadCfg.mode == 'fallback_when_no_prev' &&
+              effectiveCtx.isEmpty));
+  if (shouldInjectLookahead) {
+    final clippedNext = PromptBudget.truncate(
+      rawNext.replaceAll(RegExp(r'\s+'), ' ').trim(),
+      lookaheadCfg.maxChars,
+    );
+    if (clippedNext.isNotEmpty) {
+      promptUser = _injectLookaheadBlock(
+        promptUser,
+        '${lookaheadCfg.header.trim()}\n$clippedNext',
+      );
+    }
+  }
+
   final customHeader = testCase?.guidanceHeaderOverride;
   if (customHeader != null &&
       customHeader.isNotEmpty &&
@@ -1400,7 +1616,8 @@ PlaygroundPreviewResult buildPlaygroundPreview(
       if (m.term.isGuidance) '${m.matchedText}：${m.term.target}',
   ];
 
-  final report = customHeader != null && customHeader != defaultAppGuidanceHeader
+  final report = (shouldInjectLookahead ||
+          (customHeader != null && customHeader != defaultAppGuidanceHeader))
       ? PromptBudgetReport(
           systemChars: buildRes.report.systemChars,
           sourceChars: buildRes.report.sourceChars,
@@ -1420,6 +1637,12 @@ PlaygroundPreviewResult buildPlaygroundPreview(
         )
       : buildRes.report;
 
+  final splitSlices = splitPlaygroundSource(
+    sourceText,
+    cfg,
+    testCase: testCase,
+  );
+
   return PlaygroundPreviewResult(
     promptSystem: buildRes.system,
     promptUser: promptUser,
@@ -1431,6 +1654,7 @@ PlaygroundPreviewResult buildPlaygroundPreview(
     report: report,
     effectiveContextSize: effectiveContextSize,
     usedRawPrompt: false,
+    splitSlices: splitSlices,
   );
 }
 
@@ -1590,6 +1814,154 @@ class PlaygroundEngineHost {
     }
   }
 
+  Future<PlaygroundRunResult> _runSingleSliceLocked(
+    PlaygroundSessionConfig cfg,
+    PlaygroundCase testCase, {
+    required int effectiveCtx,
+    required ModelRuntimeConfig effectiveRuntime,
+  }) async {
+    final preview = buildPlaygroundPreview(cfg, testCase: testCase);
+    final engine = _engine!;
+    final modelKey = p.basename(cfg.modelPath);
+    final activeProfile = ModelProfile.resolve(
+      modelKey: modelKey,
+      familyOverride: cfg.translationOptions.familyOverrideForModel(modelKey),
+    );
+    final effectiveStops = (activeProfile.family != ModelFamily.hyMt &&
+            cfg.sampling.stopSequences.length == 1 &&
+            cfg.sampling.stopSequences.single == defaultHyMt3StopToken)
+        ? activeProfile.stopSequences
+        : cfg.sampling.stopSequences;
+    final effectiveMaxTokens = math.min(
+      cfg.sampling.maxTokens,
+      math.max(128, effectiveRuntime.contextSize - 256),
+    );
+
+    final sw = Stopwatch()..start();
+    final completion = await engine
+        .create(
+          <LlamaChatMessage>[
+            if (preview.promptSystem.trim().isNotEmpty)
+              LlamaChatMessage.fromText(
+                role: LlamaChatRole.system,
+                text: preview.promptSystem.trim(),
+              ),
+            LlamaChatMessage.fromText(
+              role: LlamaChatRole.user,
+              text: preview.promptUser,
+            ),
+          ],
+          params: GenerationParams(
+            temp: cfg.sampling.temp,
+            topP: cfg.sampling.topP,
+            topK: cfg.sampling.topK,
+            penalty: cfg.sampling.penalty,
+            maxTokens: effectiveMaxTokens,
+            stopSequences: effectiveStops,
+          ),
+        )
+        .collect();
+
+    var raw = completion.text;
+    var retried = false;
+    final plainSourceForCheck = stripWireInlineMarkers(preview.sourceText);
+    if (cfg.sampling.foreignScriptRetry &&
+        raw.trim().isNotEmpty &&
+        hasUnexpectedForeignScript(plainSourceForCheck, raw)) {
+      retried = true;
+      final retryPrompt = cfg.sampling.temp > 0
+          ? preview.promptUser
+          : '${preview.promptUser}\n\n注意：仅使用简体中文输出，严禁夹杂任何其他语种文字。';
+      final second = await engine
+          .create(
+            <LlamaChatMessage>[
+              if (preview.promptSystem.trim().isNotEmpty)
+                LlamaChatMessage.fromText(
+                  role: LlamaChatRole.system,
+                  text: preview.promptSystem.trim(),
+                ),
+              LlamaChatMessage.fromText(
+                role: LlamaChatRole.user,
+                text: retryPrompt,
+              ),
+            ],
+            params: GenerationParams(
+              temp: 0.0,
+              topP: cfg.sampling.topP,
+              topK: cfg.sampling.topK,
+              penalty: cfg.sampling.penalty,
+              maxTokens: effectiveMaxTokens,
+              stopSequences: effectiveStops,
+            ),
+          )
+          .collect();
+      if (second.text.trim().isNotEmpty &&
+          (!hasUnexpectedForeignScript(plainSourceForCheck, second.text) ||
+              countUnexpectedForeignChars(plainSourceForCheck, second.text) <
+                  countUnexpectedForeignChars(plainSourceForCheck, raw))) {
+        raw = second.text;
+      }
+    }
+    sw.stop();
+
+    final processed = TranslationPostprocessor().apply(
+      translated: raw,
+      matchedTerms: preview.matchedGlossaryTerms,
+      variantsByTerm: preview.variantsByTerm,
+      expectItalicTags:
+          testCase.expectItalic ||
+          preview.sourceText.contains(inlineItalicWireOpen) ||
+          preview.sourceText.contains('<i>'),
+      expectBoldTags:
+          testCase.expectBold ||
+          preview.sourceText.contains(inlineBoldWireOpen) ||
+          preview.sourceText.contains('<b>'),
+      invertItalic: testCase.invertItalic,
+      sourceText: plainSourceForCheck,
+      stripThinking: activeProfile.stripThinkingTags,
+    );
+    final finalOutput = cfg.postReplace.isEmpty
+        ? processed.text
+        : applyPostReplaceRules(
+            translated: processed.text,
+            sourceText: plainSourceForCheck,
+            bundle: cfg.postReplace,
+          );
+
+    final usage = completion.usage;
+    return PlaygroundRunResult(
+      caseId: testCase.id,
+      label: testCase.label,
+      group: testCase.group,
+      sourceText: preview.sourceText,
+      promptUser: preview.promptUser,
+      rawOutput: raw.trim(),
+      finalOutput: finalOutput,
+      expectedOutput: testCase.expectedOutput,
+      reviewNote: testCase.reviewNote,
+      repairs: [
+        for (final r in processed.repairs) '${r.wrongText} → ${r.correctText}',
+      ],
+      warnings: [
+        ...processed.warnings,
+        if (hasUnexpectedForeignScript(plainSourceForCheck, finalOutput))
+          '检测到异常非中文字符，已尝试低温重译',
+      ],
+      promptTokens: usage?.promptTokens,
+      cachedPromptTokens: usage?.cachedPromptTokens,
+      outputTokens: usage?.completionTokens,
+      elapsedMs: sw.elapsedMilliseconds,
+      foreignScriptRetried: retried,
+      backendLabel: _backendLabel,
+      fallbackNote: _fallbackNote,
+      effectiveContextSize: effectiveCtx,
+      matchedFixedTerms: preview.matchedFixedTerms,
+      matchedGuidanceTerms: preview.matchedGuidanceTerms,
+      report: preview.report,
+      meta: testCase.meta,
+    );
+  }
+
   Future<PlaygroundRunResult> runCase(
     PlaygroundSessionConfig cfg,
     PlaygroundCase testCase,
@@ -1602,145 +1974,128 @@ class PlaygroundEngineHost {
       );
       await _ensureLoadedLocked(cfg.modelPath, effectiveRuntime);
 
-      final preview = buildPlaygroundPreview(cfg, testCase: testCase);
-      final engine = _engine!;
-      final modelKey = p.basename(cfg.modelPath);
-      final activeProfile = ModelProfile.resolve(
-        modelKey: modelKey,
-        familyOverride: cfg.translationOptions.familyOverrideForModel(modelKey),
-      );
-      final effectiveStops = (activeProfile.family != ModelFamily.hyMt &&
-              cfg.sampling.stopSequences.length == 1 &&
-              cfg.sampling.stopSequences.single == defaultHyMt3StopToken)
-          ? activeProfile.stopSequences
-          : cfg.sampling.stopSequences;
-      final effectiveMaxTokens = math.min(
-        cfg.sampling.maxTokens,
-        math.max(128, effectiveRuntime.contextSize - 256),
-      );
-
-      final sw = Stopwatch()..start();
-      final completion = await engine
-          .create(
-            <LlamaChatMessage>[
-              if (preview.promptSystem.trim().isNotEmpty)
-                LlamaChatMessage.fromText(
-                  role: LlamaChatRole.system,
-                  text: preview.promptSystem.trim(),
-                ),
-              LlamaChatMessage.fromText(
-                role: LlamaChatRole.user,
-                text: preview.promptUser,
-              ),
-            ],
-            params: GenerationParams(
-              temp: cfg.sampling.temp,
-              topP: cfg.sampling.topP,
-              topK: cfg.sampling.topK,
-              penalty: cfg.sampling.penalty,
-              maxTokens: effectiveMaxTokens,
-              stopSequences: effectiveStops,
-            ),
-          )
-          .collect();
-
-      var raw = completion.text;
-      var retried = false;
-      final plainSourceForCheck = stripWireInlineMarkers(preview.sourceText);
-      if (cfg.sampling.foreignScriptRetry &&
-          raw.trim().isNotEmpty &&
-          hasUnexpectedForeignScript(plainSourceForCheck, raw)) {
-        retried = true;
-        final retryPrompt = cfg.sampling.temp > 0
-            ? preview.promptUser
-            : '${preview.promptUser}\n\n注意：仅使用简体中文输出，严禁夹杂任何其他语种文字。';
-        final second = await engine
-            .create(
-              <LlamaChatMessage>[
-                if (preview.promptSystem.trim().isNotEmpty)
-                  LlamaChatMessage.fromText(
-                    role: LlamaChatRole.system,
-                    text: preview.promptSystem.trim(),
-                  ),
-                LlamaChatMessage.fromText(
-                  role: LlamaChatRole.user,
-                  text: retryPrompt,
-                ),
-              ],
-              params: GenerationParams(
-                temp: 0.0,
-                topP: cfg.sampling.topP,
-                topK: cfg.sampling.topK,
-                penalty: cfg.sampling.penalty,
-                maxTokens: effectiveMaxTokens,
-                stopSequences: effectiveStops,
-              ),
-            )
-            .collect();
-        if (second.text.trim().isNotEmpty &&
-            (!hasUnexpectedForeignScript(plainSourceForCheck, second.text) ||
-                countUnexpectedForeignChars(plainSourceForCheck, second.text) <
-                    countUnexpectedForeignChars(plainSourceForCheck, raw))) {
-          raw = second.text;
-        }
+      final useRaw =
+          (testCase.rawPromptOverride != null &&
+              testCase.rawPromptOverride!.trim().isNotEmpty) ||
+          (cfg.rawPromptMode && cfg.rawPromptText.trim().isNotEmpty);
+      final slices = useRaw
+          ? const <String>[]
+          : splitPlaygroundSource(testCase.source, cfg, testCase: testCase);
+      if (useRaw || slices.length <= 1) {
+        return _runSingleSliceLocked(
+          cfg,
+          testCase,
+          effectiveCtx: effectiveCtx,
+          effectiveRuntime: effectiveRuntime,
+        );
       }
-      sw.stop();
 
-      final processed = TranslationPostprocessor().apply(
-        translated: raw,
-        matchedTerms: preview.matchedGlossaryTerms,
-        variantsByTerm: preview.variantsByTerm,
-        expectItalicTags:
-            testCase.expectItalic ||
-            preview.sourceText.contains(inlineItalicWireOpen) ||
-            preview.sourceText.contains('<i>'),
-        expectBoldTags:
-            testCase.expectBold ||
-            preview.sourceText.contains(inlineBoldWireOpen) ||
-            preview.sourceText.contains('<b>'),
-        invertItalic: testCase.invertItalic,
-        sourceText: plainSourceForCheck,
-        stripThinking: activeProfile.stripThinkingTags,
+      // Multi-slice rolling simulation mirroring TranslationService.
+      final maxCtxCount = cfg.translationOptions.slidingContextSentences.clamp(
+        TranslationOptionsConfig.minSlidingContextSentences,
+        TranslationOptionsConfig.maxSlidingContextSentences,
       );
-      final finalOutput = cfg.postReplace.isEmpty
-          ? processed.text
-          : applyPostReplaceRules(
-              translated: processed.text,
-              sourceText: plainSourceForCheck,
-              bundle: cfg.postReplace,
-            );
+      final rolling = <ContextSentenceEntry>[
+        if (testCase.contextEntries.isNotEmpty)
+          ...testCase.contextEntries
+        else
+          ...cfg.contextEntries,
+      ];
+      final sliceResults = <PlaygroundRunResult>[];
+      final sliceCfg = cfg.copyWith(splitConfig: PlaygroundSplitConfig.defaults);
 
-      final usage = completion.usage;
+      for (var i = 0; i < slices.length; i++) {
+        final ctxSlice = rolling.length > maxCtxCount
+            ? rolling.sublist(rolling.length - maxCtxCount)
+            : List<ContextSentenceEntry>.from(rolling);
+        final nextCtx = i + 1 < slices.length
+            ? slices[i + 1]
+            : testCase.nextContext;
+        final subCase = PlaygroundCase(
+          id: '${testCase.id}_s${i + 1}',
+          label: '${testCase.label} [${i + 1}/${slices.length}]',
+          source: slices[i],
+          group: testCase.group,
+          contextEntries: ctxSlice,
+          nextContext: nextCtx,
+          expectItalic: testCase.expectItalic,
+          expectBold: testCase.expectBold,
+          invertItalic: testCase.invertItalic,
+          preferencesOverride: testCase.preferencesOverride,
+          glossaryOverride: testCase.glossaryOverride,
+          customPromptTemplateOverride: testCase.customPromptTemplateOverride,
+          guidanceHeaderOverride: testCase.guidanceHeaderOverride,
+          contextMaxCharsOverride: testCase.contextMaxCharsOverride,
+          contextSizeOverride: testCase.contextSizeOverride,
+          injectTermAttributesOverride: testCase.injectTermAttributesOverride,
+          injectTermNotesOverride: testCase.injectTermNotesOverride,
+          slidingContextModeOverride: testCase.slidingContextModeOverride,
+        );
+        final r = await _runSingleSliceLocked(
+          sliceCfg,
+          subCase,
+          effectiveCtx: effectiveCtx,
+          effectiveRuntime: effectiveRuntime,
+        );
+        sliceResults.add(r);
+        rolling.add(ContextSentenceEntry(source: slices[i]));
+      }
+
+      var totalPrompt = 0;
+      var totalCached = 0;
+      var totalOut = 0;
+      var totalMs = 0;
+      var anyTokens = false;
+      final fixedSet = <String>{};
+      final guidanceSet = <String>{};
+      final warnings = <String>[];
+      final repairs = <String>[];
+      for (final r in sliceResults) {
+        totalMs += r.elapsedMs;
+        if (r.promptTokens != null) {
+          anyTokens = true;
+          totalPrompt += r.promptTokens!;
+        }
+        if (r.cachedPromptTokens != null) totalCached += r.cachedPromptTokens!;
+        if (r.outputTokens != null) totalOut += r.outputTokens!;
+        fixedSet.addAll(r.matchedFixedTerms);
+        guidanceSet.addAll(r.matchedGuidanceTerms);
+        warnings.addAll(r.warnings);
+        repairs.addAll(r.repairs);
+      }
+
       return PlaygroundRunResult(
         caseId: testCase.id,
         label: testCase.label,
         group: testCase.group,
-        sourceText: preview.sourceText,
-        promptUser: preview.promptUser,
-        rawOutput: raw.trim(),
-        finalOutput: finalOutput,
+        sourceText: testCase.source,
+        promptUser: sliceResults
+            .asMap()
+            .entries
+            .map((e) => '=== 切片 ${e.key + 1}/${sliceResults.length} ===\n${e.value.promptUser}')
+            .join('\n\n'),
+        rawOutput: sliceResults.map((r) => r.rawOutput).join('\n'),
+        finalOutput: sliceResults.map((r) => r.finalOutput).join(''),
         expectedOutput: testCase.expectedOutput,
         reviewNote: testCase.reviewNote,
-        repairs: [
-          for (final r in processed.repairs) '${r.wrongText} → ${r.correctText}',
-        ],
-        warnings: [
-          ...processed.warnings,
-          if (hasUnexpectedForeignScript(plainSourceForCheck, finalOutput))
-            '检测到异常非中文字符，已尝试低温重译',
-        ],
-        promptTokens: usage?.promptTokens,
-        cachedPromptTokens: usage?.cachedPromptTokens,
-        outputTokens: usage?.completionTokens,
-        elapsedMs: sw.elapsedMilliseconds,
-        foreignScriptRetried: retried,
+        repairs: repairs,
+        warnings: warnings,
+        promptTokens: anyTokens ? totalPrompt : null,
+        cachedPromptTokens: anyTokens ? totalCached : null,
+        outputTokens: anyTokens ? totalOut : null,
+        elapsedMs: totalMs,
+        foreignScriptRetried: sliceResults.any((r) => r.foreignScriptRetried),
         backendLabel: _backendLabel,
         fallbackNote: _fallbackNote,
         effectiveContextSize: effectiveCtx,
-        matchedFixedTerms: preview.matchedFixedTerms,
-        matchedGuidanceTerms: preview.matchedGuidanceTerms,
-        report: preview.report,
-        meta: testCase.meta,
+        matchedFixedTerms: fixedSet.toList(growable: false),
+        matchedGuidanceTerms: guidanceSet.toList(growable: false),
+        report: sliceResults.first.report,
+        meta: <String, Object?>{
+          ...testCase.meta,
+          'splitSlices': slices,
+          'sliceOutputs': sliceResults.map((r) => r.finalOutput).toList(growable: false),
+        },
       );
     });
   }

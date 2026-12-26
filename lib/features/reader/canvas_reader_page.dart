@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui show BoxHeightStyle;
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -72,7 +70,7 @@ import '../../domain/translation/translation_options_config.dart';
 import '../../domain/translation/translation_result.dart';
 import '../../domain/reader/interaction/non_paragraph_lookup.dart';
 import '../../domain/reader/navigation/reader_annotations.dart';
-import '../../domain/reader/navigation/reading_notes_exporter.dart';
+import '../../domain/reader/navigation/reading_notes_codec.dart';
 import '../../domain/reader/typography/reader_display_config.dart';
 import '../../domain/reader/navigation/reading_locator.dart';
 import '../../domain/reader/navigation/scroll_chapter_progress.dart';
@@ -2191,15 +2189,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           word: text,
           initialNote: '',
           initialTimestamp: DateTime.now(),
+          initialColor: _defaultHighlightColor,
           returnDetailedResult: true,
         ),
       ),
     );
     if (!mounted || result == null) return;
-    if (result.text.trim().isEmpty) {
-      showAppToast(context, '笔记内容为空，未添加阅读笔记');
-      return;
-    }
     await annotationRepo.createHighlight(
       bookId: widget.book.id,
       chapter: startLoc.chapter,
@@ -2209,13 +2204,16 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       endOffset: selection.last.end,
       selectedText: text,
       note: result.text,
-      color: _defaultHighlightColor,
+      color: result.color ?? _defaultHighlightColor,
       chapterTitle: _resolveChapterTitle(doc, startLoc.chapter, startLoc.block),
       timestamp: result.timestamp,
     );
     if (!mounted) return;
     _clearHighlights();
-    showAppToast(context, '已添加阅读笔记');
+    showAppToast(
+      context,
+      result.text.trim().isEmpty ? '已添加高亮' : '已添加阅读笔记',
+    );
   }
 
   ({int chapter, int block})? _parseBlockIdLocation(String blockId) {
@@ -2351,6 +2349,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           word: highlight.selectedText,
           initialNote: highlight.note,
           initialTimestamp: highlight.updatedAt,
+          initialColor: highlight.color,
           returnDetailedResult: true,
         ),
       ),
@@ -2360,6 +2359,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       highlight.id,
       result.text,
       timestamp: result.timestamp,
+      color: result.color,
     );
     if (!mounted) return;
     showAppToast(context, '阅读笔记已更新');
@@ -5738,6 +5738,12 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       onSelectHighlight: (highlight) {
         Navigator.of(context).maybePop();
         setState(() => _tocOpen = false);
+        if (highlight.isUnlocated) {
+          _openBookSearchDrawer();
+          _onSearchQueryChanged(doc, highlight.selectedText);
+          showAppToast(context, '未定位笔记，已填入全书查找');
+          return;
+        }
         final resolved = resolveHighlightRange(doc, highlight);
         if (resolved != null) {
           if (resolved.relocated) {
@@ -5786,6 +5792,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
               word: highlight.selectedText,
               initialNote: highlight.note,
               initialTimestamp: highlight.updatedAt,
+              initialColor: highlight.color,
               returnDetailedResult: true,
             ),
           ),
@@ -5795,6 +5802,7 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
           highlight.id,
           result.text,
           timestamp: result.timestamp,
+          color: result.color,
         );
         if (!mounted) return;
         showAppToast(context, '阅读笔记已更新');
@@ -5809,216 +5817,158 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
         if (!mounted) return;
         showAppToast(context, '已删除高亮与笔记');
       },
-      onExportHighlights: _showExportReadingNotesSheet,
+      onExportHighlights: _exportReadingNotesToClipboard,
+      onImportHighlights: _showImportReadingNotesDialog,
     );
   }
 
-  Future<void> _showExportReadingNotesSheet(
+  Future<void> _exportReadingNotesToClipboard(
     List<TextHighlight> visibleHighlights,
-    HighlightColor? activeColorFilter,
   ) async {
+    if (visibleHighlights.isEmpty) {
+      showAppToast(context, '暂无可导出的阅读笔记');
+      return;
+    }
+    final content = ReadingNotesCodec.encode([
+      for (final h in visibleHighlights)
+        ReadingNotePlainRecord(
+          timestamp: h.updatedAt,
+          colorId: h.color.id,
+          selectedText: h.selectedText,
+          note: h.note,
+        ),
+    ]);
+    await Clipboard.setData(ClipboardData(text: content));
+    if (!mounted) return;
+    showAppToast(context, '已复制 ${visibleHighlights.length} 条阅读笔记到剪贴板');
+  }
+
+  Future<void> _showImportReadingNotesDialog() async {
     final doc = _doc;
-    if (doc == null || _highlights.isEmpty) return;
+    final repo = widget.annotationRepository;
+    if (doc == null || repo == null) return;
 
-    final hasFilteredSubset = activeColorFilter != null &&
-        visibleHighlights.length != _highlights.length;
-    var onlyFiltered = hasFilteredSubset;
-    var format = ReadingNotesExportFormat.json;
-    var includeDebugContext = true;
-    var exporting = false;
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (_) => const _ImportReadingNotesDialog(),
+    );
+    if (!mounted || raw == null || raw.trim().isEmpty) return;
 
-    Future<String> buildExportContent() async {
-      final targetHighlights = onlyFiltered ? visibleHighlights : _highlights;
-      final translationsByBlockKey = <String, String>{};
-      try {
-        final cached = await widget.translationService
-            .loadCachedTargetsByBlockKey(widget.book.id);
-        translationsByBlockKey.addAll(cached);
-      } catch (_) {
-        // Fallback to live in-memory translations if DB read fails.
-      }
-      translationsByBlockKey.addAll(_deferredTranslations);
-      translationsByBlockKey.addAll(_translations);
-
-      final items = ReadingNotesExporter.buildItems(
-        doc: doc,
-        highlights: targetHighlights,
-        translationsByBlockKey: translationsByBlockKey,
-        mergeMode: _translationOptions.sentenceMergeMode,
-        glossaryTerms: _bookGlossaryTerms,
-        sentenceSplitEnabled: _translationOptions.sentenceSplitEnabled,
-      );
-
-      final title = _bookTitle.trim().isEmpty ? doc.title : _bookTitle;
-      return format == ReadingNotesExportFormat.json
-          ? ReadingNotesExporter.encodeJson(
-              bookTitle: title,
-              bookAuthor: _bookAuthor,
-              items: items,
-              includeDebugContext: includeDebugContext,
-            )
-          : ReadingNotesExporter.encodeMarkdown(
-              bookTitle: title,
-              bookAuthor: _bookAuthor,
-              items: items,
-              includeDebugContext: includeDebugContext,
-            );
+    final records = ReadingNotesCodec.decode(raw);
+    if (records.isEmpty) {
+      showAppToast(context, '未识别到可导入的笔记内容');
+      return;
     }
 
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheetCtx) => StatefulBuilder(
-        builder: (sheetCtx, setSheetState) {
-          final targetCount =
-              onlyFiltered ? visibleHighlights.length : _highlights.length;
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '导出本书阅读笔记',
-                    style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                  ),
-                  const SizedBox(height: 12),
-                  if (hasFilteredSubset) ...[
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        ChoiceChip(
-                          label: Text('当前筛选 (${visibleHighlights.length} 条)'),
-                          selected: onlyFiltered,
-                          onSelected: exporting
-                              ? null
-                              : (_) => setSheetState(() => onlyFiltered = true),
-                        ),
-                        ChoiceChip(
-                          label: Text('全部笔记 (${_highlights.length} 条)'),
-                          selected: !onlyFiltered,
-                          onSelected: exporting
-                              ? null
-                              : (_) =>
-                                  setSheetState(() => onlyFiltered = false),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      for (final option in ReadingNotesExportFormat.values)
-                        ChoiceChip(
-                          label: Text(
-                            '${option.label} (.${option.extension})',
-                          ),
-                          selected: format == option,
-                          onSelected: exporting
-                              ? null
-                              : (_) => setSheetState(() => format = option),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('附带调试上下文'),
-                    subtitle: const Text('包含所在完整段、前后邻段原文、当前译文与拆句切片'),
-                    value: includeDebugContext,
-                    onChanged: exporting
-                        ? null
-                        : (v) => setSheetState(() => includeDebugContext = v),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: exporting || targetCount == 0
-                              ? null
-                              : () async {
-                                  setSheetState(() => exporting = true);
-                                  try {
-                                    final content = await buildExportContent();
-                                    await Clipboard.setData(
-                                      ClipboardData(text: content),
-                                    );
-                                    if (!sheetCtx.mounted || !mounted) return;
-                                    Navigator.of(sheetCtx).pop();
-                                    showAppToast(
-                                      context,
-                                      '已复制 $targetCount 条阅读笔记（${format.label}）',
-                                    );
-                                  } catch (error) {
-                                    if (!sheetCtx.mounted) return;
-                                    setSheetState(() => exporting = false);
-                                    showAppToast(sheetCtx, '导出失败：$error');
-                                  }
-                                },
-                          icon: const Icon(Icons.copy_rounded),
-                          label: const Text('复制到剪贴板'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: exporting || targetCount == 0
-                              ? null
-                              : () async {
-                                  setSheetState(() => exporting = true);
-                                  try {
-                                    final content = await buildExportContent();
-                                    final title = _bookTitle.trim().isEmpty
-                                        ? doc.title
-                                        : _bookTitle;
-                                    final fileName =
-                                        ReadingNotesExporter.suggestedFileName(
-                                      bookTitle: title,
-                                      format: format,
-                                    );
-                                    final savedUri = await FilePicker.saveFile(
-                                      dialogTitle: '导出阅读笔记',
-                                      fileName: fileName,
-                                      bytes: Uint8List.fromList(
-                                        utf8.encode(content),
-                                      ),
-                                      mimeType: format.mimeType,
-                                    );
-                                    if (!sheetCtx.mounted || !mounted) return;
-                                    if (savedUri == null) {
-                                      setSheetState(() => exporting = false);
-                                      return;
-                                    }
-                                    Navigator.of(sheetCtx).pop();
-                                    showAppToast(
-                                      context,
-                                      '已导出 $targetCount 条阅读笔记（$fileName）',
-                                    );
-                                  } catch (error) {
-                                    if (!sheetCtx.mounted) return;
-                                    setSheetState(() => exporting = false);
-                                    showAppToast(sheetCtx, '导出失败：$error');
-                                  }
-                                },
-                          icon: const Icon(Icons.save_alt_rounded),
-                          label: const Text('保存为文件'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
+    final existingKeys = <(String, String)>{
+      for (final h in _highlights)
+        (normalizeNoteMatchText(h.selectedText), normalizeNoteMatchText(h.note)),
+    };
+
+    var locatedCount = 0;
+    var skippedDuplicates = 0;
+    final unlocatedItems = <String>[];
+
+    for (final rec in records) {
+      final key = (
+        normalizeNoteMatchText(rec.selectedText),
+        normalizeNoteMatchText(rec.note),
+      );
+      if (!existingKeys.add(key)) {
+        skippedDuplicates++;
+        continue;
+      }
+      final color = rec.colorId != null
+          ? HighlightColor.fromId(rec.colorId)
+          : _defaultHighlightColor;
+      final timestamp = rec.timestamp ?? DateTime.now();
+      final hit = locateImportedHighlightInDocument(doc, rec.selectedText);
+      if (hit != null) {
+        locatedCount++;
+        await repo.createHighlight(
+          bookId: widget.book.id,
+          chapter: hit.chapter,
+          startBlock: hit.startBlock,
+          startOffset: hit.startOffset,
+          endBlock: hit.endBlock,
+          endOffset: hit.endOffset,
+          selectedText: rec.selectedText,
+          note: rec.note,
+          color: color,
+          chapterTitle: hit.chapterTitle,
+          timestamp: timestamp,
+        );
+      } else {
+        unlocatedItems.add(rec.selectedText);
+        await repo.createHighlight(
+          bookId: widget.book.id,
+          chapter: TextHighlight.unlocatedChapter,
+          startBlock: TextHighlight.unlocatedBlock,
+          startOffset: 0,
+          endBlock: TextHighlight.unlocatedBlock,
+          endOffset: 0,
+          selectedText: rec.selectedText,
+          note: rec.note,
+          color: color,
+          chapterTitle: '未定位',
+          timestamp: timestamp,
+        );
+      }
+    }
+
+    if (!mounted) return;
+    final totalImported = locatedCount + unlocatedItems.length;
+    showAppToast(
+      context,
+      '已导入 $totalImported 条（定位 $locatedCount 条，未定位 ${unlocatedItems.length} 条，跳过重复 $skippedDuplicates 条）',
     );
+
+    if (unlocatedItems.isNotEmpty) {
+      const previewCap = 6;
+      final previewLines = unlocatedItems.take(previewCap).toList();
+      final remaining = unlocatedItems.length - previewLines.length;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('部分导入笔记未定位'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '以下 ${unlocatedItems.length} 条笔记未在当前书籍中找到对应原文，'
+                  '已标为「未定位」并保留在阅读笔记列表中。点击该笔记可自动填入全书查找以便人工核对：',
+                ),
+                const SizedBox(height: 10),
+                for (final excerpt in previewLines)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      '• ${excerpt.length > 80 ? '${excerpt.substring(0, 80)}…' : excerpt}',
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
+                  ),
+                if (remaining > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '…等共 ${unlocatedItems.length} 条',
+                      style: Theme.of(ctx).textTheme.labelSmall,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('知道了'),
+            ),
+          ],
+        ),
+      );
+    }
   }
 
   double _currentBookFraction() {
@@ -11509,6 +11459,7 @@ class _TocDrawer extends StatefulWidget {
     required this.onEditHighlightNote,
     required this.onDeleteHighlight,
     this.onExportHighlights,
+    this.onImportHighlights,
   });
 
   final EpubDocument doc;
@@ -11526,10 +11477,8 @@ class _TocDrawer extends StatefulWidget {
   final ValueChanged<TextHighlight> onSelectHighlight;
   final ValueChanged<TextHighlight> onEditHighlightNote;
   final ValueChanged<TextHighlight> onDeleteHighlight;
-  final void Function(
-    List<TextHighlight> visibleHighlights,
-    HighlightColor? colorFilter,
-  )? onExportHighlights;
+  final ValueChanged<List<TextHighlight>>? onExportHighlights;
+  final VoidCallback? onImportHighlights;
 
   @override
   State<_TocDrawer> createState() => _TocDrawerState();
@@ -11732,13 +11681,15 @@ class _TocDrawerState extends State<_TocDrawer> {
   String _highlightChapterTitle(
     TextHighlight highlight,
     ResolvedHighlightRange? resolved,
-  ) =>
-      resolveLogicalChapterTitleForLocation(
-        widget.doc,
-        resolved?.chapter ?? highlight.chapter,
-        resolved?.startBlock ?? highlight.startBlock,
-        fallbackTitle: highlight.chapterTitle,
-      );
+  ) {
+    if (highlight.isUnlocated) return '未定位';
+    return resolveLogicalChapterTitleForLocation(
+      widget.doc,
+      resolved?.chapter ?? highlight.chapter,
+      resolved?.startBlock ?? highlight.startBlock,
+      fallbackTitle: highlight.chapterTitle,
+    );
+  }
 
   Widget _buildBookmarksTab(ThemeData theme, ColorScheme scheme) {
     if (widget.bookmarks.isEmpty) {
@@ -11801,10 +11752,23 @@ class _TocDrawerState extends State<_TocDrawer> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(
-            '暂无阅读笔记，长按选择正文并添加笔记即可记录',
-            textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '暂无阅读笔记，长按选择正文并添加笔记即可记录',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall,
+              ),
+              if (widget.onImportHighlights != null) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: widget.onImportHighlights,
+                  icon: const Icon(Icons.file_download_outlined, size: 18),
+                  label: const Text('导入阅读笔记'),
+                ),
+              ],
+            ],
           ),
         ),
       );
@@ -11834,8 +11798,12 @@ class _TocDrawerState extends State<_TocDrawer> {
           if (cmp == 0) cmp = aCh.compareTo(bCh);
           if (cmp == 0) cmp = aBlk.compareTo(bBlk);
         case _ReadingNoteSortField.chapter:
-          final aToc = logicalTocSortKey(widget.doc, aCh, aBlk);
-          final bToc = logicalTocSortKey(widget.doc, bCh, bBlk);
+          final aToc = a.isUnlocated
+              ? (1 << 29)
+              : logicalTocSortKey(widget.doc, aCh, aBlk);
+          final bToc = b.isUnlocated
+              ? (1 << 29)
+              : logicalTocSortKey(widget.doc, bCh, bBlk);
           cmp = aToc.compareTo(bToc);
           if (cmp == 0) cmp = aCh.compareTo(bCh);
           if (cmp == 0) cmp = aBlk.compareTo(bBlk);
@@ -11847,7 +11815,7 @@ class _TocDrawerState extends State<_TocDrawer> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
           child: Row(
             children: [
               ChoiceChip(
@@ -11872,16 +11840,21 @@ class _TocDrawerState extends State<_TocDrawer> {
                 onSelected: (_) =>
                     _toggleNoteSort(_ReadingNoteSortField.chapter),
               ),
-              if (widget.onExportHighlights != null) ...[
-                const Spacer(),
+              const Spacer(),
+              if (widget.onImportHighlights != null)
                 IconButton(
-                  tooltip: '导出阅读笔记',
+                  tooltip: '导入阅读笔记',
                   visualDensity: VisualDensity.compact,
-                  onPressed: () =>
-                      widget.onExportHighlights!(sorted, _noteColorFilter),
-                  icon: const Icon(Icons.ios_share_rounded, size: 20),
+                  onPressed: widget.onImportHighlights,
+                  icon: const Icon(Icons.file_download_outlined, size: 20),
                 ),
-              ],
+              if (widget.onExportHighlights != null)
+                IconButton(
+                  tooltip: '导出阅读笔记到剪贴板',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => widget.onExportHighlights!(sorted),
+                  icon: const Icon(Icons.copy_all_rounded, size: 20),
+                ),
             ],
           ),
         ),
@@ -11994,10 +11967,43 @@ class _TocDrawerState extends State<_TocDrawer> {
                                     ),
                                   ],
                                   const SizedBox(height: 4),
-                                  Text(
-                                    '$chapterLabel · ${_formatDate(highlight.updatedAt)}',
-                                    style: theme.textTheme.labelSmall,
-                                  ),
+                                  if (highlight.isUnlocated)
+                                    Row(
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 1,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: scheme.errorContainer,
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                          ),
+                                          child: Text(
+                                            '未定位',
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                              color: scheme.onErrorContainer,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            _formatDate(highlight.updatedAt),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.labelSmall,
+                                          ),
+                                        ),
+                                      ],
+                                    )
+                                  else
+                                    Text(
+                                      '$chapterLabel · ${_formatDate(highlight.updatedAt)}',
+                                      style: theme.textTheme.labelSmall,
+                                    ),
                                 ],
                               ),
                             ),
@@ -12019,6 +12025,85 @@ class _TocDrawerState extends State<_TocDrawer> {
                     );
                   },
                 ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ImportReadingNotesDialog extends StatefulWidget {
+  const _ImportReadingNotesDialog();
+
+  @override
+  State<_ImportReadingNotesDialog> createState() =>
+      _ImportReadingNotesDialogState();
+}
+
+class _ImportReadingNotesDialogState extends State<_ImportReadingNotesDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pasteClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text ?? '';
+    if (!mounted) return;
+    if (text.isEmpty) {
+      showAppToast(context, '剪贴板为空');
+      return;
+    }
+    _controller.text = text;
+    _controller.selection = TextSelection.collapsed(offset: text.length);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('导入阅读笔记'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '支持按时间、颜色、原文“…”、笔记“…”格式导入（忽略引号前标签，可兼容仅日期及缺失颜色）。',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _controller,
+              maxLines: 8,
+              minLines: 5,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                hintText: '粘贴导出的阅读笔记文本…',
+              ),
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _pasteClipboard,
+                icon: const Icon(Icons.content_paste_rounded, size: 18),
+                label: const Text('粘贴剪贴板'),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text),
+          child: const Text('导入'),
         ),
       ],
     );

@@ -94,6 +94,7 @@ class ReaderAnnotationRepository {
     String id,
     String note, {
     DateTime? timestamp,
+    HighlightColor? color,
   }) async {
     final cleanNote = note.trim();
     final now = timestamp ?? DateTime.now();
@@ -102,6 +103,7 @@ class ReaderAnnotationRepository {
       ReaderHighlightsCompanion(
         note: Value(cleanNote),
         noteId: const Value(null),
+        color: color != null ? Value(color.id) : const Value.absent(),
         updatedAt: Value(now),
       ),
     );

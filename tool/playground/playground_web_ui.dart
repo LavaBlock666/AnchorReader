@@ -341,6 +341,33 @@ String buildPlaygroundHtml() {
             <input id="optCtxMaxChars" type="number" min="80" max="2000" step="50" value="400" />
           </label>
         </div>
+        <div class="grid3">
+          <label class="field">段内拆句模拟
+            <select id="splitMode">
+              <option value="off">关闭（整段直翻）</option>
+              <option value="app_current">现行规则（硬隔离+180字DP）</option>
+              <option value="no_isolation">关闭硬隔离（按字长合并）</option>
+            </select>
+          </label>
+          <label class="field">目标合并字长
+            <input id="splitTargetChars" type="number" min="60" max="2000" step="20" value="180" />
+          </label>
+          <label class="field">单组字长上限
+            <input id="splitMaxChars" type="number" min="120" max="4000" step="40" value="320" />
+          </label>
+        </div>
+        <div class="grid2">
+          <label class="field">后文前瞻（Lookahead）实验
+            <select id="lookaheadMode">
+              <option value="off">关闭</option>
+              <option value="fallback_when_no_prev">仅无前文（章首）时注入</option>
+              <option value="always">始终注入</option>
+            </select>
+          </label>
+          <label class="field">后文提示头
+            <input id="lookaheadHeader" type="text" value="后文参考（仅作语境参考，切勿翻译）：" />
+          </label>
+        </div>
         <div class="row">
           <label class="check"><input id="optAttrs" type="checkbox" checked /> 注入术语属性</label>
           <label class="check"><input id="optNotes" type="checkbox" /> 注入术语备注</label>
@@ -420,6 +447,7 @@ String buildPlaygroundHtml() {
         <span>测试样例 (<span id="caseCount">0</span>)</span>
         <div class="row">
           <button type="button" id="btnAddCase">+ 新增样例</button>
+          <button type="button" id="btnImportNotes">导入阅读笔记</button>
           <button type="button" id="btnDupCase">复制当前</button>
           <button type="button" id="btnDelCase" class="danger">删除当前</button>
         </div>
@@ -462,6 +490,9 @@ String buildPlaygroundHtml() {
         </label>
         <label class="field">样例前文参考（每行一句，留空则用上方全局）
           <textarea id="caseContext" rows="2"></textarea>
+        </label>
+        <label class="field">后文参考 nextContext（选填，配合上方 Lookahead 实验）
+          <textarea id="caseNextContext" rows="2" placeholder="可选：填入下一句或下一段原文"></textarea>
         </label>
         <div class="row">
           <button type="button" id="btnPreview">预览完整 Prompt</button>
@@ -552,6 +583,8 @@ let state = {
   rawPromptMode: false,
   rawPromptText: '',
   contextMaxChars: 800,
+  splitConfig: { mode: 'off', targetMergeChars: 180, maxSentenceChars: 320 },
+  lookaheadConfig: { mode: 'off', header: '后文参考（仅作语境参考，切勿翻译）：', maxChars: 320 },
   inputMarkup: {
     enabled: true,
     italicOpen: '*', italicClose: '*',
@@ -652,6 +685,16 @@ function collectFromUi() {
     modelPromptTemplates: map,
   };
   state.contextMaxChars = Number(el('optCtxMaxChars').value) || 800;
+  state.splitConfig = {
+    mode: el('splitMode').value || 'off',
+    targetMergeChars: Number(el('splitTargetChars').value) || 180,
+    maxSentenceChars: Number(el('splitMaxChars').value) || 320,
+  };
+  state.lookaheadConfig = {
+    mode: el('lookaheadMode').value || 'off',
+    header: el('lookaheadHeader').value.trim() || '后文参考（仅作语境参考，切勿翻译）：',
+    maxChars: (state.lookaheadConfig && state.lookaheadConfig.maxChars) || 320,
+  };
   state.inputMarkup = {
     enabled: el('imEnabled').checked,
     italicOpen: el('imItalicOpen').value,
@@ -700,6 +743,7 @@ function syncActiveCaseFromEditor() {
     .map(s => s.trim())
     .filter(Boolean)
     .map(s => ({source: s}));
+  c.nextContext = el('caseNextContext').value;
 }
 
 const IM_PRESETS = {
@@ -752,6 +796,13 @@ function applyStateToUi() {
   el('optCtxMode').value = state.translationOptions.slidingContextMode === 'off' ? 'off' : 'source_only';
   el('optCtxSentences').value = String(state.translationOptions.slidingContextSentences || 2);
   el('optCtxMaxChars').value = String(state.contextMaxChars || 800);
+  const sc = state.splitConfig || { mode: 'off', targetMergeChars: 180, maxSentenceChars: 320 };
+  el('splitMode').value = sc.mode || 'off';
+  el('splitTargetChars').value = String(sc.targetMergeChars || 180);
+  el('splitMaxChars').value = String(sc.maxSentenceChars || 320);
+  const lc = state.lookaheadConfig || { mode: 'off', header: '后文参考（仅作语境参考，切勿翻译）：', maxChars: 320 };
+  el('lookaheadMode').value = lc.mode || 'off';
+  el('lookaheadHeader').value = lc.header || '后文参考（仅作语境参考，切勿翻译）：';
   el('optAttrs').checked = state.translationOptions.injectTermAttributes === true;
   el('optNotes').checked = !!state.translationOptions.injectTermNotes;
   el('optTemplate').value = state.translationOptions.customPromptTemplate || '';
@@ -915,6 +966,7 @@ function renderCases() {
     el('caseBold').checked = !!c.expectBold;
     el('caseInvertItalic').checked = !!c.invertItalic;
     el('caseContext').value = (c.contextEntries || []).map(e => e.source).join('\\n');
+    el('caseNextContext').value = c.nextContext || '';
   }
 }
 
@@ -1071,7 +1123,7 @@ async function init() {
     });
     renderGlossary();
   };
-  ['caseLabel', 'caseSource', 'caseExpected', 'caseNote', 'caseContext'].forEach(id => {
+  ['caseLabel', 'caseSource', 'caseExpected', 'caseNote', 'caseContext', 'caseNextContext'].forEach(id => {
     el(id).oninput = () => {
       syncActiveCaseFromEditor();
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
@@ -1129,10 +1181,15 @@ async function init() {
     if (!c) return;
     try {
       const r = await api('/api/preview', {config: state, testCase: c});
-      el('previewBox').textContent = r.promptUser;
+      const slices = r.splitSlices || [];
+      const sliceHeader = slices.length > 1
+        ? `=== 拆句切片预览 (\${slices.length} 组) ===\\n` + slices.map((s, i) => `[\${i + 1}] \${s}`).join('\\n') + '\\n\\n'
+        : '';
+      el('previewBox').textContent = sliceHeader + r.promptUser;
       const rep = r.report || {};
       const trims = (rep.trimmedSections || []).length ? ' · 裁剪:' + rep.trimmedSections.join(',') : '';
-      el('previewMeta').textContent = `字符=\${rep.promptChars} · 估算tokens=\${rep.estimatedTokens} / ctx=\${r.effectiveContextSize}\${trims}`;
+      const sliceInfo = slices.length > 1 ? ` · 切片=\${slices.length}` : '';
+      el('previewMeta').textContent = `字符=\${rep.promptChars} · 估算tokens=\${rep.estimatedTokens} / ctx=\${r.effectiveContextSize}\${sliceInfo}\${trims}`;
     } catch (e) { toast('预览失败：' + e.message); }
   };
 
@@ -1236,6 +1293,13 @@ async function init() {
     }
   };
 
+  el('btnImportNotes').onclick = () => openModal(
+    'import_notes_text',
+    '导入阅读笔记纯文本',
+    '粘贴 App 导出的笔记纯文本（支持仅日期、缺省颜色、忽略引号前标签），将批量追加为测试样例。',
+    '',
+    '批量追加样例'
+  );
   el('btnImportDebug').onclick = () => openModal(
     'import_debug',
     '导入 App 翻译调试 JSON',
@@ -1344,6 +1408,18 @@ async function init() {
         applyStateToUi();
         el('modalBackdrop').classList.remove('open');
         toast('已还原调试现场');
+      } catch (e) { toast('解析失败：' + e.message); }
+    } else if (modalMode === 'import_notes_text') {
+      try {
+        const r = await api('/api/import_notes_text', {rawText: el('modalText').value});
+        const items = r.cases || [];
+        if (!items.length) { toast('未识别到可导入的笔记'); return; }
+        state.cases = [...(state.cases || []), ...items];
+        activeCaseIdx = state.cases.length - items.length;
+        renderCases();
+        collectFromUi();
+        el('modalBackdrop').classList.remove('open');
+        toast('已导入 ' + items.length + ' 条笔记为测试样例');
       } catch (e) { toast('解析失败：' + e.message); }
     }
   };

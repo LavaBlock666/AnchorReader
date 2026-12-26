@@ -145,3 +145,20 @@
 - **导出 App 兼容配置 JSON**：`schema: 'anchor_reader_playground_export_v1'`，含 `modelRuntimeConfig`、`translationOptionsConfig`、`sampling`、`customPromptTemplate`、`worldbook`、`preferences`、`glossary`；会话与 `.xlsx` 导入同时同步 `postReplace` 无损替换规则与排除词，预览与运行链路对齐 App `#18` / `#8` / `#6` / `#21` 护栏。
 - **保存评估对比结果 JSON**：`type: 'playground_eval_results_v2'`，保存于 `.gitignore` 排除的 `tool/playground_local/`；**不转储完整术语库与完整 Prompt**，仅保留紧凑 `summary`（含 `glossaryCount`、模型/采样/风格/世界书/偏好/模板）与每轮 `items`（`context`、`source`、`wireSource`［若不同］、`matchedFixedTerms`/`matchedGuidanceTerms`、`output`、`rawOutput`［若不同］、`expected`、`reviewNote`、`warnings`/`repairs`、`baselineOutput`、`metrics`）。加载接口同时兼容 `v1`、`v2` 与完整会话配置 JSON。
 - **输入标注简写转换（`InputMarkupConfig`）**：默认开启 `*...*` → `「...」`、`**...**` → `『...』`、`***...***` → `『「...」』`，支持用户自定义任意起止符或预设（Markdown/HTML/方括号/`~`/`#`）。
+- **拆句模拟与后文前瞻实验（`PlaygroundSplitConfig` / `PlaygroundLookaheadConfig`）**：工作台会话支持 `splitConfig`（`off` / `app_current` / `no_isolation`、`targetMergeChars`、`maxSentenceChars`）、`lookaheadConfig`（`off` / `fallback_when_no_prev` / `always`、`header`、`maxChars`）及每条样例可选 `nextContext`，并新增 `POST /api/import_notes_text` 批量导入阅读笔记纯文本。
+
+---
+
+## 七、阅读笔记纯文本导入导出契约
+
+源码：[reading_notes_codec.dart](../lib/domain/reader/navigation/reading_notes_codec.dart)、[annotation_remap.dart](../lib/domain/reader/navigation/annotation_remap.dart)、[reader_annotations.dart](../lib/domain/reader/navigation/reader_annotations.dart)。
+
+- **导出格式**（4 行一段，段间空行；一键复制到剪贴板，空笔记固定输出 `笔记：“”`）：
+  ```text
+  2026-12-25 18:30:15
+  琥珀黄
+  原文：“<selectedText>”
+  笔记：“<note>”
+  ```
+- **导入容错**：兼容仅日期（`YYYY-MM-DD` / `YYYY/MM/DD`）、省略/未知颜色（回退默认高亮色）、省略或任意前缀标签（仅提取成对弯/直引号内文本，支持多行引号与单引号纯高亮）。
+- **定位、去重与未定位**：精确全书查找优先，未命中再做空白与弯直引号/破折号归一化查找；多处命中取首次；跳过同书「同原文 + 同笔记」重复项；仍未命中则保存为 `chapter = -1, startBlock = -1`（`TextHighlight.isUnlocated`）并在界面标注 `未定位`、弹窗提示，点击可自动填入全书搜索。
