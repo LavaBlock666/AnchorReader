@@ -16,6 +16,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../tool/playground/playground_core.dart';
 import '../../tool/playground/playground_presets.dart';
+import '../../tool/playground/playground_web_ui.dart';
 
 void main() {
   group('PlaygroundSessionConfig parity & interop', () {
@@ -622,6 +623,49 @@ void main() {
       expect(cases[0].reviewNote, '章首缺前文');
       expect(cases[1].source, 'Only highlight.');
       expect(cases[1].reviewNote, isEmpty);
+    });
+
+    test('buildSplitPlaygroundPreview, splitCases round-trip, and 2-tab web UI', () {
+      const splitCase = PlaygroundCase(
+        id: 'sp1',
+        label: '拆句测试段',
+        source:
+            'Alden checked the lantern. Rain drummed softly on the wall. '
+            'He listened to the wind passing through the yard. '
+            'Somewhere beyond the hedge, a branch snapped.',
+      );
+      const term = PlaygroundGlossaryEntry(
+        id: 't1',
+        source: 'Alden',
+        target: '奥登',
+        active: true,
+      );
+      const cfg = PlaygroundSessionConfig(
+        glossary: <PlaygroundGlossaryEntry>[term],
+        splitConfig: PlaygroundSplitConfig(
+          mode: 'app_current',
+          targetMergeChars: 180,
+          maxSentenceChars: 320,
+        ),
+        splitCases: <PlaygroundCase>[splitCase],
+      );
+
+      final reparsed = PlaygroundSessionConfig.fromJson(cfg.toJson());
+      expect(reparsed.splitCases, hasLength(1));
+      expect(reparsed.splitCases.single.id, 'sp1');
+
+      final report = buildSplitPlaygroundPreview(cfg, splitCase: splitCase);
+      final active = report['active'] as Map<String, Object?>;
+      expect(active['count'], greaterThanOrEqualTo(2));
+      final comparisons = report['comparisons'] as List<Map<String, Object?>>;
+      expect(comparisons, hasLength(7));
+      expect(comparisons.last['label'], '整段不拆');
+
+      final html = buildPlaygroundHtml();
+      expect(html, contains('翻译测试'));
+      expect(html, contains('拆句测试'));
+      expect(html, contains('id="paneSplit"'));
+      expect(html, contains('/api/split_preview'));
     });
   });
 }

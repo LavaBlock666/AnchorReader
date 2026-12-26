@@ -84,6 +84,40 @@ String buildPlaygroundHtml() {
     main { grid-template-columns: 1fr; }
   }
   .col { display: flex; flex-direction: column; gap: 10px; }
+  .tabs {
+    display: flex;
+    gap: 6px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 5px;
+  }
+  .tab-btn {
+    flex: 1;
+    justify-content: center;
+    padding: 7px 12px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .tab-btn.active {
+    background: var(--brand);
+    color: #fff;
+    border-color: var(--brand);
+  }
+  .slice-card {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 9px;
+    background: var(--code-bg);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .cmp-active { background: var(--brand-soft); }
   details.card, section.card {
     background: var(--card);
     border: 1px solid var(--border);
@@ -341,21 +375,6 @@ String buildPlaygroundHtml() {
             <input id="optCtxMaxChars" type="number" min="80" max="2000" step="50" value="400" />
           </label>
         </div>
-        <div class="grid3">
-          <label class="field">段内拆句模拟
-            <select id="splitMode">
-              <option value="off">关闭（整段直翻）</option>
-              <option value="app_current">现行规则（硬隔离+180字DP）</option>
-              <option value="no_isolation">关闭硬隔离（按字长合并）</option>
-            </select>
-          </label>
-          <label class="field">目标合并字长
-            <input id="splitTargetChars" type="number" min="60" max="2000" step="20" value="180" />
-          </label>
-          <label class="field">单组字长上限
-            <input id="splitMaxChars" type="number" min="120" max="4000" step="40" value="320" />
-          </label>
-        </div>
         <div class="grid2">
           <label class="field">后文前瞻（Lookahead）实验
             <select id="lookaheadMode">
@@ -440,8 +459,14 @@ String buildPlaygroundHtml() {
     </details>
   </div>
 
-  <!-- Right Column: Cases / Preview / Results / A-B Compare -->
+  <!-- Right Column: 2 Tabs (翻译测试 / 拆句测试) -->
   <div class="col">
+    <div class="tabs" role="tablist">
+      <button type="button" id="tabBtnTranslate" class="tab-btn active" role="tab">翻译测试</button>
+      <button type="button" id="tabBtnSplit" class="tab-btn" role="tab">拆句测试</button>
+    </div>
+
+    <div id="paneTranslate" class="col">
     <section class="card">
       <div class="card-head">
         <span>测试样例 (<span id="caseCount">0</span>)</span>
@@ -527,6 +552,105 @@ String buildPlaygroundHtml() {
         <div class="muted">暂无结果。</div>
       </div>
     </section>
+    </div>
+
+    <div id="paneSplit" class="col" style="display:none">
+      <section class="card">
+        <div class="card-head">
+          <span>拆句策略配置</span>
+          <span class="muted">无模型毫秒级预览；可对比多组策略</span>
+        </div>
+        <div class="card-body">
+          <div class="grid2">
+            <label class="field">拆句模式
+              <select id="splitMode">
+                <option value="app_current">现行规则（固定术语硬隔离+180字DP）</option>
+                <option value="no_isolation">关闭硬隔离（按字长 DP 合并）</option>
+                <option value="fine">细粒度逐句</option>
+                <option value="long_chunk">长块合并</option>
+                <option value="off">整段不拆</option>
+              </select>
+            </label>
+            <div class="row" style="padding-top:16px;flex-wrap:wrap">
+              <button type="button" class="chip" data-split-preset="app_current:180:320">现行 180</button>
+              <button type="button" class="chip" data-split-preset="no_isolation:180:320">无隔离 180</button>
+              <button type="button" class="chip" data-split-preset="no_isolation:350:420">无隔离 350</button>
+              <button type="button" class="chip" data-split-preset="no_isolation:500:600">无隔离 500</button>
+              <button type="button" class="chip" data-split-preset="no_isolation:800:1000">无隔离 800</button>
+              <button type="button" class="chip" data-split-preset="fine:8:320">细粒度</button>
+              <button type="button" class="chip" data-split-preset="off:180:320">整段不拆</button>
+            </div>
+          </div>
+          <div class="grid3">
+            <label class="field">目标合并字长
+              <input id="splitTargetChars" type="number" min="60" max="2000" step="20" value="180" />
+            </label>
+            <label class="field">单组字长上限
+              <input id="splitMaxChars" type="number" min="120" max="4000" step="40" value="320" />
+            </label>
+            <label class="field">极短碎片吸收阈值
+              <input id="splitMinFragmentChars" type="number" min="0" max="60" step="1" value="8" />
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <span>拆句测试样例 (<span id="splitCaseCount">0</span>)</span>
+          <div class="row">
+            <button type="button" id="btnAddSplitCase">+ 新增段落</button>
+            <button type="button" id="btnImportNotesSplit">导入阅读笔记</button>
+            <button type="button" id="btnDupSplitCase">复制当前</button>
+            <button type="button" id="btnDelSplitCase" class="danger">删除当前</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div id="splitCaseList" style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto"></div>
+          <label class="field">当前段落标题
+            <input id="splitCaseLabel" type="text" />
+          </label>
+          <label class="field">待拆段落原文（独立于「翻译测试」样例）
+            <textarea id="splitCaseSource" rows="5" placeholder="粘贴需要测试拆句与合并策略的完整段落…"></textarea>
+          </label>
+          <label class="field">问题批注（选填）
+            <input id="splitCaseNote" type="text" placeholder="如：固定术语硬隔离导致拆得太碎、对话引号误拆等" />
+          </label>
+          <div class="row">
+            <button type="button" id="btnSplitPreview" class="primary">立即预览拆句对比</button>
+            <button type="button" id="btnSplitRunModel">用当前拆句策略实跑翻译</button>
+            <span id="splitRunHint" class="muted"></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <span>切片预览 &amp; 多策略并排对比</span>
+          <span id="splitPreviewMeta" class="muted"></span>
+        </div>
+        <div class="card-body" style="gap:10px">
+          <div id="splitActiveSlices" style="display:flex;flex-direction:column;gap:6px">
+            <div class="muted">点击「立即预览拆句对比」查看当前策略切片与全部策略对照表。</div>
+          </div>
+          <div style="overflow:auto">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:120px">策略</th>
+                  <th style="width:52px">组数</th>
+                  <th style="width:68px">最长组</th>
+                  <th style="width:68px">最短组</th>
+                  <th>切片长度分布与摘要</th>
+                </tr>
+              </thead>
+              <tbody id="splitCompareBody"></tbody>
+            </table>
+          </div>
+          <div id="splitModelResult" style="display:none"></div>
+        </div>
+      </section>
+    </div>
   </div>
 </main>
 
@@ -583,7 +707,7 @@ let state = {
   rawPromptMode: false,
   rawPromptText: '',
   contextMaxChars: 800,
-  splitConfig: { mode: 'off', targetMergeChars: 180, maxSentenceChars: 320 },
+  splitConfig: { mode: 'app_current', targetMergeChars: 180, maxSentenceChars: 320, minFragmentChars: 8 },
   lookaheadConfig: { mode: 'off', header: '后文参考（仅作语境参考，切勿翻译）：', maxChars: 320 },
   inputMarkup: {
     enabled: true,
@@ -594,10 +718,17 @@ let state = {
     id: 'c1', label: '示例 1',
     source: 'She glanced across the frozen creek and wondered whether they would wait until dawn.',
     contextEntries: [], expectItalic: false, expectBold: false
+  }],
+  splitCases: [{
+    id: 's1', label: '拆句示例 1',
+    source: 'Alden checked the lantern by the gate. Rain drummed softly against the stone wall. He paused and listened to the wind passing through the empty yard. Somewhere beyond the hedge, a branch snapped. They decided to wait until dawn.',
+    reviewNote: '', contextEntries: [], expectItalic: false, expectBold: false
   }]
 };
 
 let activeCaseIdx = 0;
+let activeSplitCaseIdx = 0;
+let activeRightTab = 'translate';
 let lastResults = [];
 let resultsById = {};
 let baselineById = {};
@@ -686,9 +817,10 @@ function collectFromUi() {
   };
   state.contextMaxChars = Number(el('optCtxMaxChars').value) || 800;
   state.splitConfig = {
-    mode: el('splitMode').value || 'off',
+    mode: el('splitMode').value || 'app_current',
     targetMergeChars: Number(el('splitTargetChars').value) || 180,
     maxSentenceChars: Number(el('splitMaxChars').value) || 320,
+    minFragmentChars: Number(el('splitMinFragmentChars').value) || 0,
   };
   state.lookaheadConfig = {
     mode: el('lookaheadMode').value || 'off',
@@ -725,7 +857,123 @@ function collectFromUi() {
     book: { rules: prRules, excludeSourceWords: prExcludes },
   };
   syncActiveCaseFromEditor();
+  syncActiveSplitCaseFromEditor();
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
+}
+
+function syncActiveSplitCaseFromEditor() {
+  if (!state.splitCases || !state.splitCases.length) return;
+  const c = state.splitCases[activeSplitCaseIdx];
+  if (!c) return;
+  c.label = el('splitCaseLabel').value;
+  c.source = el('splitCaseSource').value;
+  c.reviewNote = el('splitCaseNote').value;
+}
+
+function switchRightTab(tab) {
+  activeRightTab = tab === 'split' ? 'split' : 'translate';
+  el('tabBtnTranslate').classList.toggle('active', activeRightTab === 'translate');
+  el('tabBtnSplit').classList.toggle('active', activeRightTab === 'split');
+  el('paneTranslate').style.display = activeRightTab === 'translate' ? 'flex' : 'none';
+  el('paneSplit').style.display = activeRightTab === 'split' ? 'flex' : 'none';
+  if (activeRightTab === 'split') {
+    runSplitPreview();
+  }
+}
+
+function ensureSplitCases() {
+  if (!Array.isArray(state.splitCases) || !state.splitCases.length) {
+    state.splitCases = [{
+      id: 's1', label: '拆句示例 1',
+      source: 'Alden checked the lantern by the gate. Rain drummed softly against the stone wall. He paused and listened to the wind passing through the empty yard. Somewhere beyond the hedge, a branch snapped. They decided to wait until dawn.',
+      reviewNote: '', contextEntries: [], expectItalic: false, expectBold: false
+    }];
+  }
+}
+
+function renderSplitCases() {
+  ensureSplitCases();
+  el('splitCaseCount').textContent = String(state.splitCases.length);
+  const list = el('splitCaseList');
+  list.innerHTML = '';
+  if (activeSplitCaseIdx >= state.splitCases.length) activeSplitCaseIdx = Math.max(0, state.splitCases.length - 1);
+  state.splitCases.forEach((c, idx) => {
+    const div = document.createElement('div');
+    div.className = 'case-item' + (idx === activeSplitCaseIdx ? ' active' : '');
+    div.innerHTML = `
+      <div class="row" style="justify-content:space-between">
+        <strong>\${esc(c.label || c.id)}</strong>
+        <span class="muted">\${(c.source || '').length} 字</span>
+      </div>
+      <div class="muted" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">\${esc(c.source || '')}</div>
+    `;
+    div.onclick = () => {
+      syncActiveSplitCaseFromEditor();
+      activeSplitCaseIdx = idx;
+      renderSplitCases();
+      runSplitPreview();
+    };
+    list.appendChild(div);
+  });
+  const c = state.splitCases[activeSplitCaseIdx];
+  if (c) {
+    el('splitCaseLabel').value = c.label || '';
+    el('splitCaseSource').value = c.source || '';
+    el('splitCaseNote').value = c.reviewNote || '';
+  }
+}
+
+async function runSplitPreview() {
+  ensureSplitCases();
+  collectFromUi();
+  const c = state.splitCases[activeSplitCaseIdx];
+  if (!c) return;
+  try {
+    const r = await api('/api/split_preview', { config: state, splitCase: c });
+    const active = r.active || { count: 0, maxLen: 0, minLen: 0, slices: [], label: '' };
+    el('splitPreviewMeta').textContent = `\${active.label || ''} · \${active.count} 组 · 最长 \${active.maxLen} / 最短 \${active.minLen} 字`;
+    const box = el('splitActiveSlices');
+    box.innerHTML = '';
+    if (!(active.slices || []).length) {
+      box.innerHTML = '<div class="muted">原文为空。</div>';
+    } else {
+      active.slices.forEach(s => {
+        const card = document.createElement('div');
+        card.className = 'slice-card';
+        const termsHtml = (s.fixedTerms || []).length
+          ? `<span class="badge warn">固定术语: \${esc(s.fixedTerms.join(' / '))}</span>`
+          : '';
+        card.innerHTML = `
+          <div class="row" style="justify-content:space-between">
+            <strong>切片 #\${s.index}（\${s.length} 字）</strong>
+            \${termsHtml}
+          </div>
+          <div style="font-family:var(--mono);font-size:12px;white-space:pre-wrap">\${esc(s.text)}</div>
+        `;
+        box.appendChild(card);
+      });
+    }
+    const tbody = el('splitCompareBody');
+    tbody.innerHTML = '';
+    (r.comparisons || []).forEach(row => {
+      const tr = document.createElement('tr');
+      const isCurrent = row.mode === (state.splitConfig && state.splitConfig.mode) &&
+        (row.mode === 'off' || row.mode === 'fine' || row.mode === 'app_current' ||
+          row.targetMergeChars === (state.splitConfig && state.splitConfig.targetMergeChars));
+      if (isCurrent) tr.className = 'cmp-active';
+      const lens = (row.slices || []).map(s => s.length + '字').join(' + ');
+      tr.innerHTML = `
+        <td><strong>\${esc(row.label)}</strong></td>
+        <td>\${row.count}</td>
+        <td>\${row.maxLen}</td>
+        <td>\${row.minLen}</td>
+        <td style="font-family:var(--mono);font-size:11px">\${esc(lens)}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+  } catch (e) {
+    toast('拆句预览失败：' + e.message);
+  }
 }
 
 function syncActiveCaseFromEditor() {
@@ -796,10 +1044,11 @@ function applyStateToUi() {
   el('optCtxMode').value = state.translationOptions.slidingContextMode === 'off' ? 'off' : 'source_only';
   el('optCtxSentences').value = String(state.translationOptions.slidingContextSentences || 2);
   el('optCtxMaxChars').value = String(state.contextMaxChars || 800);
-  const sc = state.splitConfig || { mode: 'off', targetMergeChars: 180, maxSentenceChars: 320 };
-  el('splitMode').value = sc.mode || 'off';
+  const sc = state.splitConfig || { mode: 'app_current', targetMergeChars: 180, maxSentenceChars: 320, minFragmentChars: 8 };
+  el('splitMode').value = sc.mode || 'app_current';
   el('splitTargetChars').value = String(sc.targetMergeChars || 180);
   el('splitMaxChars').value = String(sc.maxSentenceChars || 320);
+  el('splitMinFragmentChars').value = String(sc.minFragmentChars ?? 8);
   const lc = state.lookaheadConfig || { mode: 'off', header: '后文参考（仅作语境参考，切勿翻译）：', maxChars: 320 };
   el('lookaheadMode').value = lc.mode || 'off';
   el('lookaheadHeader').value = lc.header || '后文参考（仅作语境参考，切勿翻译）：';
@@ -828,6 +1077,7 @@ function applyStateToUi() {
 
   renderGlossary();
   renderCases();
+  renderSplitCases();
 }
 
 const BUILTIN_TYPE_KEY = { '角色名': 'character', '地名': 'location', '组织': 'organization', '专名': 'term' };
@@ -1132,6 +1382,92 @@ async function init() {
       }
     };
   });
+
+  el('tabBtnTranslate').onclick = () => switchRightTab('translate');
+  el('tabBtnSplit').onclick = () => switchRightTab('split');
+  ['splitMode', 'splitTargetChars', 'splitMaxChars', 'splitMinFragmentChars'].forEach(id => {
+    el(id).onchange = () => runSplitPreview();
+  });
+  document.querySelectorAll('[data-split-preset]').forEach(btn => {
+    btn.onclick = () => {
+      const parts = btn.getAttribute('data-split-preset').split(':');
+      el('splitMode').value = parts[0];
+      el('splitTargetChars').value = parts[1];
+      el('splitMaxChars').value = parts[2];
+      runSplitPreview();
+    };
+  });
+  ['splitCaseLabel', 'splitCaseSource', 'splitCaseNote'].forEach(id => {
+    el(id).oninput = () => {
+      syncActiveSplitCaseFromEditor();
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (_) {}
+    };
+  });
+  el('btnAddSplitCase').onclick = () => {
+    syncActiveSplitCaseFromEditor();
+    ensureSplitCases();
+    state.splitCases.push({ id: 's_' + Date.now(), label: '拆句样例 ' + (state.splitCases.length + 1), source: '', reviewNote: '', contextEntries: [], expectItalic: false, expectBold: false });
+    activeSplitCaseIdx = state.splitCases.length - 1;
+    renderSplitCases();
+  };
+  el('btnDupSplitCase').onclick = () => {
+    syncActiveSplitCaseFromEditor();
+    ensureSplitCases();
+    const c = state.splitCases[activeSplitCaseIdx];
+    if (!c) return;
+    const copy = JSON.parse(JSON.stringify(c));
+    copy.id = 's_' + Date.now();
+    copy.label = (c.label || '拆句样例') + ' (副本)';
+    state.splitCases.splice(activeSplitCaseIdx + 1, 0, copy);
+    activeSplitCaseIdx++;
+    renderSplitCases();
+    runSplitPreview();
+  };
+  el('btnDelSplitCase').onclick = () => {
+    ensureSplitCases();
+    if (state.splitCases.length <= 1) { toast('至少保留一条拆句样例'); return; }
+    state.splitCases.splice(activeSplitCaseIdx, 1);
+    activeSplitCaseIdx = Math.max(0, activeSplitCaseIdx - 1);
+    renderSplitCases();
+    runSplitPreview();
+  };
+  el('btnImportNotesSplit').onclick = () => openModal(
+    'import_notes_split',
+    '导入阅读笔记到「拆句测试」',
+    '粘贴 App 导出的笔记纯文本，将批量追加到「拆句测试」独立样例列表中。',
+    '',
+    '批量追加到拆句测试'
+  );
+  el('btnSplitPreview').onclick = () => runSplitPreview();
+  el('btnSplitRunModel').onclick = async () => {
+    ensureSplitCases();
+    collectFromUi();
+    const c = state.splitCases[activeSplitCaseIdx];
+    if (!c || !c.source.trim()) { toast('请先输入待拆段落原文'); return; }
+    el('splitRunHint').textContent = '分段推理中…';
+    el('btnSplitRunModel').disabled = true;
+    try {
+      const r = await api('/api/run', { config: state, testCase: c });
+      updateStatusBadge(r.engine || {});
+      const res = r.result;
+      const sliceOuts = (res.meta && res.meta.sliceOutputs) || [];
+      const sliceSrcs = (res.meta && res.meta.splitSlices) || [];
+      const detailHtml = sliceOuts.length
+        ? sliceOuts.map((out, i) => `<div class="slice-card"><div class="muted">切片 #\${i + 1}：\${esc(sliceSrcs[i] || '')}</div><div>\${esc(out)}</div></div>`).join('')
+        : `<div class="out-text">\${esc(res.finalOutput)}</div>`;
+      const wrap = el('splitModelResult');
+      wrap.style.display = 'flex';
+      wrap.style.flexDirection = 'column';
+      wrap.style.gap = '6px';
+      wrap.innerHTML = `<div class="muted">模型实跑结果（\${res.elapsedMs}ms · in=\${res.promptTokens ?? '-'} out=\${res.outputTokens ?? '-'}）</div>\${detailHtml}`;
+      el('splitRunHint').textContent = '完成';
+    } catch (e) {
+      el('splitRunHint').textContent = '失败';
+      toast('推理失败：' + e.message);
+    } finally {
+      el('btnSplitRunModel').disabled = false;
+    }
+  };
   ['caseItalic', 'caseBold', 'caseInvertItalic'].forEach(id => {
     el(id).onchange = () => {
       syncActiveCaseFromEditor();
@@ -1419,7 +1755,21 @@ async function init() {
         renderCases();
         collectFromUi();
         el('modalBackdrop').classList.remove('open');
-        toast('已导入 ' + items.length + ' 条笔记为测试样例');
+        toast('已导入 ' + items.length + ' 条笔记为翻译测试样例');
+      } catch (e) { toast('解析失败：' + e.message); }
+    } else if (modalMode === 'import_notes_split') {
+      try {
+        const r = await api('/api/import_notes_text', {rawText: el('modalText').value});
+        const items = r.cases || [];
+        if (!items.length) { toast('未识别到可导入的笔记'); return; }
+        ensureSplitCases();
+        state.splitCases = [...state.splitCases, ...items];
+        activeSplitCaseIdx = state.splitCases.length - items.length;
+        renderSplitCases();
+        collectFromUi();
+        el('modalBackdrop').classList.remove('open');
+        toast('已导入 ' + items.length + ' 条笔记为拆句测试样例');
+        runSplitPreview();
       } catch (e) { toast('解析失败：' + e.message); }
     }
   };

@@ -836,6 +836,79 @@ String? resolveOptionalChapterHint(
     }
   }
 
+  if (firstHit != null) {
+    return (
+      chapter: firstHit.chapter,
+      startBlock: firstHit.startBlock,
+      startOffset: firstHit.startOffset,
+      endBlock: firstHit.endBlock,
+      endOffset: firstHit.endOffset,
+      chapterTitle: firstHit.chapterTitle,
+      matchCount: count,
+    );
+  }
+
+  // Multi-line / cross-paragraph fallback (segments joined by `\n`).
+  if (needle.contains('\n')) {
+    final segments = needle
+        .split('\n')
+        .map(normalizeNoteMatchText)
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+    if (segments.length >= 2) {
+      for (var chIdx = 0; chIdx < doc.chapters.length; chIdx++) {
+        final chapter = doc.chapters[chIdx];
+        final nonEmpty = <({
+          int blockIdx,
+          ({String normalized, List<int> rawStarts, List<int> rawEnds}) indexed,
+        })>[];
+        for (var blkIdx = 0; blkIdx < chapter.blocks.length; blkIdx++) {
+          final block = chapter.blocks[blkIdx];
+          if (block.type == EpubBlockType.image) continue;
+          final indexed = _normalizeWithIndexMap(block.text);
+          if (indexed.normalized.isEmpty) continue;
+          nonEmpty.add((blockIdx: blkIdx, indexed: indexed));
+        }
+
+        for (var i = 0; i + segments.length <= nonEmpty.length; i++) {
+          final firstBlk = nonEmpty[i];
+          if (!firstBlk.indexed.normalized.endsWith(segments.first)) continue;
+          var middleOk = true;
+          for (var k = 1; k < segments.length - 1; k++) {
+            if (nonEmpty[i + k].indexed.normalized != segments[k]) {
+              middleOk = false;
+              break;
+            }
+          }
+          if (!middleOk) continue;
+          final lastBlk = nonEmpty[i + segments.length - 1];
+          if (!lastBlk.indexed.normalized.startsWith(segments.last)) continue;
+
+          final startNormIdx =
+              firstBlk.indexed.normalized.length - segments.first.length;
+          final startOff = firstBlk.indexed.rawStarts[startNormIdx];
+          final endOff = lastBlk.indexed.rawEnds[segments.last.length - 1];
+          final title = resolveLogicalChapterTitleForLocation(
+            doc,
+            chIdx,
+            firstBlk.blockIdx,
+          );
+          firstHit ??= (
+            chapter: chIdx,
+            startBlock: firstBlk.blockIdx,
+            startOffset: startOff,
+            endBlock: lastBlk.blockIdx,
+            endOffset: endOff,
+            chapterTitle: title,
+          );
+          count++;
+          if (count >= 10) break;
+        }
+        if (count >= 10) break;
+      }
+    }
+  }
+
   if (firstHit == null) return null;
   return (
     chapter: firstHit.chapter,

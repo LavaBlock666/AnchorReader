@@ -289,6 +289,18 @@ Future<void> _handleRequest(
       return;
     }
 
+    if (req.method == 'POST' && path == '/api/split_preview') {
+      final body = await _readJsonBody(req);
+      final cfg = PlaygroundSessionConfig.fromJson(body['config']);
+      final sc = PlaygroundCase.fromJson(body['splitCase']);
+      await _sendJson(
+        req.response,
+        200,
+        buildSplitPlaygroundPreview(cfg, splitCase: sc),
+      );
+      return;
+    }
+
     if (req.method == 'POST' && path == '/api/import_xlsx') {
       final body = await _readJsonBody(req);
       final b64 = (body['base64'] as String?) ?? '';

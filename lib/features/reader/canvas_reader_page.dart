@@ -5819,6 +5819,26 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
       },
       onExportHighlights: _exportReadingNotesToClipboard,
       onImportHighlights: _showImportReadingNotesDialog,
+      onBatchChangeHighlightColor: (ids, color) async {
+        final repo = widget.annotationRepository;
+        if (repo == null || ids.isEmpty) return;
+        await repo.batchUpdateHighlightColor(ids, color);
+        if (!mounted) return;
+        showAppToast(context, '已修改 ${ids.length} 条笔记颜色为${color.label}');
+      },
+      onBatchDeleteHighlights: (ids) async {
+        final repo = widget.annotationRepository;
+        if (repo == null || ids.isEmpty) return false;
+        final confirmed = await _confirmDelete(
+          title: '批量删除阅读笔记',
+          content: '确认删除选中的 ${ids.length} 条高亮与阅读笔记吗？此操作无法撤销。',
+        );
+        if (!confirmed || !mounted) return false;
+        await repo.batchDeleteHighlights(ids);
+        if (!mounted) return true;
+        showAppToast(context, '已删除 ${ids.length} 条阅读笔记');
+        return true;
+      },
     );
   }
 
@@ -5924,41 +5944,13 @@ class _CanvasReaderPageState extends State<CanvasReaderPage>
     );
 
     if (unlocatedItems.isNotEmpty) {
-      const previewCap = 6;
-      final previewLines = unlocatedItems.take(previewCap).toList();
-      final remaining = unlocatedItems.length - previewLines.length;
       await showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: const Text('部分导入笔记未定位'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '以下 ${unlocatedItems.length} 条笔记未在当前书籍中找到对应原文，'
-                  '已标为「未定位」并保留在阅读笔记列表中。点击该笔记可自动填入全书查找以便人工核对：',
-                ),
-                const SizedBox(height: 10),
-                for (final excerpt in previewLines)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(
-                      '• ${excerpt.length > 80 ? '${excerpt.substring(0, 80)}…' : excerpt}',
-                      style: Theme.of(ctx).textTheme.bodySmall,
-                    ),
-                  ),
-                if (remaining > 0)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text(
-                      '…等共 ${unlocatedItems.length} 条',
-                      style: Theme.of(ctx).textTheme.labelSmall,
-                    ),
-                  ),
-              ],
-            ),
+          title: const Text('部分笔记未定位'),
+          content: Text(
+            '已导入 $totalImported 条，其中 ${unlocatedItems.length} 条未在当前书中匹配到原文，'
+            '已标为「未定位」保存在列表中（点击可全书查找）。',
           ),
           actions: [
             FilledButton(
@@ -11460,6 +11452,8 @@ class _TocDrawer extends StatefulWidget {
     required this.onDeleteHighlight,
     this.onExportHighlights,
     this.onImportHighlights,
+    this.onBatchChangeHighlightColor,
+    this.onBatchDeleteHighlights,
   });
 
   final EpubDocument doc;
@@ -11479,6 +11473,9 @@ class _TocDrawer extends StatefulWidget {
   final ValueChanged<TextHighlight> onDeleteHighlight;
   final ValueChanged<List<TextHighlight>>? onExportHighlights;
   final VoidCallback? onImportHighlights;
+  final Future<void> Function(List<String> ids, HighlightColor color)?
+      onBatchChangeHighlightColor;
+  final Future<bool> Function(List<String> ids)? onBatchDeleteHighlights;
 
   @override
   State<_TocDrawer> createState() => _TocDrawerState();
@@ -11492,6 +11489,8 @@ class _TocDrawerState extends State<_TocDrawer> {
   _ReadingNoteSortField _noteSortField = _ReadingNoteSortField.time;
   bool _noteSortDescending = true;
   HighlightColor? _noteColorFilter;
+  bool _selectionMode = false;
+  final Set<String> _selectedIds = <String>{};
 
   @override
   void initState() {
@@ -11507,6 +11506,99 @@ class _TocDrawerState extends State<_TocDrawer> {
         (oldWidget.selectedTab != 0 && widget.selectedTab == 0)) {
       _scheduleCenterScroll();
     }
+    if ((oldWidget.isOpen && !widget.isOpen) ||
+        (oldWidget.selectedTab == 2 && widget.selectedTab != 2) ||
+        widget.highlights.isEmpty) {
+      if (_selectionMode || _selectedIds.isNotEmpty) {
+        _selectionMode = false;
+        _selectedIds.clear();
+      }
+    } else if (_selectedIds.isNotEmpty) {
+      final liveIds = widget.highlights.map((h) => h.id).toSet();
+      _selectedIds.removeWhere((id) => !liveIds.contains(id));
+    }
+  }
+
+  void _exitSelectionMode() {
+    if (!mounted) return;
+    setState(() {
+      _selectionMode = false;
+      _selectedIds.clear();
+    });
+  }
+
+  void _toggleSelected(String id) {
+    setState(() {
+      if (!_selectedIds.add(id)) {
+        _selectedIds.remove(id);
+      }
+    });
+  }
+
+  Future<void> _showBatchColorPicker() async {
+    final ids = _selectedIds.toList(growable: false);
+    if (ids.isEmpty || widget.onBatchChangeHighlightColor == null) return;
+    final picked = await showModalBottomSheet<HighlightColor>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '批量修改颜色（已选 ${ids.length} 条）',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceAround,
+                children: [
+                  for (final color in HighlightColor.values)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => Navigator.of(ctx).pop(color),
+                      child: Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 32,
+                              height: 32,
+                              decoration: BoxDecoration(
+                                color: color.swatchColor,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Theme.of(ctx)
+                                      .colorScheme
+                                      .outlineVariant,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              color.label,
+                              style: Theme.of(ctx).textTheme.labelSmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await widget.onBatchChangeHighlightColor!(ids, picked);
+    _exitSelectionMode();
   }
 
   @override
@@ -11814,50 +11906,139 @@ class _TocDrawerState extends State<_TocDrawer> {
     });
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
-          child: Row(
-            children: [
-              ChoiceChip(
-                label: Text(
-                  _noteSortField == _ReadingNoteSortField.time
-                      ? '按时间 ${_noteSortDescending ? '↓' : '↑'}'
-                      : '按时间',
-                ),
-                selected: _noteSortField == _ReadingNoteSortField.time,
-                visualDensity: VisualDensity.compact,
-                onSelected: (_) => _toggleNoteSort(_ReadingNoteSortField.time),
-              ),
-              const SizedBox(width: 8),
-              ChoiceChip(
-                label: Text(
-                  _noteSortField == _ReadingNoteSortField.chapter
-                      ? '按章节 ${_noteSortDescending ? '↓' : '↑'}'
-                      : '按章节',
-                ),
-                selected: _noteSortField == _ReadingNoteSortField.chapter,
-                visualDensity: VisualDensity.compact,
-                onSelected: (_) =>
-                    _toggleNoteSort(_ReadingNoteSortField.chapter),
-              ),
-              const Spacer(),
-              if (widget.onImportHighlights != null)
+        if (_selectionMode)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 6, 4, 2),
+            child: Row(
+              children: [
                 IconButton(
-                  tooltip: '导入阅读笔记',
+                  tooltip: '退出多选',
                   visualDensity: VisualDensity.compact,
-                  onPressed: widget.onImportHighlights,
-                  icon: const Icon(Icons.file_download_outlined, size: 20),
+                  onPressed: _exitSelectionMode,
+                  icon: const Icon(Icons.close_rounded, size: 20),
                 ),
-              if (widget.onExportHighlights != null)
+                Text(
+                  '已选 ${_selectedIds.length}',
+                  style: theme.textTheme.labelLarge,
+                ),
                 IconButton(
-                  tooltip: '导出阅读笔记到剪贴板',
+                  tooltip: sorted.isNotEmpty &&
+                          sorted.every((h) => _selectedIds.contains(h.id))
+                      ? '取消全选'
+                      : '全选',
                   visualDensity: VisualDensity.compact,
-                  onPressed: () => widget.onExportHighlights!(sorted),
-                  icon: const Icon(Icons.copy_all_rounded, size: 20),
+                  onPressed: sorted.isEmpty
+                      ? null
+                      : () {
+                          final allSelected =
+                              sorted.every((h) => _selectedIds.contains(h.id));
+                          setState(() {
+                            if (allSelected) {
+                              for (final h in sorted) {
+                                _selectedIds.remove(h.id);
+                              }
+                            } else {
+                              for (final h in sorted) {
+                                _selectedIds.add(h.id);
+                              }
+                            }
+                          });
+                        },
+                  icon: Icon(
+                    sorted.isNotEmpty &&
+                            sorted.every((h) => _selectedIds.contains(h.id))
+                        ? Icons.deselect_rounded
+                        : Icons.select_all_rounded,
+                    size: 20,
+                  ),
                 ),
-            ],
+                const Spacer(),
+                if (widget.onExportHighlights != null)
+                  IconButton(
+                    tooltip: '导出所选笔记到剪贴板',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _selectedIds.isEmpty
+                        ? null
+                        : () {
+                            final picked = sorted
+                                .where((h) => _selectedIds.contains(h.id))
+                                .toList(growable: false);
+                            widget.onExportHighlights!(picked);
+                            _exitSelectionMode();
+                          },
+                    icon: const Icon(Icons.copy_all_rounded, size: 20),
+                  ),
+                if (widget.onBatchChangeHighlightColor != null)
+                  IconButton(
+                    tooltip: '批量修改颜色',
+                    visualDensity: VisualDensity.compact,
+                    onPressed:
+                        _selectedIds.isEmpty ? null : _showBatchColorPicker,
+                    icon: const Icon(Icons.palette_outlined, size: 20),
+                  ),
+                if (widget.onBatchDeleteHighlights != null)
+                  IconButton(
+                    tooltip: '批量删除',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _selectedIds.isEmpty
+                        ? null
+                        : () async {
+                            final deleted =
+                                await widget.onBatchDeleteHighlights!(
+                              _selectedIds.toList(growable: false),
+                            );
+                            if (deleted) _exitSelectionMode();
+                          },
+                    icon: const Icon(Icons.delete_outline, size: 20),
+                  ),
+              ],
+            ),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
+            child: Row(
+              children: [
+                ChoiceChip(
+                  label: Text(
+                    _noteSortField == _ReadingNoteSortField.time
+                        ? '按时间 ${_noteSortDescending ? '↓' : '↑'}'
+                        : '按时间',
+                  ),
+                  selected: _noteSortField == _ReadingNoteSortField.time,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => _toggleNoteSort(_ReadingNoteSortField.time),
+                ),
+                const SizedBox(width: 8),
+                ChoiceChip(
+                  label: Text(
+                    _noteSortField == _ReadingNoteSortField.chapter
+                        ? '按章节 ${_noteSortDescending ? '↓' : '↑'}'
+                        : '按章节',
+                  ),
+                  selected: _noteSortField == _ReadingNoteSortField.chapter,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) =>
+                      _toggleNoteSort(_ReadingNoteSortField.chapter),
+                ),
+                const Spacer(),
+                if (widget.onImportHighlights != null)
+                  IconButton(
+                    tooltip: '导入阅读笔记',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: widget.onImportHighlights,
+                    icon: const Icon(Icons.file_download_outlined, size: 20),
+                  ),
+                if (widget.onExportHighlights != null)
+                  IconButton(
+                    tooltip: '导出阅读笔记到剪贴板',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => widget.onExportHighlights!(sorted),
+                    icon: const Icon(Icons.copy_all_rounded, size: 20),
+                  ),
+              ],
+            ),
           ),
-        ),
         SizedBox(
           height: 40,
           child: SingleChildScrollView(
@@ -11929,13 +12110,36 @@ class _TocDrawerState extends State<_TocDrawer> {
                     final resolved = resolvedById[highlight.id];
                     final chapterLabel =
                         _highlightChapterTitle(highlight, resolved);
+                    final isSelected = _selectedIds.contains(highlight.id);
                     return InkWell(
-                      onTap: () => widget.onSelectHighlight(highlight),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                      onTap: _selectionMode
+                          ? () => _toggleSelected(highlight.id)
+                          : () => widget.onSelectHighlight(highlight),
+                      onLongPress: () {
+                        setState(() {
+                          _selectionMode = true;
+                          _selectedIds.add(highlight.id);
+                        });
+                      },
+                      child: Container(
+                        color: _selectionMode && isSelected
+                            ? scheme.primaryContainer.withValues(alpha: 0.28)
+                            : null,
+                        padding: EdgeInsets.fromLTRB(
+                          _selectionMode ? 4 : 16,
+                          12,
+                          8,
+                          12,
+                        ),
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            if (_selectionMode)
+                              Checkbox(
+                                value: isSelected,
+                                visualDensity: VisualDensity.compact,
+                                onChanged: (_) => _toggleSelected(highlight.id),
+                              ),
                             Container(
                               width: 4,
                               height: 44,
@@ -12007,18 +12211,20 @@ class _TocDrawerState extends State<_TocDrawer> {
                                 ],
                               ),
                             ),
-                            IconButton(
-                              tooltip: '编辑笔记',
-                              onPressed: () =>
-                                  widget.onEditHighlightNote(highlight),
-                              icon: const Icon(Icons.edit_outlined, size: 19),
-                            ),
-                            IconButton(
-                              tooltip: '删除高亮',
-                              onPressed: () =>
-                                  widget.onDeleteHighlight(highlight),
-                              icon: const Icon(Icons.delete_outline, size: 19),
-                            ),
+                            if (!_selectionMode) ...[
+                              IconButton(
+                                tooltip: '编辑笔记',
+                                onPressed: () =>
+                                    widget.onEditHighlightNote(highlight),
+                                icon: const Icon(Icons.edit_outlined, size: 19),
+                              ),
+                              IconButton(
+                                tooltip: '删除高亮',
+                                onPressed: () =>
+                                    widget.onDeleteHighlight(highlight),
+                                icon: const Icon(Icons.delete_outline, size: 19),
+                              ),
+                            ],
                           ],
                         ),
                       ),

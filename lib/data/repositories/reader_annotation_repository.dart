@@ -177,6 +177,29 @@ class ReaderAnnotationRepository {
         .go();
   }
 
+  Future<void> batchDeleteHighlights(List<String> ids) async {
+    if (ids.isEmpty) return;
+    await _db.transaction(() async {
+      await (_db.delete(_db.readerHighlights)..where((h) => h.id.isIn(ids)))
+          .go();
+    });
+  }
+
+  Future<void> batchUpdateHighlightColor(
+    List<String> ids,
+    HighlightColor color,
+  ) async {
+    if (ids.isEmpty) return;
+    await _db.transaction(() async {
+      await (_db.update(_db.readerHighlights)..where((h) => h.id.isIn(ids)))
+          .write(
+        ReaderHighlightsCompanion(
+          color: Value(color.id),
+        ),
+      );
+    });
+  }
+
   Stream<List<ReaderBookmark>> watchBookmarksForBook(String bookId) {
     final query = _db.select(_db.bookmarks)
       ..where((b) => b.bookId.equals(bookId))

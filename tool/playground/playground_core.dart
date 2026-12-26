@@ -443,38 +443,42 @@ class PlaygroundSplitConfig {
     this.mode = 'off',
     this.targetMergeChars = 180,
     this.maxSentenceChars = 320,
+    this.minFragmentChars = SentenceSplitter.defaultMinFragmentChars,
   });
 
   static const defaults = PlaygroundSplitConfig();
 
-  /// `'off'` (whole block) | `'app_current'` (fixed-term isolation + 180 DP)
-  /// | `'no_isolation'` (DP merge without fixed-term hard isolation).
+  /// `'off'` | `'app_current'` | `'no_isolation'` | `'fine'` | `'long_chunk'`.
   final String mode;
   final int targetMergeChars;
   final int maxSentenceChars;
+  final int minFragmentChars;
 
   PlaygroundSplitConfig copyWith({
     String? mode,
     int? targetMergeChars,
     int? maxSentenceChars,
+    int? minFragmentChars,
   }) =>
       PlaygroundSplitConfig(
         mode: mode ?? this.mode,
         targetMergeChars: targetMergeChars ?? this.targetMergeChars,
         maxSentenceChars: maxSentenceChars ?? this.maxSentenceChars,
+        minFragmentChars: minFragmentChars ?? this.minFragmentChars,
       );
 
   Map<String, Object?> toJson() => <String, Object?>{
     'mode': mode,
     'targetMergeChars': targetMergeChars,
     'maxSentenceChars': maxSentenceChars,
+    'minFragmentChars': minFragmentChars,
   };
 
   factory PlaygroundSplitConfig.fromJson(Object? raw) {
     if (raw is! Map) return defaults;
     final rawMode = (raw['mode'] as String?)?.trim() ?? 'off';
     final mode = switch (rawMode) {
-      'app_current' || 'no_isolation' => rawMode,
+      'app_current' || 'no_isolation' || 'fine' || 'long_chunk' => rawMode,
       _ => 'off',
     };
     return PlaygroundSplitConfig(
@@ -483,6 +487,9 @@ class PlaygroundSplitConfig {
           .clamp(60, 2000),
       maxSentenceChars: ((raw['maxSentenceChars'] as num?)?.toInt() ?? 320)
           .clamp(120, 4000),
+      minFragmentChars: ((raw['minFragmentChars'] as num?)?.toInt() ??
+              SentenceSplitter.defaultMinFragmentChars)
+          .clamp(0, 60),
     );
   }
 }
@@ -724,6 +731,7 @@ class PlaygroundSessionConfig {
     this.splitConfig = PlaygroundSplitConfig.defaults,
     this.lookaheadConfig = PlaygroundLookaheadConfig.defaults,
     this.cases = const <PlaygroundCase>[],
+    this.splitCases = const <PlaygroundCase>[],
   });
 
   static const String defaultModelPath = 'models/Hy-MT3-1.8B-Q8_0.gguf';
@@ -744,6 +752,7 @@ class PlaygroundSessionConfig {
   final PlaygroundSplitConfig splitConfig;
   final PlaygroundLookaheadConfig lookaheadConfig;
   final List<PlaygroundCase> cases;
+  final List<PlaygroundCase> splitCases;
 
   PlaygroundSessionConfig copyWith({
     String? modelPath,
@@ -762,6 +771,7 @@ class PlaygroundSessionConfig {
     PlaygroundSplitConfig? splitConfig,
     PlaygroundLookaheadConfig? lookaheadConfig,
     List<PlaygroundCase>? cases,
+    List<PlaygroundCase>? splitCases,
   }) {
     return PlaygroundSessionConfig(
       modelPath: modelPath ?? this.modelPath,
@@ -780,6 +790,7 @@ class PlaygroundSessionConfig {
       splitConfig: splitConfig ?? this.splitConfig,
       lookaheadConfig: lookaheadConfig ?? this.lookaheadConfig,
       cases: cases ?? this.cases,
+      splitCases: splitCases ?? this.splitCases,
     );
   }
 
@@ -807,6 +818,8 @@ class PlaygroundSessionConfig {
     'splitConfig': splitConfig.toJson(),
     'lookaheadConfig': lookaheadConfig.toJson(),
     'cases': [for (final c in cases) c.toJson()],
+    if (splitCases.isNotEmpty)
+      'splitCases': [for (final c in splitCases) c.toJson()],
   };
 
   factory PlaygroundSessionConfig.fromJson(Object? raw) {
@@ -847,6 +860,15 @@ class PlaygroundSessionConfig {
               ),
           ]
         : const <PlaygroundCase>[];
+    final splitCases = raw['splitCases'] is List
+        ? [
+            for (var i = 0; i < (raw['splitCases'] as List).length; i++)
+              PlaygroundCase.fromJson(
+                (raw['splitCases'] as List)[i],
+                fallbackIdx: i,
+              ),
+          ]
+        : const <PlaygroundCase>[];
     final modelPath = (raw['modelPath'] as String?)?.trim().isNotEmpty == true
         ? (raw['modelPath'] as String).trim()
         : defaultModelPath;
@@ -870,6 +892,7 @@ class PlaygroundSessionConfig {
       lookaheadConfig:
           PlaygroundLookaheadConfig.fromJson(raw['lookaheadConfig']),
       cases: cases,
+      splitCases: splitCases,
     );
   }
 }
@@ -1384,18 +1407,29 @@ List<String> splitPlaygroundSource(
       if (g.active && g.source.trim().isNotEmpty && g.target.trim().isNotEmpty)
         g.toGlossaryTerm(),
   ];
-  final fixedSpans = splitCfg.mode == 'app_current'
+  final useIsolation = splitCfg.mode == 'app_current';
+  final fixedSpans = useIsolation
       ? fixedTermSpansForText(clean, glossaryTerms)
       : const <({int start, int end})>[];
-  final targetChars = splitCfg.mode == 'app_current'
-      ? SentenceMergeMode.balanced.targetMergeChars
-      : splitCfg.targetMergeChars;
+  final mergeMode = switch (splitCfg.mode) {
+    'fine' => SentenceMergeMode.fine,
+    'long_chunk' => SentenceMergeMode.longChunk,
+    _ => SentenceMergeMode.balanced,
+  };
+  final targetChars = switch (splitCfg.mode) {
+    'app_current' => SentenceMergeMode.balanced.targetMergeChars,
+    'fine' => SentenceMergeMode.fine.targetMergeChars,
+    _ => splitCfg.targetMergeChars,
+  };
   final maxChars = splitCfg.mode == 'app_current'
       ? SentenceMergeMode.balanced.maxSentenceChars
       : splitCfg.maxSentenceChars;
   final slices = SentenceSplitter.split(
     clean,
-    mergeMode: SentenceMergeMode.balanced,
+    mergeMode: mergeMode,
+    minFragmentChars: splitCfg.mode == 'app_current'
+        ? SentenceSplitter.defaultMinFragmentChars
+        : splitCfg.minFragmentChars,
     targetMergeChars: targetChars,
     maxSentenceChars: maxChars,
     fixedTermSpans: fixedSpans,
@@ -1403,6 +1437,138 @@ List<String> splitPlaygroundSource(
   return slices.isEmpty
       ? <String>[clean]
       : slices.map((s) => s.text).toList(growable: false);
+}
+
+/// Builds an instant, zero-model sentence-splitting inspection & strategy
+/// comparison report for the Playground's 「拆句测试」 tab.
+Map<String, Object?> buildSplitPlaygroundPreview(
+  PlaygroundSessionConfig cfg, {
+  required PlaygroundCase splitCase,
+}) {
+  final matcher = TermMatcher();
+  final clean = splitCase.source.trim();
+  final glossaryEntries = splitCase.glossaryOverride ?? cfg.glossary;
+  final glossaryTerms = [
+    for (final g in glossaryEntries)
+      if (g.active && g.source.trim().isNotEmpty && g.target.trim().isNotEmpty)
+        g.toGlossaryTerm(),
+  ];
+
+  String labelFor(PlaygroundSplitConfig sc) => switch (sc.mode) {
+        'app_current' => '现行 (硬隔离+180)',
+        'no_isolation' => '无隔离 ${sc.targetMergeChars}',
+        'fine' => '细粒度逐句',
+        'long_chunk' => '长块合并 ${sc.targetMergeChars}',
+        _ => '整段不拆',
+      };
+
+  Map<String, Object?> describe(
+    PlaygroundSplitConfig sc, {
+    String? labelOverride,
+  }) {
+    final slices = splitPlaygroundSource(
+      clean,
+      cfg.copyWith(splitConfig: sc),
+      testCase: splitCase,
+    );
+    var maxLen = 0;
+    var minLen = slices.isEmpty ? 0 : slices.first.length;
+    final sliceRows = <Map<String, Object?>>[];
+    for (var i = 0; i < slices.length; i++) {
+      final text = slices[i];
+      if (text.length > maxLen) maxLen = text.length;
+      if (text.length < minLen) minLen = text.length;
+      final fixedHits = <String>{
+        for (final m in matcher.match(text, glossaryTerms))
+          if (!m.term.isGuidance) m.matchedText,
+      }.toList(growable: false);
+      sliceRows.add(<String, Object?>{
+        'index': i + 1,
+        'text': text,
+        'length': text.length,
+        'fixedTerms': fixedHits,
+      });
+    }
+    return <String, Object?>{
+      'mode': sc.mode,
+      'label': labelOverride ?? labelFor(sc),
+      'targetMergeChars': sc.targetMergeChars,
+      'maxSentenceChars': sc.maxSentenceChars,
+      'minFragmentChars': sc.minFragmentChars,
+      'count': slices.length,
+      'maxLen': maxLen,
+      'minLen': minLen,
+      'slices': sliceRows,
+    };
+  }
+
+  final activeDesc = describe(cfg.splitConfig);
+  final minFrag = cfg.splitConfig.minFragmentChars;
+  final comparisons = <Map<String, Object?>>[
+    describe(
+      const PlaygroundSplitConfig(
+        mode: 'app_current',
+        targetMergeChars: 180,
+        maxSentenceChars: 320,
+      ),
+      labelOverride: '现行 (硬隔离+180)',
+    ),
+    describe(
+      PlaygroundSplitConfig(
+        mode: 'no_isolation',
+        targetMergeChars: 180,
+        maxSentenceChars: 320,
+        minFragmentChars: minFrag,
+      ),
+      labelOverride: '无隔离 180',
+    ),
+    describe(
+      PlaygroundSplitConfig(
+        mode: 'no_isolation',
+        targetMergeChars: 350,
+        maxSentenceChars: 420,
+        minFragmentChars: minFrag,
+      ),
+      labelOverride: '无隔离 350',
+    ),
+    describe(
+      PlaygroundSplitConfig(
+        mode: 'no_isolation',
+        targetMergeChars: 500,
+        maxSentenceChars: 600,
+        minFragmentChars: minFrag,
+      ),
+      labelOverride: '无隔离 500',
+    ),
+    describe(
+      PlaygroundSplitConfig(
+        mode: 'no_isolation',
+        targetMergeChars: 800,
+        maxSentenceChars: 1000,
+        minFragmentChars: minFrag,
+      ),
+      labelOverride: '无隔离 800',
+    ),
+    describe(
+      PlaygroundSplitConfig(
+        mode: 'fine',
+        targetMergeChars: 8,
+        maxSentenceChars: 320,
+        minFragmentChars: minFrag,
+      ),
+      labelOverride: '细粒度逐句',
+    ),
+    describe(
+      const PlaygroundSplitConfig(mode: 'off'),
+      labelOverride: '整段不拆',
+    ),
+  ];
+
+  return <String, Object?>{
+    'source': clean,
+    'active': activeDesc,
+    'comparisons': comparisons,
+  };
 }
 
 /// Converts plain-text reading notes into Playground cases for batch debugging.

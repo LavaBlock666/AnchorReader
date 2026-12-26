@@ -8,8 +8,9 @@
 /// 笔记：“<note>”
 /// ```
 /// Empty notes emit `笔记：“”`. Decoding tolerates date-only timestamps,
-/// missing colors, missing/arbitrary prefixes before quotes, straight quotes,
-/// multi-line quoted text, and 1-quote pure-highlight records.
+/// missing colors, missing/arbitrary prefixes before quotes, inner curly or
+/// straight quotes, multi-line quoted text (including internal blank lines and
+/// multi-paragraph dialogue), and 1-quote pure-highlight records.
 class ReadingNotePlainRecord {
   const ReadingNotePlainRecord({
     this.timestamp,
@@ -72,6 +73,11 @@ class ReadingNotesCodec {
     r'^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$',
   );
 
+  static final RegExp _noteLabelWithQuoteRe = RegExp(
+    r'^\s*(?:笔记|note|批注)\s*[:：]?\s*[“"]',
+    caseSensitive: false,
+  );
+
   /// Normalizes a Chinese label or English color id to a canonical color id,
   /// returning `null` if [raw] is empty or unrecognized.
   static String? normalizeColorId(String? raw) {
@@ -107,7 +113,12 @@ class ReadingNotesCodec {
       return null;
     }
     if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-    if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
+    if (hour < 0 ||
+        hour > 23 ||
+        minute < 0 ||
+        minute > 59 ||
+        second < 0 ||
+        second > 59) {
       return null;
     }
     return DateTime(year, month, day, hour, minute, second);
@@ -157,26 +168,48 @@ class ReadingNotesCodec {
     return null;
   }
 
-  static int _findClosingQuote(String line, int startIdx, int openCode, int closeCode) {
-    var depth = 1;
-    for (var i = startIdx; i < line.length; i++) {
-      final code = line.codeUnitAt(i);
-      if (openCode != closeCode) {
-        if (code == openCode) {
-          depth++;
-        } else if (code == closeCode) {
-          depth--;
-          if (depth == 0) return i;
-        }
-      } else {
-        if (code == 0x5C && i + 1 < line.length) {
-          i++;
-          continue;
-        }
-        if (code == closeCode) return i;
+  static int _updateCurlyDepth(String text, int startIdx, int endIdx, int depth) {
+    var d = depth;
+    for (var i = startIdx; i < endIdx; i++) {
+      final code = text.codeUnitAt(i);
+      if (code == 0x201C) {
+        d++;
+      } else if (code == 0x201D) {
+        d--;
       }
     }
-    return -1;
+    return d;
+  }
+
+  static bool _isStructuralBoundaryNextLine(
+    List<String> lines,
+    int nextIdx, {
+    required int existingQuoteCount,
+    required bool allowAnyQuotedNext,
+  }) {
+    if (nextIdx >= lines.length) return true;
+    final nextTrimmed = lines[nextIdx].trim();
+    if (nextTrimmed.isEmpty) return true;
+    if (_tryParseTimestamp(nextTrimmed) != null) return true;
+    if (normalizeColorId(nextTrimmed) != null) return true;
+    if (existingQuoteCount == 0 && _noteLabelWithQuoteRe.hasMatch(nextTrimmed)) {
+      return true;
+    }
+    if (allowAnyQuotedNext && _findFirstOpeningQuote(lines[nextIdx]) != null) {
+      return true;
+    }
+    return false;
+  }
+
+  static int _findTrailingCloseIndex(String line, int closeCode, int minIdx) {
+    final trimmedRight = line.trimRight();
+    if (trimmedRight.isEmpty || trimmedRight.length <= minIdx) return -1;
+    final lastIdx = trimmedRight.length - 1;
+    if (trimmedRight.codeUnitAt(lastIdx) != closeCode) return -1;
+    if (closeCode == 0x22 && lastIdx > 0 && trimmedRight.codeUnitAt(lastIdx - 1) == 0x5C) {
+      return -1;
+    }
+    return lastIdx;
   }
 
   /// Decodes plain-text reading notes into structured records.
@@ -192,6 +225,7 @@ class ReadingNotesCodec {
     var inQuote = false;
     var activeOpenCode = 0;
     var activeCloseCode = 0;
+    var curlyDepth = 0;
     final quoteBuf = StringBuffer();
 
     void flushEntry() {
@@ -214,21 +248,48 @@ class ReadingNotesCodec {
       curQuotes.clear();
     }
 
-    for (final line in lines) {
+    for (var lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+      final line = lines[lineIdx];
+
       if (inQuote) {
-        final closeIdx = _findClosingQuote(
-          line,
-          0,
-          activeOpenCode,
-          activeCloseCode,
-        );
-        if (closeIdx >= 0) {
-          quoteBuf.write(line.substring(0, closeIdx));
-          curQuotes.add(quoteBuf.toString());
-          quoteBuf.clear();
-          inQuote = false;
+        final closeIdx = _findTrailingCloseIndex(line, activeCloseCode, 0);
+        if (activeOpenCode != activeCloseCode) {
+          // Curly quotes (“...”): track nesting depth across lines and allow
+          // unclosed multi-paragraph dialogue to close at a clear boundary.
+          final nextDepth = _updateCurlyDepth(line, 0, line.length, curlyDepth);
+          final nextIsBoundary = _isStructuralBoundaryNextLine(
+            lines,
+            lineIdx + 1,
+            existingQuoteCount: curQuotes.length,
+            allowAnyQuotedNext: false,
+          );
+          if (closeIdx >= 0 && (nextDepth <= 0 || nextIsBoundary)) {
+            quoteBuf.write(line.substring(0, closeIdx));
+            curQuotes.add(quoteBuf.toString());
+            quoteBuf.clear();
+            inQuote = false;
+            curlyDepth = 0;
+          } else {
+            curlyDepth = nextDepth;
+            quoteBuf.writeln(line);
+          }
         } else {
-          quoteBuf.writeln(line);
+          // Straight quotes ("..."): preserve internal blank lines and close
+          // when a line ends with `"` followed by a structural boundary.
+          final nextIsBoundary = _isStructuralBoundaryNextLine(
+            lines,
+            lineIdx + 1,
+            existingQuoteCount: curQuotes.length,
+            allowAnyQuotedNext: true,
+          );
+          if (closeIdx >= 0 && nextIsBoundary) {
+            quoteBuf.write(line.substring(0, closeIdx));
+            curQuotes.add(quoteBuf.toString());
+            quoteBuf.clear();
+            inQuote = false;
+          } else {
+            quoteBuf.writeln(line);
+          }
         }
         continue;
       }
@@ -243,21 +304,54 @@ class ReadingNotesCodec {
 
       final quoteStart = _findFirstOpeningQuote(line);
       if (quoteStart != null) {
-        final closeIdx = _findClosingQuote(
+        final closeIdx = _findTrailingCloseIndex(
           line,
-          quoteStart.index + 1,
-          quoteStart.openCode,
           quoteStart.closeCode,
+          quoteStart.index + 1,
         );
-        if (closeIdx >= 0) {
-          curQuotes.add(line.substring(quoteStart.index + 1, closeIdx));
+        if (quoteStart.openCode != quoteStart.closeCode) {
+          final lineDepth = _updateCurlyDepth(
+            line,
+            quoteStart.index + 1,
+            line.length,
+            1,
+          );
+          final nextIsBoundary = _isStructuralBoundaryNextLine(
+            lines,
+            lineIdx + 1,
+            existingQuoteCount: curQuotes.length,
+            allowAnyQuotedNext: false,
+          );
+          if (closeIdx >= 0 && (lineDepth <= 0 || nextIsBoundary)) {
+            curQuotes.add(line.substring(quoteStart.index + 1, closeIdx));
+          } else {
+            inQuote = true;
+            activeOpenCode = quoteStart.openCode;
+            activeCloseCode = quoteStart.closeCode;
+            curlyDepth = lineDepth;
+            quoteBuf
+              ..clear()
+              ..writeln(line.substring(quoteStart.index + 1));
+          }
         } else {
-          inQuote = true;
-          activeOpenCode = quoteStart.openCode;
-          activeCloseCode = quoteStart.closeCode;
-          quoteBuf
-            ..clear()
-            ..writeln(line.substring(quoteStart.index + 1));
+          final isEmptyQuotes = closeIdx == quoteStart.index + 1;
+          final nextIsBoundary = _isStructuralBoundaryNextLine(
+            lines,
+            lineIdx + 1,
+            existingQuoteCount: curQuotes.length,
+            allowAnyQuotedNext: true,
+          );
+          if (closeIdx >= 0 && (isEmptyQuotes || nextIsBoundary)) {
+            curQuotes.add(line.substring(quoteStart.index + 1, closeIdx));
+          } else {
+            inQuote = true;
+            activeOpenCode = quoteStart.openCode;
+            activeCloseCode = quoteStart.closeCode;
+            curlyDepth = 0;
+            quoteBuf
+              ..clear()
+              ..writeln(line.substring(quoteStart.index + 1));
+          }
         }
         continue;
       }
